@@ -1227,7 +1227,7 @@ test("0.21.0: room details, review, own buttons, presets, content level, derived
 
 test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box end to end", async () => {
   const { MemberBook, MemberError, memberView, displayName, hashPin, checkPin, maskPhone, maskEmail, cleanEmail, SDK_VERSION, INTEGRATION_PERMISSIONS } = await import("./index.js");
-  assert.equal(SDK_VERSION, "0.22.0");
+  assert.match(SDK_VERSION, /^0\.22\./);
   assert.ok((INTEGRATION_PERMISSIONS as readonly string[]).includes("members"));
 
   // ---- the rules
@@ -1413,9 +1413,13 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
     assert.equal((await conn.members.award(who!.id, 5, "Purchase")).points, 125);
     assert.equal((await conn.members.unlink(who!.id)).links, undefined);
     await assert.rejects(conn.members.get("ffffffffffffffff"), (e: unknown) => e instanceof BoxError && e.status === 404);
+    // SDK 0.22.1: a pretend check-in on the mock box.
+    const { MOCK_CHECKIN_PATH } = await import("./devbox.js");
+    const visit = (await (await fetch(`http://127.0.0.1:${(posBox.gateway.address() as AddressInfo).port}${MOCK_CHECKIN_PATH}`)).json()) as { visit: number };
+    assert.equal(visit.visit, 13);
     await new Promise((r2) => setTimeout(r2, 100));
     stop();
-    assert.ok(heard.includes(`updated:${who!.id}`) && heard.includes(`points:${who!.id}`), "the connector hears changes, by id only");
+    assert.ok(heard.includes(`updated:${who!.id}`) && heard.includes(`points:${who!.id}`) && heard.includes(`visit:${who!.id}`), "the connector hears changes, by id only");
   } finally {
     console.log = log;
     posBox.core.close();

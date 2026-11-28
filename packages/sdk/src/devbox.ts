@@ -59,6 +59,8 @@ export const MOCK_SCREEN_COOKIE = "bg_screen_mock";
 export const MOCK_MEMBER_PATH = "/__bargames/dev/member";
 export const MOCK_MEMBER_COOKIE = "bg_member_mock";
 export const MOCK_OFFSITE_PATH = "/__bargames/dev/off-site";
+/** SDK 0.22.1: GET or POST: a pretend member checks in (?id=…), so a POS connector hears a "visit". */
+export const MOCK_CHECKIN_PATH = "/__bargames/dev/check-in";
 export const MOCK_OFFSITE_COOKIE = "bg_offsite_mock";
 export const MOCK_MEMBERS: Member[] = [
   { id: "00000000000000a1", phone: "+18285550142", firstName: "Sam", nickname: "Big Sam", handle: "sammy", firstSeen: "2026-01-05T23:00:00.000Z", lastSeen: new Date().toISOString(), visitCount: 12, consent: { sms: { status: "none", at: null }, email: { status: "none", at: null } }, points: 120, tags: ["regular"] },
@@ -1010,6 +1012,15 @@ export function mockBox(o: MockBoxOptions) {
       res.writeHead(303, { location: `${base ?? ""}${next && next.startsWith("/") && !next.startsWith("//") ? next : "/"}`, "set-cookie": `${MOCK_MEMBER_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
       console.log(c.ok(off ? "no longer a member" : `this browser is now member ${id} (requests with ${HEADERS.member})`));
       return void res.end();
+    }
+    // SDK 0.22.1: pretend a member just checked in (?id=…; none: the first pretend member).
+    // A connector with the "members" permission hears it on its stream.
+    if (staffPath === MOCK_CHECKIN_PATH || (base && staffPath === base + MOCK_CHECKIN_PATH)) {
+      const id = new URL(req.url!, "http://x").searchParams.get("id") ?? MOCK_MEMBERS[0].id;
+      res.writeHead(mockMembers.get(id) ? 200 : 404, { "content-type": "application/json" });
+      if (!mockMembers.get(id)) return void res.end(JSON.stringify({ error: "no such member" }));
+      const m = mockMembers.recordVisit(id);
+      return void res.end(JSON.stringify({ ok: true, memberId: m.id, visit: m.visitCount }));
     }
     if (staffPath === MOCK_OFFSITE_PATH || (base && staffPath === base + MOCK_OFFSITE_PATH)) {
       const off = new URL(req.url!, "http://x").searchParams.get("off") === "1";

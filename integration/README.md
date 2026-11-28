@@ -21,6 +21,12 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.22.1
+
+- **Mock box only:** `/__bargames/dev/check-in` (`?id=<member id>`; none: the first pretend
+  member) records a pretend check-in, so a POS connector hears a `visit` on its stream.
+  Nothing else changed since 0.22.0.
+
 ## What's new in SDK 0.22.0 (venue members; apps only for people at the venue)
 
 - **Most modules: nothing to change. Members are optional.** A game that never asks about
