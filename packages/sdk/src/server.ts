@@ -44,6 +44,7 @@ import {
   type MediaPlayResult,
   type PlayerProfile,
   MATCH_PATHS,
+  MEMBER_PATHS,
   GUEST_PATHS,
   type GuestCohostResult,
   type GuestInfo,
@@ -55,6 +56,7 @@ import {
   type MatchStart,
 } from "./protocol.js";
 import { themeToCss } from "./theme.js";
+import { isMemberId, MemberError, type MemberPatch, type MemberPublic, type MemberQuery, type MemberView } from "./members.js";
 import { AudioError, createAudio, type Audio } from "./audio.js";
 
 export type CommandHandler = (req: CommandRequest) => CommandResult | Promise<CommandResult>;
@@ -84,6 +86,44 @@ export interface GatewayInfo {
   guest?: GuestInfo;
   /** SDK 0.20.0: one of the box's own screens (a screen plugged into the box). Never set off a box. */
   screen?: ScreenInfo;
+  /** SDK 0.22.0: the id of the member whose browser this is. Never set off a box. */
+  memberId?: string;
+  /** SDK 0.22.0: the visitor is at the venue. Undefined off a box and on boxes before 0.33.0. */
+  onSite?: boolean;
+}
+
+/** SDK 0.22.0: the venue's members, for an app with "members": { "manage": true } that the venue approved. */
+export interface MembersApi {
+  /** What this app may do right now. Off a box: both false. Check `manage` before you rely on the rest. */
+  access(): Promise<{ read: boolean; manage: boolean }>;
+  find(by: { phone?: string; email?: string }): Promise<MemberView | undefined>;
+  get(id: string): Promise<MemberView | undefined>;
+  /** A new member (a phone, an email, or both). The same number or email again answers who they already are. */
+  create(input: { phone?: string; email?: string; firstName?: string; nickname?: string }): Promise<{ member: MemberView; created: boolean }>;
+  update(id: string, patch: MemberPatch): Promise<MemberView>;
+  /**
+   * A check-in. A member with a PIN (member.hasPin) needs it: without one this throws
+   * MemberError 401, with a wrong one 403, after too many 429. `override`: staff vouch for them.
+   */
+  recordVisit(id: string, opts?: { pin?: string; override?: boolean }): Promise<{ member: MemberView; visit: number }>;
+  search(query?: MemberQuery, limit?: number): Promise<{ total: number; members: MemberView[] }>;
+  remove(id: string): Promise<boolean>;
+  list(): Promise<MemberView[]>;
+  count(): Promise<number>;
+  /** Members you kept yourself before the box did. Safe to run again. */
+  import(members: unknown[]): Promise<{ added: number; merged: number; skipped: number }>;
+  /** Adds points, or takes them with a negative number (never below zero: MemberError 409). */
+  award(id: string, points: number, note?: string): Promise<MemberView>;
+  /** Sets or changes the member's PIN (4-8 digits). Changing one needs `currentPin`, or staff's `override`. */
+  setPin(id: string, pin: string, opts?: { currentPin?: string; override?: boolean }): Promise<void>;
+  clearPin(id: string, opts?: { currentPin?: string; override?: boolean }): Promise<void>;
+  /** True when it's their PIN. The box limits guesses (MemberError 429 once locked). */
+  checkPin(id: string, pin: string): Promise<boolean>;
+  /**
+   * A one-time link (10 minutes) that makes the browser that opens it this member's: show
+   * it as a QR after a check-in. After that, bg.member(req) knows them in every app.
+   */
+  linkUrl(id: string, opts?: { next?: string }): Promise<{ url: string; expiresAt: string }>;
 }
 
 export interface BarGames {
@@ -218,6 +258,31 @@ export interface BarGames {
    * screen. Undefined off a box, and on boxes before 0.31.0.
    */
   screen(req: IncomingMessage): ScreenInfo | undefined;
+  /**
+   * SDK 0.22.0 (box 0.33.0, manifest "members": { "read": true }): the member whose browser
+   * this is, or undefined (not a member, a blocked one, off a box, an older box). Members
+   * are optional: a visitor with none plays as before. You get what's meant to be shown: a
+   * display name (their nickname, else handle, else first name), handle, avatar, and
+   * whether they checked in today. Never a number or an email. Cached for 30 s.
+   */
+  member(req: IncomingMessage): Promise<MemberPublic | undefined>;
+  /** The same lookup by id (a member you stored earlier: a league entry). */
+  describeMember(memberId: string): Promise<MemberPublic | undefined>;
+  /**
+   * SDK 0.22.0: where a visitor who isn't a member yet finds out how to become one (a page
+   * on the venue's address; today: "check in, then scan the code"). `next`: a path in your
+   * app to come back to. Undefined off a box.
+   */
+  memberSignInUrl(next?: string): Promise<string | undefined>;
+  /**
+   * SDK 0.22.0: true when the visitor is at the venue (its network, its public address, a
+   * whitelisted one); false when open mode or the PIN let them in from elsewhere. Undefined
+   * off a box and on older boxes. An app that's only for people there declares
+   * "onSite": true instead and the box enforces it.
+   */
+  onSite(req: IncomingMessage): boolean | undefined;
+  /** SDK 0.22.0: the venue's members (manifest "members": { "manage": true }, approved by the venue). */
+  members: MembersApi;
   /** SDK 0.16.0: your app's guest links. Off a box: list() is [], the rest throws. */
   guests: {
     /** Guest hosts and co-hosts whose links are still good. */
@@ -346,6 +411,59 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     draining ??= drain().finally(() => (draining = undefined));
   }
 
+  // ---- SDK 0.22.0: members
+  const memberCache = new Map<string, { at: number; value: MemberPublic | undefined }>();
+  async function describeMember(memberId: string): Promise<MemberPublic | undefined> {
+    if (!connected || !isMemberId(memberId)) return undefined;
+    const hit = memberCache.get(memberId);
+    if (hit && Date.now() - hit.at < 30_000) return hit.value;
+    const r = await core("GET", `${MEMBER_PATHS.public}?id=${memberId}`).catch(() => undefined);
+    // Unknown (the box didn't answer): don't cache, and don't call them a member.
+    if (!r || (!r.ok && r.status !== 404)) return undefined;
+    const value = r.ok ? ((await r.json()) as MemberPublic) : undefined;
+    if (memberCache.size > 2000) memberCache.clear();
+    memberCache.set(memberId, { at: Date.now(), value });
+    return value;
+  }
+  /** A members call: the body on success, a MemberError with the box's status and words otherwise. */
+  async function mcall<T>(method: string, path: string, body?: unknown): Promise<T> {
+    if (!connected) throw new MemberError(503, "not running on a Bar Games box");
+    const r = await core(method, path, body);
+    const data = (await r.json().catch(() => ({}))) as T & { error?: string };
+    if (!r.ok) throw new MemberError(r.status, data.error ?? `HTTP ${r.status}`);
+    return data;
+  }
+  const forget = (id: string) => memberCache.delete(id);
+  const members: MembersApi = {
+    async access() {
+      if (!connected) return { read: false, manage: false };
+      const r = await core("GET", MEMBER_PATHS.access).catch(() => undefined);
+      return r?.ok ? ((await r.json()) as { read: boolean; manage: boolean }) : { read: false, manage: false };
+    },
+    find: async (by) => (await mcall<{ member: MemberView | null }>("POST", MEMBER_PATHS.find, by)).member ?? undefined,
+    async get(id) {
+      try {
+        return (await mcall<{ member: MemberView }>("GET", MEMBER_PATHS.one(id))).member;
+      } catch (err) {
+        if (err instanceof MemberError && err.status === 404) return undefined;
+        throw err;
+      }
+    },
+    create: (input) => mcall<{ member: MemberView; created: boolean }>("POST", MEMBER_PATHS.list, input),
+    update: async (id, patch) => (forget(id), (await mcall<{ member: MemberView }>("PATCH", MEMBER_PATHS.one(id), patch)).member),
+    recordVisit: (id, o = {}) => (forget(id), mcall<{ member: MemberView; visit: number }>("POST", MEMBER_PATHS.visit(id), o)),
+    search: (query = {}, limit = 50) => mcall<{ total: number; members: MemberView[] }>("POST", MEMBER_PATHS.search, { ...query, limit }),
+    remove: async (id) => (forget(id), (await mcall<{ ok: boolean }>("DELETE", MEMBER_PATHS.one(id))).ok),
+    list: async () => (await mcall<{ members: MemberView[] }>("GET", MEMBER_PATHS.list)).members,
+    count: async () => (await mcall<{ count: number }>("GET", MEMBER_PATHS.count)).count,
+    import: (list) => mcall<{ added: number; merged: number; skipped: number }>("POST", MEMBER_PATHS.import, { members: list }),
+    award: async (id, points, note) => (await mcall<{ member: MemberView }>("POST", MEMBER_PATHS.points(id), { points, note })).member,
+    setPin: async (id, pin, o = {}) => void (await mcall("PUT", MEMBER_PATHS.pin(id), { pin, ...o })),
+    clearPin: async (id, o = {}) => void (await mcall("DELETE", MEMBER_PATHS.pin(id), o)),
+    checkPin: async (id, pin) => (await mcall<{ ok: boolean }>("POST", MEMBER_PATHS.pin(id), { pin })).ok,
+    linkUrl: (id, o = {}) => mcall<{ url: string; expiresAt: string }>("POST", MEMBER_PATHS.link(id), o),
+  };
+
   function authorized(req: IncomingMessage): boolean {
     if (!connected) return false;
     const got = Buffer.from(String(req.headers.authorization ?? ""));
@@ -418,6 +536,8 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
       staff: viaGateway && first(h[HEADERS.staff]) === "1",
       ...(viaGateway && guestOf(first(h[HEADERS.guest]), first(h[HEADERS.guestRole]), first(h[HEADERS.guestName]))),
       ...(viaGateway && screenOf(first(h[HEADERS.screen]), first(h[HEADERS.screenName]), first(h[HEADERS.screenTouch]))),
+      ...(viaGateway && isMemberId(first(h[HEADERS.member])) ? { memberId: first(h[HEADERS.member]) } : {}),
+      ...(viaGateway && first(h[HEADERS.onSite]) !== undefined ? { onSite: first(h[HEADERS.onSite]) === "1" } : {}),
     };
   }
 
@@ -584,6 +704,20 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     },
     guest: (req) => gateway(req).guest,
     screen: (req) => gateway(req).screen,
+    member: async (req) => {
+      const id = gateway(req).memberId;
+      return id ? describeMember(id) : undefined;
+    },
+    describeMember,
+    async memberSignInUrl(next) {
+      if (!connected) return undefined;
+      const base = (await venue()).game.publicUrl;
+      if (!base) return undefined;
+      const to = typeof next === "string" && next.startsWith("/") && !next.startsWith("//") ? `?next=${encodeURIComponent(next)}` : "";
+      return `${base.replace(/\/$/, "")}${PATHS.member}${to}`;
+    },
+    onSite: (req) => gateway(req).onSite,
+    members,
     guests: {
       async list() {
         if (!connected) return [];

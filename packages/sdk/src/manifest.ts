@@ -50,10 +50,12 @@ export type ModuleKind = (typeof MODULE_KINDS)[number];
  *   tvs     list the TVs and switch them on or off
  *   status  read what's on: games, open rooms, what each TV shows
  *   events  receive game events and box changes as they happen
+ *   members (SDK 0.22.0) see the venue's members (names, numbers, emails) and keep its own
+ *           link on each: for POS connectors (Clover, Square) and the like
  *   lan     run on the venue network itself (the host's network), e.g. for Matter's
  *           discovery. Only granted to integrations from a source the box trusts.
  */
-export const INTEGRATION_PERMISSIONS = ["scenes", "tvs", "status", "events", "lan"] as const;
+export const INTEGRATION_PERMISSIONS = ["scenes", "tvs", "status", "events", "lan", "members"] as const;
 export type IntegrationPermission = (typeof INTEGRATION_PERMISSIONS)[number];
 
 /** What the box admin says when it asks the venue to approve a permission. */
@@ -63,6 +65,7 @@ export const PERMISSION_TEXT: Record<IntegrationPermission, string> = {
   status: "See which games are on, open rooms and what each TV shows",
   events: "Hear game events (rounds, winners) as they happen",
   lan: "Use the venue network directly (needed to be found by Alexa, Google or Apple Home)",
+  members: "See your members' names, phone numbers and emails, link them to its own records, and change their points",
 };
 
 /**
@@ -178,6 +181,18 @@ export interface GameManifest {
    * Apps only. Results hold player names and scores, nothing else.
    */
   results?: { read: boolean };
+  /**
+   * SDK 0.22.0: venue members. `read`: bg.member(req) tells you the member behind a request
+   * (a display name, never their contact). `manage` (apps; the venue approves it in the box
+   * admin): the whole member list through bg.members, for a check-in app.
+   */
+  members?: { read?: boolean; manage?: boolean };
+  /**
+   * SDK 0.22.0: only for people at the venue (on its network or public address, or a
+   * whitelisted one), even when the venue lets everyone else play from anywhere. A check-in
+   * kiosk declares it. The venue can lift it per app in the box admin.
+   */
+  onSite?: boolean;
   /** Static, non-secret environment. Keys starting with BG_ are reserved. */
   env: Record<string, string>;
   minBoxVersion?: string;
@@ -402,6 +417,24 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (read && (!display || integration)) warnings.push("results: only apps read results; ignored");
     else if (read) results = { read: true };
   }
+  // SDK 0.22.0: members, and on-site only.
+  let members: { read?: boolean; manage?: boolean } | undefined;
+  if (m.members !== undefined) {
+    const mm = isObj(m.members) ? m.members : undefined;
+    if (!mm || (mm.read !== undefined && typeof mm.read !== "boolean") || (mm.manage !== undefined && typeof mm.manage !== "boolean")) errors.push('members: { "read"?: true, "manage"?: true }');
+    else if (integration) warnings.push('members: integrations ask for the "members" permission instead; ignored');
+    else {
+      if (mm.manage && !display) warnings.push("members.manage: only apps manage members; a game gets read");
+      const manage = mm.manage === true && display;
+      if (mm.read === true || mm.manage === true) members = { read: true, ...(manage ? { manage: true } : {}) };
+    }
+  }
+  let onSite: boolean | undefined;
+  if (m.onSite !== undefined) {
+    if (typeof m.onSite !== "boolean") errors.push("onSite: true or false");
+    else if (m.onSite && integration) warnings.push("onSite: integrations have no pages; ignored");
+    else if (m.onSite) onSite = true;
+  }
   // A game's own commands must be x-…: a typo of a standard one would never be sent.
   if (strArray(commands)) {
     for (const c of commands) if (!c.startsWith("x-") && !(STANDARD_COMMANDS as readonly string[]).includes(c)) warnings.push(`commands: "${c}" isn't a standard command; name your own "x-…"`);
@@ -450,6 +483,8 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(actions?.length ? { actions } : {}),
     ...(presets?.length ? { presets } : {}),
     ...(results ? { results } : {}),
+    ...(members ? { members } : {}),
+    ...(onSite ? { onSite } : {}),
   };
   return { ok: true, manifest, warnings };
 }

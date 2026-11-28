@@ -1,7 +1,7 @@
 import type { GatewayConfig, GatewayGuest, GatewayRoute, HubGame, HubRoom } from "@bargames/common";
 import { isApp, PROTOCOL_VERSION, withAccent, type Announcement, type Countdown, type LeaderboardSummary, type VenueContext, type VenueGameLink, type VenueInfo } from "@bargames/sdk";
 import { hostFor, publicUrl } from "./hostnames.js";
-import type { AccessSettings, InstalledGame, VenueSettings } from "./state.js";
+import { onSiteOnly, type AccessSettings, type InstalledGame, type VenueSettings } from "./state.js";
 
 /** What every game hears about the venue around it (SDK 0.4.0): the lineup and the announcement. */
 export interface VenueExtras {
@@ -133,14 +133,14 @@ export function buildGatewayConfig(input: {
   for (const g of games) {
     const host = gameHost(venue, g);
     const path = gamePath(g);
-    routes.push({ host, ...(path ? { path } : {}), kind: "game", gameId: g.id, target: gameTarget(g), enabled: g.enabled, injectTheme: g.manifest.sdk.level === 0 });
+    routes.push({ host, ...(path ? { path } : {}), kind: "game", gameId: g.id, target: gameTarget(g), enabled: g.enabled, injectTheme: g.manifest.sdk.level === 0, ...(onSiteOnly(g) ? { onSite: true } : {}) });
     // Moved to a path: its old subdomain redirects there while it still resolves (its DNS
     // record is no longer kept, so this only lasts on a LAN name or a wildcard record).
     const old = gameSubdomain(venue, g);
     if (path && old !== host) routes.push({ host: old, kind: "game", gameId: g.id, enabled: g.enabled, injectTheme: false, redirectTo: gameUrl(venue, g) });
     const ctx = buildContext(venue, g, extras);
     contexts[g.id] = ctx;
-    hub.push({ id: g.id, displayName: ctx.game.displayName, tagline: ctx.game.tagline, iconUrl: ctx.game.iconUrl, url: ctx.game.publicUrl!, enabled: g.enabled, kind: isApp(g.manifest) ? "app" : "game", rooms: input.rooms?.[g.id] });
+    hub.push({ id: g.id, displayName: ctx.game.displayName, tagline: ctx.game.tagline, iconUrl: ctx.game.iconUrl, url: ctx.game.publicUrl!, enabled: g.enabled, kind: isApp(g.manifest) ? "app" : "game", rooms: input.rooms?.[g.id], ...(onSiteOnly(g) ? { onSite: true } : {}) });
   }
   contexts._hub = {
     protocol: PROTOCOL_VERSION,

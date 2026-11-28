@@ -9,9 +9,10 @@
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
 import { connect } from "node:net";
 import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
-import { AUDIO_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
+import { AUDIO_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
+import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView, type Member } from "./members.js";
 import { joinUrl, normalizeBasePath } from "./base.js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -49,6 +50,20 @@ export const MOCK_GUEST_COOKIE = "bg_guest_mock";
  */
 export const MOCK_SCREEN_PATH = "/__bargames/dev/screen";
 export const MOCK_SCREEN_COOKIE = "bg_screen_mock";
+/**
+ * SDK 0.22.0: be a member (bg.member). Open MOCK_MEMBER_PATH (?id=<member id>; none: the
+ * first pretend member; ?off=1 to stop). MOCK_OFFSITE_PATH pretends you're not at the
+ * venue (?off=1: back on site): bg.onSite(req) is false and an "onSite" app answers 403.
+ * The mock box starts with two members: MOCK_MEMBERS (the second has PIN 1234).
+ */
+export const MOCK_MEMBER_PATH = "/__bargames/dev/member";
+export const MOCK_MEMBER_COOKIE = "bg_member_mock";
+export const MOCK_OFFSITE_PATH = "/__bargames/dev/off-site";
+export const MOCK_OFFSITE_COOKIE = "bg_offsite_mock";
+export const MOCK_MEMBERS: Member[] = [
+  { id: "00000000000000a1", phone: "+18285550142", firstName: "Sam", nickname: "Big Sam", handle: "sammy", firstSeen: "2026-01-05T23:00:00.000Z", lastSeen: new Date().toISOString(), visitCount: 12, consent: { sms: { status: "none", at: null }, email: { status: "none", at: null } }, points: 120, tags: ["regular"] },
+  { id: "00000000000000b2", email: "riley@example.com", firstName: "Riley", firstSeen: "2026-03-01T23:00:00.000Z", lastSeen: "2026-03-01T23:00:00.000Z", visitCount: 1, consent: { sms: { status: "none", at: null }, email: { status: "none", at: null } }, points: 0 },
+];
 /** SDK 0.11.1: the pretend box admin page (venue.adminUrl on the mock box). */
 export const MOCK_ADMIN_PATH = "/__bargames/dev/admin";
 /**
@@ -398,6 +413,77 @@ export function mockBox(o: MockBoxOptions) {
   // SDK 0.15.0: pretend bracket matches, for tournament apps.
   const mockMatches = new Map<string, MatchRecord>();
   const mockResults: ResultRecord[] = [];
+  // SDK 0.22.0: pretend members, with the box's own rules (MemberBook).
+  const mockMembers = new MemberBook({ members: structuredClone(MOCK_MEMBERS) }, (ch) => {
+    const id = ch.type === "removed" ? ch.memberId : ch.member.id;
+    console.log(`${c.ok("member")} ${ch.type} ${id}${ch.type === "visit" ? ` (visit ${ch.visit})` : ""}`);
+    if (perms.has("members")) broadcast({ type: "member", change: ch.type, memberId: id, ...(ch.type === "visit" ? { visit: ch.visit } : {}), at: new Date().toISOString() });
+  });
+  void hashPin("1234").then((p) => mockMembers.setPin(MOCK_MEMBERS[1].id, p));
+  const mockLinks = new Map<string, string>();
+  /** The members API for an app: the same paths and answers as the box. */
+  const membersApi = async (req: IncomingMessage, json: (status: number, body: unknown) => void): Promise<void> => {
+    const url = new URL(req.url!, "http://x");
+    const p = url.pathname;
+    const decl = o.manifest?.members;
+    if (p === MEMBER_PATHS.access) return json(200, { read: Boolean(decl?.read), manage: Boolean(decl?.manage) });
+    if (p === MEMBER_PATHS.public) {
+      if (!decl?.read) return json(403, { error: `bargames.json doesn't declare "members": { "read": true }` });
+      const m = mockMembers.get(url.searchParams.get("id") ?? "");
+      const view = m && mockMembers.publicView(m, new Date(Date.now() - 12 * 3600_000));
+      return view ? json(200, view) : json(404, { error: "no such member" });
+    }
+    if (!decl?.manage) {
+      console.log(c.bad(`✗ members: bargames.json needs "members": { "manage": true } (on a real box the venue also has to allow it)`));
+      return json(403, { error: `this app's bargames.json doesn't declare "members": { "manage": true }` });
+    }
+    const body = req.method === "GET" ? {} : (JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>);
+    if (p === MEMBER_PATHS.find) {
+      const m = mockMembers.find({ phone: body.phone as string | undefined, email: body.email as string | undefined });
+      return json(200, { member: m ? memberView(m) : null });
+    }
+    if (p === MEMBER_PATHS.count) return json(200, { count: mockMembers.count() });
+    if (p === MEMBER_PATHS.search) {
+      const r = mockMembers.search(body, Number(body.limit) || 50);
+      return json(200, { total: r.total, members: r.members.map(memberView) });
+    }
+    if (p === MEMBER_PATHS.import) return json(200, mockMembers.import(Array.isArray(body.members) ? body.members : []));
+    if (p === MEMBER_PATHS.list && req.method === "GET") return json(200, { members: mockMembers.list().map(memberView) });
+    if (p === MEMBER_PATHS.list && req.method === "POST") {
+      const before = mockMembers.count();
+      const m = mockMembers.create(body as { phone?: string; email?: string });
+      return json(200, { member: memberView(m), created: mockMembers.count() > before });
+    }
+    const one = /^\/internal\/members\/([^/]+)(?:\/(visit|points|pin|link))?$/.exec(p);
+    const m = one && isMemberId(one[1]) ? mockMembers.get(one[1]) : undefined;
+    if (!one || !m) return json(404, { error: "no such member" });
+    const pinNeeded = async () => Boolean(m.pin) && body.override !== true && !(await checkPin(m.pin, body.currentPin ?? body.pin));
+    if (!one[2]) {
+      if (req.method === "GET") return json(200, { member: memberView(m) });
+      if (req.method === "PATCH") return json(200, { member: memberView(mockMembers.update(m.id, body)) });
+      if (req.method === "DELETE") return json(200, { ok: mockMembers.remove(m.id) });
+    }
+    if (one[2] === "visit" && req.method === "POST") {
+      if (m.pin && body.override !== true && (body.pin === undefined || body.pin === "")) return json(401, { error: "This member has a PIN." });
+      if (await pinNeeded()) return json(403, { error: "Wrong PIN." });
+      const after = mockMembers.recordVisit(m.id);
+      return json(200, { member: memberView(after), visit: after.visitCount });
+    }
+    if (one[2] === "points" && req.method === "POST") return json(200, { member: memberView(mockMembers.award(m.id, body as { points: number; note?: string }, o.gameId)) });
+    if (one[2] === "pin") {
+      if (req.method === "POST") return json(200, { ok: await checkPin(m.pin, body.pin) });
+      if (m.pin && body.override !== true && !(await checkPin(m.pin, body.currentPin))) return json(403, { error: "Wrong PIN." });
+      mockMembers.setPin(m.id, req.method === "DELETE" ? null : await hashPin(String(body.pin ?? "")));
+      return json(200, { ok: true });
+    }
+    if (one[2] === "link" && req.method === "POST") {
+      const t = `mock-${m.id}-${Math.random().toString(36).slice(2, 10)}`;
+      mockLinks.set(t, m.id);
+      const next = typeof body.next === "string" && body.next.startsWith("/") && !body.next.startsWith("//") ? `&next=${encodeURIComponent(body.next)}` : "";
+      return json(200, { url: `${origin}${base ?? ""}${PATHS.member}?t=${t}${next}`, expiresAt: new Date(Date.now() + 600_000).toISOString() });
+    }
+    return json(404, { error: "not found" });
+  };
   const finishMatch = async (rec: MatchRecord) => {
     mockMatches.set(rec.matchId, rec);
     console.log(`${c.ok("match")} ${rec.matchId} ${rec.status}${rec.result ? `: ${rec.result.results.map((r) => `#${r.place} ${r.player.name}`).join(", ")}` : ""}`);
@@ -421,6 +507,15 @@ export function mockBox(o: MockBoxOptions) {
       const ok = password === (o.venuePassword ?? "box-password");
       console.log(`${ok ? c.ok("box password accepted") : c.warn("box password refused")} (bg.checkVenuePassword)`);
       return json(200, { ok });
+    }
+    // SDK 0.22.0: members.
+    if (req.url?.startsWith("/internal/members")) {
+      try {
+        return await membersApi(req, json);
+      } catch (err) {
+        if (err instanceof MemberError) return json(err.status, { error: err.message });
+        throw err;
+      }
     }
     // SDK 0.9.0
     if (req.url === "/internal/attention" && req.method === "POST") {
@@ -615,6 +710,28 @@ export function mockBox(o: MockBoxOptions) {
         console.log(`${c.ok("report")} [${r.state}] ${r.message ?? ""}${r.pairing ? `\n    pairing: ${[r.pairing.qr, r.pairing.code].filter(Boolean).join(" · ")}` : ""}${(r.details ?? []).map((d) => `\n    ${d.label}: ${d.value}`).join("")}`);
         return json(200, { ok: true });
       }
+      // SDK 0.22.0: members, for POS connectors.
+      if (url.startsWith("/internal/integration/members")) {
+        if (need("members")) return;
+        try {
+          const body = req.method === "GET" || req.method === "DELETE" ? {} : (JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>);
+          if (url === INTEGRATION_PATHS.memberFind) {
+            const m = (typeof body.externalId === "string" && body.externalId ? mockMembers.findByLink(o.gameId, body.externalId) : undefined) ?? mockMembers.find({ phone: body.phone as string | undefined, email: body.email as string | undefined });
+            return json(200, { member: m ? memberView(m) : null });
+          }
+          const one = /^\/internal\/integration\/members\/([^/]+)(?:\/(link|points))?$/.exec(url);
+          const m = one && mockMembers.get(one[1]);
+          if (!one || !m) return json(404, { error: "no such member" });
+          if (!one[2] && req.method === "GET") return json(200, { member: memberView(m) });
+          if (one[2] === "link" && req.method === "PUT") return json(200, { member: memberView(mockMembers.setLink(m.id, o.gameId, { externalId: String(body.externalId ?? ""), note: body.note as string | undefined })) });
+          if (one[2] === "link" && req.method === "DELETE") return json(200, { member: memberView(mockMembers.setLink(m.id, o.gameId, null)) });
+          if (one[2] === "points" && req.method === "POST") return json(200, { member: memberView(mockMembers.award(m.id, body as { points: number; note?: string }, o.gameId)) });
+          return json(404, { error: "not found" });
+        } catch (err) {
+          if (err instanceof MemberError) return json(err.status, { error: err.message });
+          throw err;
+        }
+      }
       const scene = /^\/internal\/integration\/scenes\/([^/]+)\/run$/.exec(url);
       if (scene && req.method === "POST") {
         if (need("scenes")) return;
@@ -799,7 +916,12 @@ export function mockBox(o: MockBoxOptions) {
       h[HEADERS.screenName] = encodeURIComponent(name || "Box screen");
       h[HEADERS.screenTouch] = touch === "1" ? "1" : "0";
     }
-    const rest = cookies.filter((c) => !c.startsWith(`${MOCK_STAFF_COOKIE}=`) && !c.startsWith(`${MOCK_GUEST_COOKIE}=`) && !c.startsWith(`${MOCK_SCREEN_COOKIE}=`)).join("; ");
+    // SDK 0.22.0: a pretend member, and whether the visitor is at the venue.
+    const member = cookies.find((c) => c.startsWith(`${MOCK_MEMBER_COOKIE}=`))?.slice(MOCK_MEMBER_COOKIE.length + 1);
+    if (member && isMemberId(member)) h[HEADERS.member] = member;
+    h[HEADERS.onSite] = cookies.includes(`${MOCK_OFFSITE_COOKIE}=1`) ? "0" : "1";
+    if (h[HEADERS.onSite] === "0") h[HEADERS.access] = "open";
+    const rest = cookies.filter((c) => ![MOCK_STAFF_COOKIE, MOCK_GUEST_COOKIE, MOCK_SCREEN_COOKIE, MOCK_MEMBER_COOKIE, MOCK_OFFSITE_COOKIE].some((n) => c.startsWith(`${n}=`))).join("; ");
     if (rest) h.cookie = rest;
     else delete h.cookie;
     h["x-forwarded-proto"] = "http";
@@ -867,6 +989,38 @@ export function mockBox(o: MockBoxOptions) {
       res.writeHead(303, { location: `${base ?? ""}${landing}`, "set-cookie": `${MOCK_SCREEN_COOKIE}=${off ? "" : value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
       console.log(c.ok(off ? "no longer a box screen" : `this browser is now a box screen (requests with ${HEADERS.screen}: local:MOCK-1)`));
       return void res.end();
+    }
+    // SDK 0.22.0: be a member (?id=…; ?off=1 to stop), or be somewhere else (off-site).
+    if (staffPath === MOCK_MEMBER_PATH || (base && staffPath === base + MOCK_MEMBER_PATH) || staffPath === PATHS.member || (base && staffPath === base + PATHS.member)) {
+      const q = new URL(req.url!, "http://x").searchParams;
+      const dev = staffPath.endsWith(MOCK_MEMBER_PATH);
+      const off = q.get("off") === "1" || q.get("out") === "1";
+      const t = q.get("t");
+      if (!dev && !off && !t) {
+        res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+        return void res.end("Mock box: how to become a member. On a real box this page says: check in, then scan the code the check-in screen shows.");
+      }
+      const id = off ? "" : dev ? (q.get("id") ?? MOCK_MEMBERS[0].id) : (mockLinks.get(t!) ?? "");
+      if (!off && !mockMembers.get(id)) {
+        res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+        return void res.end("This link has expired or was already used.");
+      }
+      if (t) mockLinks.delete(t);
+      const next = q.get("next");
+      res.writeHead(303, { location: `${base ?? ""}${next && next.startsWith("/") && !next.startsWith("//") ? next : "/"}`, "set-cookie": `${MOCK_MEMBER_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
+      console.log(c.ok(off ? "no longer a member" : `this browser is now member ${id} (requests with ${HEADERS.member})`));
+      return void res.end();
+    }
+    if (staffPath === MOCK_OFFSITE_PATH || (base && staffPath === base + MOCK_OFFSITE_PATH)) {
+      const off = new URL(req.url!, "http://x").searchParams.get("off") === "1";
+      res.writeHead(303, { location: `${base ?? ""}/`, "set-cookie": `${MOCK_OFFSITE_COOKIE}=${off ? "" : "1"}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
+      console.log(c.ok(off ? "back at the venue" : `this browser is now away from the venue (${HEADERS.onSite}: 0${o.manifest?.onSite ? '; this app is "onSite", so it answers 403' : ""})`));
+      return void res.end();
+    }
+    // SDK 0.22.0: an "onSite" app, asked for from somewhere else: refused, as on the box.
+    if (o.manifest?.onSite && String(req.headers.cookie ?? "").includes(`${MOCK_OFFSITE_COOKIE}=1`) && !String(req.headers.cookie ?? "").includes(`${MOCK_STAFF_COOKIE}=1`)) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return void res.end("Only at the venue. (Mock box: open /__bargames/dev/off-site?off=1 to be back on site.)");
     }
     if (req.url?.split("?")[0].startsWith(MOCK_INTEGRATION_PATH)) return void integrationControl(req, res);
     // SDK 0.19.0: POST /__bargames/dev/video-remote { displayId, action }: as if someone used the TV's own remote

@@ -21,6 +21,69 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.22.0 (venue members; apps only for people at the venue)
+
+- **Most modules: nothing to change. Members are optional.** A game that never asks about
+  members works as before, and a visitor who isn't a member plays everything.
+- **The box now keeps the venue's members** (box 0.33.0): the people who checked in. A member
+  has a phone number or an email (at least one), a first name, a nickname, an optional
+  unique handle, visits, points, consent to be texted or emailed, a staff note and tags,
+  a birthday (month and day only), an avatar (a color and an emoji), an optional PIN, and
+  links to the venue's POS. The record and its rules are in `members.ts` (`Member`,
+  `MemberBook`); the box and the mock box run the same code.
+- **Three levels of access:**
+  1. **Any app or game: `"members": { "read": true }`**, then `await bg.member(req)` →
+     `{ memberId, displayName, handle?, avatar?, checkedInRecently } | undefined`.
+     `displayName` is what to show: their nickname, else handle, else first name. You never
+     get a number, an email or a staff note. `undefined` means "not a member here" (also a
+     blocked member, off a box, an older box): carry on as you would for anyone.
+     `bg.describeMember(id)` is the same lookup for an id you stored (a league entry).
+     `bg.memberSignInUrl(next?)` is where to send someone who isn't a member yet.
+  2. **A check-in app: `"members": { "manage": true }`** (apps only), and the venue has to
+     allow it under Settings → Members. Then `bg.members` has everything: `find({ phone?,
+     email? })`, `get`, `create`, `update(id, patch)`, `recordVisit`, `search`, `list`,
+     `count`, `remove`, `import`, `award(id, points, note?)`, `setPin` / `clearPin` /
+     `checkPin`, and `linkUrl(id, { next? })`. `bg.members.access()` → `{ read, manage }`
+     says whether the venue said yes; until then every call throws `MemberError` 403.
+     Errors are `MemberError` with a `status` (400 bad input, 401 PIN needed, 403 wrong PIN /
+     blocked / not allowed, 404, 409 taken or not enough points, 429 PIN locked, 503 off a box).
+  3. **A POS connector (an integration): permission `"members"`.** `box.members.get(id)`,
+     `find({ phone?, email?, externalId? })`, `link(id, externalId, note?)`, `unlink(id)`,
+     `award(id, points, note?)`, and `onMember` on the stream (`{ change: "created" |
+     "updated" | "visit" | "points" | "removed", memberId, visit? }`, the id only). One link
+     per connector, keyed by the connector's id (`member.links.clover`). This is how Clover,
+     Square and the like attach: the box never talks to a POS itself.
+- **PINs.** A member may set a PIN (4-8 digits) so nobody checks in as them with just their
+  number. When `member.hasPin`, `recordVisit(id)` throws 401 without `{ pin }` and 403 with a
+  wrong one; five wrong guesses lock that member's PIN for 15 minutes (429). The box
+  enforces this, not your app. `{ override: true }` is for staff vouching for someone.
+  Changing a PIN needs `currentPin` (or staff's override). The box stores a salted hash and
+  never returns it; staff can clear a forgotten PIN in the box admin.
+- **Recognising a member's phone.** `bg.members.linkUrl(id)` → `{ url, expiresAt }`: a link
+  that works once, for 10 minutes. Show it as a QR after a check-in. The phone that opens it
+  gets a cookie from the gateway (180 days, for the venue's whole address), and from then on
+  every app's requests from that phone carry `x-bargames-member` (the id only; apps never
+  see the cookie) and `bg.member(req)` knows them. `/__bargames/member?out=1` forgets the phone.
+- **`"onSite": true`** in bargames.json: only for people at the venue (its network, its
+  public address, or a whitelisted one), even when the venue lets everyone else play from
+  anywhere or uses the PIN. Away from the venue the gateway answers 403 before your app
+  hears anything, and the games list doesn't offer it. Staff and guest hosts still get in.
+  A check-in app should declare it. The venue can lift it, or add it to any app, per app in
+  the box admin. `bg.onSite(req)` → `true | false | undefined` tells any app where a visitor
+  is (header `x-bargames-on-site`).
+- **Personal data.** Never log a phone number or an email, and never put one in an event:
+  ids only. `maskPhone()` / `maskEmail()` are what the box admin shows until staff ask.
+- **Mock box.** Two pretend members (`MOCK_MEMBERS`: Sam by phone; Riley by email, PIN 1234).
+  `"manage"` counts as approved there (a real box asks the venue first). Open
+  `/__bargames/dev/member` (`?id=…`, `?off=1`) to be a member, `/__bargames/dev/off-site`
+  (`?off=1`) to be away from the venue. A connector with the `members` permission gets the
+  same members and hears changes on its stream.
+- **Moving members you already keep** (check-in 0.1.0): `await bg.members.import(list)` once,
+  then use `bg.members` in place of your own store. It keeps your ids where it can, merges
+  by number or email, and is safe to run again.
+- **Still to come:** signing in by text message, rewards rules (what points buy), a member's
+  own profile page. `bg.profile(req)` stays a stub; use `bg.member(req)`.
+
 ## What's new in SDK 0.21.0 (what staff see of a room, your own buttons, presets)
 
 - **Most modules: nothing to change.** Everything here is optional and additive; box 0.32.0

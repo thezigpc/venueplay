@@ -8,6 +8,7 @@ import { activeGuests, cleanGuestRequest, closingTonight, DEFAULT_GUEST_HOURS, g
 import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeScene, dueNow, isTvStep, sceneRunsLong, WAKE_RETRY_MS, WAKE_TRIES, type HostMode, type Scene, type SceneStep, type Schedule, type TvCaps } from "./scenes.js";
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
+import { Members } from "./members.js";
 import { CONTENT_LEVELS, roomExtras } from "@bargames/sdk";
 import {
   checkTheme,
@@ -151,6 +152,20 @@ export function createApp(d: AppDeps) {
   });
   app.locals.integrations = hub;
   hub.mountInternal(app);
+
+  // ---- members (SDK 0.22.0): the venue's members, for check-in, patron apps and POS connectors (see members.ts)
+  const members = new Members({
+    store: d.state.members,
+    gameAuth,
+    integrationAuth: (req) => hub.authFor(req, "members"),
+    notify: (change, memberId, visit) => hub.memberChanged(change, memberId, visit),
+    daySince: () => nightStart(new Date(), d.state.venue.get().timezone ?? undefined),
+    publicUrl: (game) => buildContext(d.state.venue.get(), game).game.publicUrl,
+    gatewayToken: d.config.gatewayToken,
+    log: d.log,
+  });
+  app.locals.members = members;
+  members.mountInternal(app);
 
   // ---- audio (SDK 0.13.0): apps play on the box's outputs (see audio.ts)
   new AppAudio({
@@ -643,6 +658,9 @@ export function createApp(d: AppDeps) {
       res.json({ ok: true, session });
     }),
   );
+
+  // Box 0.33.0: members for the box admin (Settings → Members).
+  members.mountAdmin(app, () => d.games.list(), async (id, allow) => void (await d.games.patch(id, { membersApproved: allow })));
 
   // A change to TVs, scenes or games: integrations re-sync (only those whose view changed).
   app.use("/api", (req, res, next) => {

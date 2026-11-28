@@ -151,6 +151,35 @@ export const STAFF_TTL_MS = 12 * 3600e3;
 /** One-time staff sign-in links (box admin → a game's admin) last this long. */
 export const STAFF_LINK_TTL_MS = 2 * 60_000;
 
+/**
+ * Box 0.33.0: members. A member's browser carries this cookie after they open their member
+ * link (a "member-link" token from core, good once, for MEMBER_LINK_TTL_MS). The cookie is
+ * a "member" token whose nonce is the member's id; the gateway checks it, strips it and
+ * tells apps x-bargames-member. A removed or blocked member stops being one at core, which
+ * apps ask (bg.member), so the cookie needs no revocation list.
+ */
+export const MEMBER_COOKIE = "bg_member";
+export const MEMBER_LINK_TTL_MS = 10 * 60_000;
+export const MEMBER_TTL_MS = 180 * 24 * 3600_000;
+const MEMBER_ID = /^[a-f0-9]{16}$/;
+
+/** The member id inside a member link token (its nonce: the id, then a random part). */
+export function memberOfLink(secret: string, token: string | undefined, now = Date.now()): { memberId: string; nonce: string; expiresAt: number } | undefined {
+  const t = verifyToken(secret, "member-link", token, now);
+  const memberId = t?.nonce.slice(0, 16);
+  return t && memberId && MEMBER_ID.test(memberId) && t.nonce.length > 16 ? { memberId, nonce: t.nonce, expiresAt: t.expiresAt } : undefined;
+}
+
+export function signMember(secret: string, memberId: string, expiresAt: number): string {
+  return signToken(secret, "member", expiresAt, memberId);
+}
+
+/** The member id behind a member cookie, when it's ours and not expired. */
+export function verifyMember(secret: string, token: string | undefined, now = Date.now()): string | undefined {
+  const t = verifyToken(secret, "member", token, now);
+  return t && MEMBER_ID.test(t.nonce) ? t.nonce : undefined;
+}
+
 /** "Bearer xyz" → "xyz" */
 export function bearer(header: string | string[] | undefined): string {
   const h = Array.isArray(header) ? header[0] : header;
@@ -239,6 +268,11 @@ export interface GatewayRoute {
   path?: string;
   /** Old address: answer every request with a redirect to this URL plus the request's path. */
   redirectTo?: string;
+  /**
+   * Box 0.33.0: only for people at the venue (its network, its public address, a whitelisted
+   * one), even in open mode or with the PIN. Staff and guest hosts still get in.
+   */
+  onSite?: boolean;
 }
 
 export interface WhitelistEntry {
@@ -273,6 +307,8 @@ export interface HubGame {
   kind?: "game" | "app" | "display";
   /** Its open venue/patron rooms (games list "Join" links). Undefined: unknown or not level 2+. */
   rooms?: HubRoom[];
+  /** Box 0.33.0: listed only for visitors at the venue (see GatewayRoute.onSite). */
+  onSite?: boolean;
 }
 
 /** A room on the games list. joinUrl is set only when the game gave a joinPath. */

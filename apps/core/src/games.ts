@@ -12,6 +12,9 @@ export interface GamePatch {
   branding?: GameBranding;
   hostnameAlias?: string | null;
   ownHostname?: boolean;
+  /** Box 0.33.0: null goes back to what the manifest says. */
+  onSite?: boolean | null;
+  membersApproved?: boolean;
 }
 
 export class GameRegistry {
@@ -87,6 +90,8 @@ export class GameRegistry {
     if (patch.enabled !== undefined) next.enabled = Boolean(patch.enabled);
     if (patch.branding) next.branding = sanitizeBranding(game.manifest, patch.branding);
     if (patch.ownHostname !== undefined) next.ownHostname = patch.ownHostname ? true : undefined;
+    if (patch.onSite !== undefined) next.onSite = patch.onSite === null ? undefined : Boolean(patch.onSite);
+    if (patch.membersApproved !== undefined) next.membersApproved = patch.membersApproved && game.manifest.members?.manage ? true : undefined;
     if (patch.hostnameAlias !== undefined) {
       const alias = patch.hostnameAlias?.trim().toLowerCase() || undefined;
       if (alias && !isLabel(alias)) throw new HttpError(400, "hostnameAlias must be a single DNS label (a-z, 0-9, -)");

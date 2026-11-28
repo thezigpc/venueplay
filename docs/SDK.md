@@ -102,6 +102,14 @@ that guest a cookie for this app only and tells the app `x-bargames-guest` (id),
 hours staff chose), on "Turn off", or when the admin password changes; a co-host ends with
 their host. Results can mark teams: `results[].player.team: true`.
 
+**Members (SDK 0.22.0, box 0.33.0):** the venue's members live in core (docs/MEMBERS.md).
+`"members": { "read": true }` gives any module `bg.member(req)` (a display name, never
+contact); `"members": { "manage": true }` plus the venue's OK gives a check-in app
+`bg.members` (the list, check-ins, PINs, points, one-time member links); integrations with
+the `members` permission (POS connectors) get contact, their own link per member and a
+`member` message on the stream. `"onSite": true` keeps an app for people at the venue; the
+gateway enforces it and sends every app `x-bargames-on-site` (`bg.onSite(req)`).
+
 **What staff see of a room (SDK 0.21.0, box 0.32.0):** a room's status may add `next: {
 label }` (the Next button's text), `round` / `rounds`, `phaseLabel`, `spectators` and a
 `review` list (`[{ id, text, author?, at? }]`) that staff resolve with the standard commands

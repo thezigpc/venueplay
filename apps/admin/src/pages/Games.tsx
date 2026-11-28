@@ -348,6 +348,8 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
   const [accent, setAccent] = useState(game.branding.accent ?? "");
   const [alias, setAlias] = useState(game.hostnameAlias ?? "");
   const [ownHost, setOwnHost] = useState(Boolean(game.ownHostname));
+  // Box 0.33.0: only for people at the venue (the venue's choice, else what the app asks for).
+  const [onSite, setOnSite] = useState(game.onSite ?? Boolean(game.manifest.onSite));
   const pathCapable = Boolean(game.manifest.routing?.basePath);
   const onPath = Boolean(game.context.game.basePath);
   const label = (alias.trim().toLowerCase() || game.id);
@@ -424,12 +426,20 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
           <small>This version can't run under a path yet (no "routing" in its bargames.json), so it keeps its own hostname.</small>
         </p>
       )}
+      <label className="check">
+        <input type="checkbox" checked={onSite} onChange={(e) => setOnSite(e.target.checked)} />
+        Only at the venue
+        <small className="muted">
+          People must be on the venue's network, its public address or a whitelisted one, even when "Who can play" lets everyone else in from anywhere. Away from the venue it isn't listed and doesn't open.
+          {game.manifest.onSite ? " This app asks for it." : ""}
+        </small>
+      </label>
       <div className="buttons">
         <button
           className="primary"
           disabled={busy}
           onClick={() =>
-            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}) }))
+            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}), onSite: onSite === Boolean(game.manifest.onSite) ? null : onSite }))
           }
         >
           Save

@@ -1120,9 +1120,8 @@ test("0.20.0: bg.screen(req) on the box's own screens; kiosk apps; checked_in; v
 });
 
 test("0.21.0: room details, review, own buttons, presets, content level, derived colors, results, event bursts", async () => {
-  const { STANDARD_COMMANDS, SDK_VERSION } = await import("./protocol.js");
+  const { STANDARD_COMMANDS } = await import("./protocol.js");
   const { roomExtras, roomExtrasProblems, themeCssVars, mixHex } = await import("./index.js");
-  assert.equal(SDK_VERSION, "0.21.0");
   assert.ok(["approve_item", "hide_item"].every((c) => (STANDARD_COMMANDS as readonly string[]).includes(c)));
 
   // Manifest: buttons for the game's own commands, presets, reading results.
@@ -1224,4 +1223,202 @@ test("0.21.0: room details, review, own buttons, presets, content level, derived
   release!();
   await burst.flush();
   assert.deepEqual(got, ["players_changed:A:1", "players_changed:A:4", "players_changed:B:1", "round_started:A:", "players_changed:A:5"]);
+});
+
+test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box end to end", async () => {
+  const { MemberBook, MemberError, memberView, displayName, hashPin, checkPin, maskPhone, maskEmail, cleanEmail, SDK_VERSION, INTEGRATION_PERMISSIONS } = await import("./index.js");
+  assert.equal(SDK_VERSION, "0.22.0");
+  assert.ok((INTEGRATION_PERMISSIONS as readonly string[]).includes("members"));
+
+  // ---- the rules
+  const changes: string[] = [];
+  const book = new MemberBook(undefined, (c) => changes.push(c.type));
+  assert.throws(() => book.create({ firstName: "Nobody" }), (e: unknown) => e instanceof MemberError && e.status === 400);
+  assert.throws(() => book.create({ phone: "8285550142" }), /E\.164/);
+  assert.throws(() => book.create({ email: "not-an-email" }), /email/);
+  const sam = book.create({ phone: "+18285550142", firstName: "  Sam\n " });
+  assert.match(sam.id, /^[a-f0-9]{16}$/);
+  assert.deepEqual([sam.firstName, sam.visitCount, sam.points, sam.consent.sms.status, sam.consent.email.status], ["Sam", 0, 0, "none", "none"]);
+  assert.equal(book.create({ phone: "+18285550142" }), sam, "the same number is the same member");
+  assert.equal(book.create({ email: " Sam@Example.COM ", phone: "+18285550142" }).email, "sam@example.com", "and an email is filled in");
+  const riley = book.create({ email: "riley@example.com", nickname: "Rye" });
+  assert.equal(riley.phone, undefined);
+  assert.equal(book.find({ email: "RILEY@example.com" }), riley);
+  assert.equal(cleanEmail("a b@c"), undefined);
+
+  assert.equal(displayName(sam), "Sam");
+  book.update(sam.id, { handle: "sammy" });
+  assert.equal(displayName(sam), "sammy");
+  book.update(sam.id, { nickname: "Big Sam", birthday: { month: 2, day: 29 }, ageChecked: true, tags: ["VIP", "vip", "League Night", "bad tag!"], avatar: { color: "#FF8800", icon: "🎱" }, language: "pt-BR", note: " Tips well ", profile: { favoriteDrink: "Kava", "bad key": "x" }, consent: { sms: { status: "yes", at: "2026-11-28T00:00:00.000Z" } } });
+  assert.equal(displayName(sam), "Big Sam", "games show the nickname");
+  assert.deepEqual([sam.birthday, sam.tags, sam.avatar, sam.language, sam.note, sam.profile, sam.consent.sms.status, sam.consent.email.status], [{ month: 2, day: 29 }, ["vip", "league-night"], { color: "#ff8800", icon: "🎱" }, "pt-BR", "Tips well", { favoriteDrink: "Kava" }, "yes", "none"]);
+  assert.ok(sam.ageChecked?.at);
+  assert.throws(() => book.update(sam.id, { birthday: { month: 2, day: 30 } }), /birthday/);
+  assert.throws(() => book.update(riley.id, { handle: "SAMMY" }), (e: unknown) => e instanceof MemberError && e.status === 409);
+  assert.throws(() => book.update(riley.id, { handle: "no" }), /handle/);
+  assert.throws(() => book.update(riley.id, { phone: "+18285550142" }), /Another member/);
+  assert.throws(() => book.update(riley.id, { email: null }), /needs a phone number or an email/);
+  assert.equal(riley.email, "riley@example.com", "a refused change changes nothing");
+  book.update(riley.id, { phone: "+18285550199", email: null });
+  assert.deepEqual([riley.phone, riley.email, book.findByEmail("riley@example.com")], ["+18285550199", undefined, undefined]);
+
+  // Visits, points, blocking.
+  assert.equal(book.recordVisit(sam.id, Date.parse("2026-11-28T20:00:00Z")).visitCount, 1);
+  assert.equal(book.publicView(sam, new Date("2026-11-28T09:00:00Z"))?.checkedInRecently, true);
+  assert.equal(book.publicView(sam, new Date("2026-11-29T09:00:00Z"))?.checkedInRecently, false, "yesterday's visit");
+  assert.deepEqual(book.publicView(riley, new Date(0)), { memberId: riley.id, displayName: "Rye", checkedInRecently: false }, "no visit yet");
+  assert.equal(book.award(sam.id, { points: 50, note: "Trivia win" }, "trivia").points, 50);
+  assert.throws(() => book.award(sam.id, { points: -51 }, "clover"), (e: unknown) => e instanceof MemberError && e.status === 409);
+  assert.throws(() => book.award(sam.id, { points: 1.5 }, "x"), /whole number/);
+  assert.deepEqual(book.award(sam.id, { points: -20 }, "clover").pointsLog?.map((e) => [e.delta, e.by]), [[50, "trivia"], [-20, "clover"]]);
+  book.update(riley.id, { blocked: { reason: "Ask the owner" } });
+  assert.throws(() => book.recordVisit(riley.id), (e: unknown) => e instanceof MemberError && e.status === 403);
+  assert.equal(book.publicView(riley, new Date(0)), undefined, "blocked: not a member to apps");
+  book.update(riley.id, { blocked: false });
+
+  // Search, links, PINs.
+  assert.deepEqual(book.search({ digits: "0142" }).members.map((m) => m.id), [sam.id]);
+  assert.deepEqual(book.search({ name: "rye" }).members.map((m) => m.id), [riley.id]);
+  assert.deepEqual(book.search({ tag: "vip" }).members.map((m) => m.id), [sam.id]);
+  assert.equal(book.search().total, 2);
+  book.setLink(sam.id, "clover", { externalId: "CUST-1", note: "Tab open" });
+  book.setLink(sam.id, "square", { externalId: "SQ-9" });
+  assert.equal(book.findByLink("clover", "CUST-1"), sam);
+  assert.deepEqual(Object.keys(book.setLink(sam.id, "clover", null).links ?? {}), ["square"]);
+  const pin = await hashPin("4821");
+  assert.ok(!JSON.stringify(pin).includes("4821"));
+  assert.deepEqual([await checkPin(pin, "4821"), await checkPin(pin, "4822"), await checkPin(undefined, "4821"), await checkPin(pin, "48")], [true, false, false, false]);
+  await assert.rejects(hashPin("12"), /4-8 digits/);
+  book.setPin(sam.id, pin);
+  const view = memberView(sam) as ReturnType<typeof memberView> & { pin?: unknown };
+  assert.deepEqual([view.hasPin, view.pin], [true, undefined], "apps never get the PIN, not even hashed");
+  assert.deepEqual([maskPhone("+18285550142"), maskEmail("sam@example.com")], ["(•••) •••-0142", "s•••@example.com"]);
+
+  // Saved and loaded back; junk and duplicates are dropped; importing merges by number or email.
+  const again = new MemberBook(JSON.parse(JSON.stringify({ members: [...book.toJSON().members, { id: "zz", phone: "+1" }, { ...sam, id: "ffffffffffffffff" }] })));
+  assert.equal(again.count(), 2);
+  assert.deepEqual(again.get(sam.id), sam);
+  const merged = again.import([{ phone: "+18285550142", firstSeen: "2020-01-01T00:00:00.000Z", visitCount: 40, points: 999, pin, links: { clover: { externalId: "x" } } }, { email: "new@example.com", firstName: "New", points: 999, pin }, { firstName: "No contact" }]);
+  assert.deepEqual(merged, { added: 1, merged: 1, skipped: 1 });
+  assert.deepEqual([again.get(sam.id)!.firstSeen, again.get(sam.id)!.visitCount, again.get(sam.id)!.points], ["2020-01-01T00:00:00.000Z", 40, 30], "history merges; points stay this box's");
+  const fresh = again.findByEmail("new@example.com")!;
+  assert.deepEqual([fresh.points, fresh.pin, fresh.links], [0, undefined, undefined]);
+  assert.equal(book.remove(riley.id), true);
+  assert.equal(book.find({ phone: "+18285550199" }), undefined);
+  assert.ok(changes.includes("created") && changes.includes("visit") && changes.includes("points") && changes.includes("removed"));
+
+  // ---- the manifest
+  const app = { id: "checkin", name: "Check-in", kind: "app", version: "0.2.0", image: "x/c:1", port: 3016, sdk: { version: "0.22.0", level: 1 }, routes: { player: "/", table: "/kiosk" } };
+  const m = validateManifest({ ...app, members: { manage: true }, onSite: true });
+  assert.ok(m.ok);
+  assert.deepEqual([m.manifest.members, m.manifest.onSite], [{ read: true, manage: true }, true]);
+  const g = validateManifest({ id: "bingo", name: "Bingo", version: "1.0.0", image: "x/b:1", port: 3002, sdk: { version: "0.22.0", level: 1 }, routes: { player: "/" }, members: { manage: true } });
+  assert.ok(g.ok && g.manifest.members?.manage === undefined && g.manifest.members?.read === true && g.warnings.some((w) => w.startsWith("members.manage")), "a game only reads");
+  assert.equal(validateManifest({ ...app, members: true }).ok, false);
+  assert.equal(validateManifest({ ...app, onSite: "yes" }).ok, false);
+  const plain = validateManifest(app);
+  assert.ok(plain.ok && plain.manifest.members === undefined && plain.manifest.onSite === undefined, "members are optional");
+  const pos = validateManifest({ id: "clover", name: "Clover", kind: "integration", version: "0.1.0", image: "x/cl:1", sdk: { version: "0.22.0", level: 1 }, integration: { permissions: ["members"] }, network: { internet: true } });
+  assert.ok(pos.ok && pos.manifest.integration?.permissions.includes("members"));
+
+  // ---- the mock box, as a check-in app sees it
+  const { mockBox, MOCK_MEMBERS, MOCK_MEMBER_PATH, MOCK_OFFSITE_PATH } = await import("./devbox.js");
+  const log = console.log;
+  console.log = () => undefined;
+  let bg: ReturnType<typeof createBarGames> | undefined;
+  const appServer = createServer((req, res) => {
+    void (async () => res.end(JSON.stringify({ member: (await bg!.member(req)) ?? null, onSite: bg!.onSite(req) ?? null, cookie: req.headers.cookie ?? null })))();
+  }).listen(0);
+  await new Promise((r2) => appServer.once("listening", r2));
+  const box = mockBox({ gameId: "checkin", displayName: "Check-in", gameUrl: `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`, corePort: 0, gatewayPort: 0, manifest: m.manifest });
+  await Promise.all([new Promise((r2) => box.core.once("listening", r2)), new Promise((r2) => box.gateway.once("listening", r2))]);
+  try {
+    bg = createBarGames({ coreUrl: `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`, token: "dev-token", gameId: "checkin" });
+    const gw = `http://127.0.0.1:${(box.gateway.address() as AddressInfo).port}`;
+    assert.deepEqual(await bg.members.access(), { read: true, manage: true });
+    assert.equal(await bg.members.count(), 2);
+    const known = await bg.members.find({ phone: MOCK_MEMBERS[0].phone });
+    assert.equal(known?.nickname, "Big Sam");
+    assert.equal(await bg.members.find({ phone: "+18285559999" }), undefined);
+    const made = await bg.members.create({ phone: "+18285559999", firstName: "Pat" });
+    assert.ok(made.created && made.member.hasPin === false);
+    assert.equal((await bg.members.recordVisit(made.member.id)).visit, 1);
+    assert.equal((await bg.members.update(made.member.id, { nickname: "Patty" })).nickname, "Patty");
+    assert.equal((await bg.members.award(made.member.id, 10, "First visit")).points, 10);
+    await assert.rejects(bg.members.award(made.member.id, -50), (e: unknown) => e instanceof MemberError && e.status === 409);
+    assert.equal(await bg.members.get("ffffffffffffffff"), undefined);
+
+    // A PIN: a number alone no longer checks them in.
+    await bg.members.setPin(made.member.id, "2468");
+    await assert.rejects(bg.members.recordVisit(made.member.id), (e: unknown) => e instanceof MemberError && e.status === 401);
+    await assert.rejects(bg.members.recordVisit(made.member.id, { pin: "0000" }), (e: unknown) => e instanceof MemberError && e.status === 403);
+    assert.equal((await bg.members.recordVisit(made.member.id, { pin: "2468" })).visit, 2);
+    assert.deepEqual([await bg.members.checkPin(made.member.id, "2468"), await bg.members.checkPin(made.member.id, "1111")], [true, false]);
+    await assert.rejects(bg.members.setPin(made.member.id, "1357"), (e: unknown) => e instanceof MemberError && e.status === 403);
+    await bg.members.clearPin(made.member.id, { override: true });
+    assert.equal((await bg.members.get(made.member.id))?.hasPin, false);
+
+    // The member link: a phone opens it once, and every page then knows the member.
+    const page = async (cookie?: string) => (await (await fetch(`${gw}/`, { headers: cookie ? { cookie } : {} })).json()) as { member: { memberId: string; displayName: string } | null; onSite: boolean | null; cookie: string | null };
+    assert.deepEqual(await page(), { member: null, onSite: true, cookie: null }, "no member: the page works as before");
+    const link = await bg.members.linkUrl(made.member.id, { next: "/me" });
+    const opened = await fetch(link.url.replace(/^http:\/\/[^/]+/, gw), { redirect: "manual" });
+    assert.equal(opened.headers.get("location"), "/me");
+    const cookie = opened.headers.get("set-cookie")!.split(";")[0];
+    const me = await page(`${cookie}; mine=1`);
+    assert.deepEqual([me.member?.memberId, me.member?.displayName, me.cookie], [made.member.id, "Patty", "mine=1"]);
+    assert.equal((await fetch(link.url.replace(/^http:\/\/[^/]+/, gw), { redirect: "manual" })).status, 403, "once");
+    const dev = await fetch(`${gw}${MOCK_MEMBER_PATH}`, { redirect: "manual" });
+    assert.equal((await page(dev.headers.get("set-cookie")!.split(";")[0])).member?.displayName, "Big Sam");
+    assert.match(String(await bg.memberSignInUrl("/league")), /\/__bargames\/member\?next=%2Fleague$/);
+    assert.equal((await page(`x=1`)).member, null);
+    const forged = (await (await fetch(`${gw}/`, { headers: { "x-bargames-member": MOCK_MEMBERS[0].id } })).json()) as { member: unknown };
+    assert.equal(forged.member, null);
+
+    // Away from the venue: an on-site app answers 403; staff still get in.
+    const away = (await fetch(`${gw}${MOCK_OFFSITE_PATH}`, { redirect: "manual" })).headers.get("set-cookie")!.split(";")[0];
+    assert.equal((await fetch(`${gw}/`, { headers: { cookie: away } })).status, 403);
+
+    assert.equal(await bg.members.remove(made.member.id), true);
+    assert.equal(await bg.describeMember(made.member.id), undefined, "a removed member stops being one");
+
+    // Off a box: no members, and nothing throws for a game that only reads.
+    const alone = createBarGames({ coreUrl: "", token: "", gameId: "checkin" });
+    assert.deepEqual(await alone.members.access(), { read: false, manage: false });
+    assert.equal(await alone.member({ headers: { "x-bargames-via": "1", "x-bargames-member": MOCK_MEMBERS[0].id } } as never), undefined);
+    assert.equal(alone.onSite({ headers: { "x-bargames-via": "1", "x-bargames-on-site": "1" } } as never), undefined);
+    assert.equal(await alone.memberSignInUrl(), undefined);
+    await assert.rejects(alone.members.count(), (e: unknown) => e instanceof MemberError && e.status === 503);
+  } finally {
+    console.log = log;
+    box.core.close();
+    box.gateway.close();
+    appServer.close();
+  }
+
+  // ---- the mock box, as a POS connector sees it
+  const { createIntegration, BoxError } = await import("./integration.js");
+  console.log = () => undefined;
+  const posBox = mockBox({ gameId: "clover", displayName: "Clover", gameUrl: "http://127.0.0.1:9", corePort: 0, gatewayPort: 0, manifest: pos.ok ? pos.manifest : undefined });
+  await Promise.all([new Promise((r2) => posBox.core.once("listening", r2)), new Promise((r2) => posBox.gateway.once("listening", r2))]);
+  try {
+    const conn = createIntegration({ coreUrl: `http://127.0.0.1:${(posBox.core.address() as AddressInfo).port}`, token: "dev-token" });
+    const heard: string[] = [];
+    const stop = conn.connect({ onMember: (msg) => heard.push(`${msg.change}:${msg.memberId}`) });
+    await new Promise((r2) => setTimeout(r2, 150));
+    const who = await conn.members.find({ phone: MOCK_MEMBERS[0].phone });
+    assert.equal(who?.firstName, "Sam");
+    assert.equal((await conn.members.link(who!.id, "CUST-1042", "Tab open")).links?.clover.externalId, "CUST-1042");
+    assert.equal((await conn.members.find({ externalId: "CUST-1042" }))?.id, who!.id);
+    assert.equal((await conn.members.award(who!.id, 5, "Purchase")).points, 125);
+    assert.equal((await conn.members.unlink(who!.id)).links, undefined);
+    await assert.rejects(conn.members.get("ffffffffffffffff"), (e: unknown) => e instanceof BoxError && e.status === 404);
+    await new Promise((r2) => setTimeout(r2, 100));
+    stop();
+    assert.ok(heard.includes(`updated:${who!.id}`) && heard.includes(`points:${who!.id}`), "the connector hears changes, by id only");
+  } finally {
+    console.log = log;
+    posBox.core.close();
+    posBox.gateway.close();
+  }
 });

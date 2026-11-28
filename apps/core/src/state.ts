@@ -6,7 +6,7 @@ import type { CloudflareSettings } from "./cloudflare/service.js";
 import type { StartupRule } from "./startup.js";
 import type { ResultEntry } from "./leaderboard.js";
 import { DEFAULT_CLOSING, sceneOf, type ClosingSettings, type Scene, type Schedule } from "./scenes.js";
-import type { MatchRecord } from "@bargames/sdk";
+import type { MatchRecord, Member } from "@bargames/sdk";
 import { DEFAULT_GUESTS, type GuestStore } from "./guests.js";
 
 export interface VenueSettings {
@@ -81,6 +81,18 @@ export interface InstalledGame {
    * more keeps running with these until the venue approves the new ones.
    */
   granted?: IntegrationPermission[];
+  /** Box 0.33.0: the venue lets this app manage members (its manifest asks: members.manage). */
+  membersApproved?: boolean;
+  /**
+   * Box 0.33.0: the venue's choice for "only at the venue". Absent: what the manifest says
+   * (onSite). false lifts a manifest's onSite; true adds it to an app that didn't ask.
+   */
+  onSite?: boolean;
+}
+
+/** Whether this module is only for people at the venue: the venue's choice, else the manifest's. */
+export function onSiteOnly(g: InstalledGame): boolean {
+  return g.onSite ?? Boolean(g.manifest.onSite);
 }
 
 export const DEFAULT_VENUE: VenueSettings = {
@@ -186,6 +198,8 @@ export function openState(dataDir: string) {
     matches: new JsonStore<{ matches: MatchRecord[] }>(path.join(dataDir, "matches.json"), { matches: [] }),
     /** Box 0.19.0: guest staff links (one app's controls for a guest host) and who may add co-hosts. */
     guests: new JsonStore<GuestStore>(path.join(dataDir, "guests.json"), DEFAULT_GUESTS, 0o600),
+    /** Box 0.33.0: the venue's members (names, numbers, emails, hashed PINs): owner-only. */
+    members: new JsonStore<{ members: Member[] }>(path.join(dataDir, "members.json"), { members: [] }, 0o600),
     /** Box 0.16.0: one-tap announcement texts for staff. */
     announcementPresets: new JsonStore<{ presets: AnnouncementPreset[] }>(path.join(dataDir, "announcement-presets.json"), { presets: DEFAULT_ANNOUNCEMENT_PRESETS }),
   };

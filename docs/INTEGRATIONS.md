@@ -203,3 +203,7 @@ BG_CORE_URL=http://127.0.0.1:7199 BG_GAME_TOKEN=dev-token npm run dev
 - **Keep private details out of the repo.** The repos may be public, so never commit LAN
   addresses, names, MQTT logins or pairing codes. In examples, use the documentation ranges
   (192.0.2.x).
+
+## Members (SDK 0.22.0)
+
+The `members` permission is for POS connectors (Clover, Square). It gives `box.members.get`, `find`, `link`, `unlink` and `award`, and `onMember` on the stream. See docs/MEMBERS.md.

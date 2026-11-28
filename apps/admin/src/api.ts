@@ -137,6 +137,8 @@ export interface Game {
   hostnameAlias?: string;
   /** Path routing: keep this game on its own hostname. */
   ownHostname?: boolean;
+  /** Box 0.33.0: the venue's "only at the venue" choice; absent: what the manifest says. */
+  onSite?: boolean;
   host: string;
   context: VenueContext;
   state: string;
@@ -359,6 +361,36 @@ export interface GuestsOverview {
   defaultHours: number;
 }
 
+/** Box 0.33.0: a member as the admin lists them (contact masked). */
+export interface MemberRow {
+  id: string;
+  displayName: string;
+  firstName: string;
+  nickname?: string;
+  handle?: string;
+  phoneMasked?: string;
+  emailMasked?: string;
+  firstSeen: string;
+  lastSeen: string;
+  visitCount: number;
+  points: number;
+  pointsLog?: { at: string; delta: number; note?: string; by: string }[];
+  note?: string;
+  tags?: string[];
+  avatar?: { color?: string; icon?: string };
+  blocked?: { at: string; reason?: string };
+  ageChecked?: { at: string };
+  links?: Record<string, { externalId: string; linkedAt: string; note?: string }>;
+  hasPin: boolean;
+}
+export interface MembersOverview {
+  count: number;
+  total: number;
+  members: MemberRow[];
+  linked: Record<string, number>;
+  apps: { id: string; name: string; approved: boolean; enabled: boolean }[];
+}
+
 export interface RoomsOverview {
   at: string;
   games: { id: string; name: string; publicUrl?: string; commands: string[]; actions?: { command: string; label: string; confirm?: string; danger?: boolean }[]; error?: string; rooms: (RoomSummary & { tvs: { id: string; name: string }[]; /** Box 0.15.5: rooms the box created. */ hostUrl?: string })[] }[];
@@ -482,7 +514,7 @@ export const api = {
   checkUpdates: () => call<Updates>("POST", "/games/updates/check"),
   updateGame: (id: string, force = false) => call<{ game: Game; from: string; warnings: string[] }>("POST", `/games/${encodeURIComponent(id)}/update`, force ? { force: true } : undefined),
   install: (url: string, hostnameAlias?: string) => call<{ game: Game; upgraded: boolean; warnings: string[] }>("POST", "/games/install", { url, hostnameAlias: hostnameAlias || undefined }),
-  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean }) => call<Game>("PATCH", `/games/${id}`, patch),
+  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean; onSite?: boolean | null }) => call<Game>("PATCH", `/games/${id}`, patch),
   removeGame: (id: string) => call("DELETE", `/games/${id}`),
   events: () => call<BarGamesEvent[]>("GET", "/events/recent?limit=30"),
   displays: () => call<Display[]>("GET", "/broker/displays?health=1"),
@@ -526,6 +558,20 @@ export const api = {
   command: (id: string, body: { command: string; roomCode?: string; args?: Record<string, unknown> }) =>
     call<{ ok: boolean; message?: string; data?: unknown }>("POST", `/games/${encodeURIComponent(id)}/command`, body),
   rooms: () => call<RoomsOverview>("GET", "/rooms"),
+  members: (q = "") => call<MembersOverview>("GET", `/members${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  patchMember: (id: string, patch: Record<string, unknown>) => call<{ member: MemberRow }>("PATCH", `/members/${id}`, patch),
+  revealMember: (id: string) => call<{ phone: string | null; email: string | null }>("POST", `/members/${id}/reveal`, {}),
+  memberPoints: (id: string, points: number, note?: string) => call<{ member: MemberRow }>("POST", `/members/${id}/points`, { points, note }),
+  clearMemberPin: (id: string) => call<{ ok: boolean }>("DELETE", `/members/${id}/pin`),
+  removeMember: (id: string) => call<{ ok: boolean }>("DELETE", `/members/${id}`),
+  memberAccess: (appId: string, allow: boolean) => call<{ ok: boolean }>("PUT", `/members/access/${encodeURIComponent(appId)}`, { allow }),
+  exportMembers: async (): Promise<Blob> => {
+    const headers: Record<string, string> = { "content-type": "application/json" };
+    if (fallbackSession) headers["x-bargames-admin-session"] = fallbackSession;
+    const res = await fetch(bgUrl("/api/members/export"), { method: "POST", headers, body: JSON.stringify({ confirm: "export" }), credentials: "same-origin" });
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    return res.blob();
+  },
   hostQrUrl: (gameId: string, code: string) => imgUrl(`/rooms/${encodeURIComponent(gameId)}/${encodeURIComponent(code)}/host.svg`),
   announcement: () => call<Announcement | null>("GET", "/announcement"),
   announce: (text: string, minutes?: number, where: { show?: "everywhere" | "phones" | "tvs"; position?: "top" | "bottom" } = {}) => call<Announcement>("PUT", "/announcement", { text, minutes, ...where }),

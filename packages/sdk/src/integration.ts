@@ -13,6 +13,7 @@
 // nothing, so an integration can be developed against `bargames mock-box`.
 
 import { ENV, INTEGRATION_PATHS, type BarGamesEvent, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport } from "./protocol.js";
+import type { MemberView } from "./members.js";
 
 export interface IntegrationOptions {
   /** Default: process.env.BG_CORE_URL. */
@@ -29,6 +30,11 @@ export interface StreamHandlers {
   onCatalog?: (catalog: IntegrationCatalog, first: boolean) => void;
   onEvent?: (event: BarGamesEvent) => void;
   onScene?: (msg: Extract<IntegrationMessage, { type: "scene" }>) => void;
+  /**
+   * SDK 0.22.0 (permission "members"): a member checked in ("visit"), joined, changed, got
+   * points, or was removed. Only the id: box.members.get(id) has the rest.
+   */
+  onMember?: (msg: Extract<IntegrationMessage, { type: "member" }>) => void;
   /** Staff pressed one of your report's `actions` (its id). */
   onAction?: (action: string) => void;
   /** Connected (true) or lost, reconnecting (false). */
@@ -75,6 +81,21 @@ export function createIntegration(opts: IntegrationOptions = {}) {
     /** Runs a scene; resolves with each step's result. */
     runScene: (id: string) => call<{ ok: boolean; steps: { step: string; ok: boolean; message?: string }[] }>("POST", INTEGRATION_PATHS.scene(id)),
     tvPower: (id: string, on: boolean) => call<{ ok: boolean }>("POST", INTEGRATION_PATHS.tvPower(id), { on }),
+    /**
+     * SDK 0.22.0 (permission "members"): the venue's members, for POS connectors. Names and
+     * contact are personal data: use them for the venue's own customer records only, and
+     * never log them.
+     */
+    members: {
+      get: async (id: string) => (await call<{ member: MemberView }>("GET", INTEGRATION_PATHS.member(id))).member,
+      /** By phone, by email, or by your own id for them (the link you set earlier). */
+      find: async (by: { phone?: string; email?: string; externalId?: string }) => (await call<{ member: MemberView | null }>("POST", INTEGRATION_PATHS.memberFind, by)).member ?? undefined,
+      /** Your record for this member over there (a POS customer id). One per connector. */
+      link: async (id: string, externalId: string, note?: string) => (await call<{ member: MemberView }>("PUT", INTEGRATION_PATHS.memberLink(id), { externalId, note })).member,
+      unlink: async (id: string) => (await call<{ member: MemberView }>("DELETE", INTEGRATION_PATHS.memberLink(id))).member,
+      /** Points a purchase earned (positive) or a reward spent (negative; never below zero). */
+      award: async (id: string, points: number, note?: string) => (await call<{ member: MemberView }>("POST", INTEGRATION_PATHS.memberPoints(id), { points, note })).member,
+    },
     /** Tells the box admin how this integration is doing. Send it on start and on every change. */
     report: (r: IntegrationReport) => call<{ ok: boolean }>("PUT", INTEGRATION_PATHS.report, r),
     /** Opens the live stream (reconnects with backoff). Returns a function that closes it. */
@@ -120,6 +141,7 @@ export function createIntegration(opts: IntegrationOptions = {}) {
                   first = false;
                 } else if (msg.type === "event") h.onEvent?.(msg.event);
                 else if (msg.type === "scene") h.onScene?.(msg);
+                else if (msg.type === "member") h.onMember?.(msg);
                 else if (msg.type === "action") h.onAction?.(msg.action);
               }
             }

@@ -112,6 +112,16 @@ export function roomLinkPage(venue: VenueInfo | undefined, code: string, matches
   return page(venue, `Room ${code}`, `<h1>Room ${esc(code)}</h1><p>More than one game has a room with that code. Which one?</p><div class="entry"><ul class="rooms">${li}</ul></div>`);
 }
 
+/** Box 0.33.0: an app that's only for people at the venue, opened from somewhere else. */
+export function onSitePage(venue: VenueInfo | undefined, appName: string): string {
+  const ssid = venue?.wifi?.ssid;
+  return page(
+    venue,
+    "Only at the venue",
+    `<h1>Only at ${esc(venue?.name ?? "the venue")}</h1><p>${esc(appName)} works when you're here.</p>` + (ssid ? `<div class="card"><p>Connect to</p><div class="ssid">${esc(ssid)}</div><p>and open it again.</p></div>` : ""),
+  );
+}
+
 export function simplePage(venue: VenueInfo | undefined, title: string, text: string): string {
   return page(venue, title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>`);
 }

@@ -7,6 +7,7 @@ import { useLoad } from "../useLoad";
 import { AccessPage } from "./Access";
 import { DevicesPage } from "./Devices";
 import { InternetPage } from "./Internet";
+import { MembersPage } from "./Members";
 import { BackupPage } from "./Backup";
 import { ClosingCard, SchedulesCard } from "./Scenes";
 import { SigninPage } from "./Signin";
@@ -18,6 +19,7 @@ import { WifiPage, wifiSummary } from "./Wifi";
 const PAGES: Record<string, string> = {
   venue: "Venue",
   access: "Who can play",
+  members: "Members",
   internet: "Internet address",
   wifi: "Box Wi-Fi",
   system: "Box and updates",
@@ -40,6 +42,7 @@ export function SettingsPage({ page }: { page?: string }) {
         </div>
         {page === "venue" && <VenuePage />}
         {page === "access" && <AccessPage />}
+        {page === "members" && <MembersPage />}
         {page === "internet" && <InternetPage />}
         {page === "wifi" && <WifiPage />}
         {page === "system" && <SystemPage />}
@@ -64,6 +67,8 @@ function Hub() {
   const wifi = useLoad(api.wifi, 30_000);
   const integrations = useLoad(api.integrations, 30_000);
   const audio = useLoad(api.audio, 30_000);
+  const members = useLoad(() => api.members(), 60_000);
+  const waitingApps = (members.data?.apps ?? []).filter((x) => x.enabled && !x.approved);
 
   const v = venue.data;
   const a = access.data;
@@ -93,6 +98,13 @@ function Hub() {
           to="access"
           title="Who can play"
           detail={a ? [a.open ? "Open to anyone" : a.autoVenueIp || a.venueCidrs.length ? "Venue Wi-Fi only" : "Local network only", a.pinEnabled ? "venue PIN on" : "venue PIN off", cast.data ? (cast.data.pin ? "TV PIN on" : "TV PIN off") : ""].filter(Boolean).join(" · ") : access.error || "…"}
+        />
+        <Row
+          to="members"
+          title="Members"
+          level={waitingApps.length ? "warn" : undefined}
+          badge={waitingApps.length ? String(waitingApps.length) : undefined}
+          detail={members.data ? (waitingApps.length ? `${waitingApps[0].name} is waiting for your OK to manage members` : members.data.count ? `${members.data.count} member${members.data.count === 1 ? "" : "s"}` : "None yet: they join by checking in") : members.error || "…"}
         />
         <Row
           to="internet"

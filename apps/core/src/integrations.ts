@@ -213,6 +213,17 @@ export class IntegrationHub {
     for (const s of this.streams) if (s.perms.has("scenes")) this.send(s, { type: "scene", sceneId, ok, by, at });
   }
 
+  /** Box 0.33.0: the integration behind a request, with this permission (members.ts uses it). */
+  authFor(req: Request, need: IntegrationPermission): InstalledGame {
+    return this.auth(req, need).game;
+  }
+
+  /** Box 0.33.0: a member changed: connectors with "members" hear the id, never the contact. */
+  memberChanged(change: "created" | "updated" | "visit" | "points" | "removed", memberId: string, visit?: number): void {
+    const at = new Date().toISOString();
+    for (const s of this.streams) if (s.perms.has("members")) this.send(s, { type: "member", change, memberId, ...(visit !== undefined ? { visit } : {}), at });
+  }
+
   /** Closes an integration's streams (turned off, removed, permissions changed). */
   disconnect(id: string): void {
     for (const s of this.streams) {

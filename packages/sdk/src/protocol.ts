@@ -1,7 +1,7 @@
 // The contract between a game and the Bar Games box. Everything here is plain data,
 // safe to import from browser code, Node code, and the box itself.
 
-export const SDK_VERSION = "0.21.0";
+export const SDK_VERSION = "0.22.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -549,6 +549,11 @@ export const PATHS = {
   live: "/__bargames/live.json",
   /** SDK 0.16.0: a guest staff link (the gateway handles it: sets the guest cookie, then your `guests.path`). */
   guest: "/__bargames/guest",
+  /**
+   * SDK 0.22.0: a member's link (the gateway handles it: ?t=<one-time link> makes this
+   * browser the member's, ?out=1 forgets it, neither: how to become a member). &next=/path.
+   */
+  member: "/__bargames/member",
 } as const;
 
 /** Headers the gateway adds to every proxied request. */
@@ -574,6 +579,16 @@ export const HEADERS = {
   screen: "x-bargames-screen",
   screenName: "x-bargames-screen-name",
   screenTouch: "x-bargames-screen-touch",
+  /**
+   * SDK 0.22.0 (box 0.33.0): the member whose browser this is (they opened their member
+   * link here). Only the member's id; ask the box who that is with bg.member(req).
+   */
+  member: "x-bargames-member",
+  /**
+   * SDK 0.22.0: "1" when the visitor is at the venue (on its network, its public address or
+   * a whitelisted one), "0" when the venue's open mode or PIN let them in from elsewhere.
+   */
+  onSite: "x-bargames-on-site",
 } as const;
 
 /** Why the gateway let a request in. */
@@ -626,6 +641,33 @@ export interface LeaderboardSummary {
   /** Since the venue's day started (4 AM local). Most wins first. */
   tonight: { name: string; wins: number; best?: number }[];
 }
+
+/** SDK 0.22.0: where an app talks to the box about members (see members.ts for who may). */
+export const MEMBER_PATHS = {
+  /** GET: { manage, read } for this app. */
+  access: "/internal/members/access",
+  /** GET ?id=: MemberPublic for "read" apps (404: no such member, or blocked). */
+  public: "/internal/members/public",
+  /** POST { phone?, email? } → { member } (null when there's none). */
+  find: "/internal/members/find",
+  /** GET: { members } (everyone). POST { phone?, email?, firstName?, nickname? }: create. */
+  list: "/internal/members",
+  count: "/internal/members/count",
+  /** POST { digits?, name?, tag?, limit? } → { total, members }. */
+  search: "/internal/members/search",
+  /** POST { members: [...] } → { added, merged, skipped }. */
+  import: "/internal/members/import",
+  /** GET, PATCH (a MemberPatch), DELETE. */
+  one: (id: string) => `/internal/members/${encodeURIComponent(id)}`,
+  /** POST { pin?, override? } → { member, visit }. */
+  visit: (id: string) => `/internal/members/${encodeURIComponent(id)}/visit`,
+  /** POST { points, note? } → { member }. */
+  points: (id: string) => `/internal/members/${encodeURIComponent(id)}/points`,
+  /** PUT { pin } sets it; DELETE removes it; POST { pin } → { ok } checks it. */
+  pin: (id: string) => `/internal/members/${encodeURIComponent(id)}/pin`,
+  /** POST { next? } → { url, expiresAt }: a one-time link that makes a browser this member's. */
+  link: (id: string) => `/internal/members/${encodeURIComponent(id)}/link`,
+} as const;
 
 /** STUB (planned): a player's venue profile, shared across games on the box. */
 export interface PlayerProfile {
@@ -898,6 +940,14 @@ export const INTEGRATION_PATHS = {
   scene: (id: string) => `/internal/integration/scenes/${encodeURIComponent(id)}/run`,
   /** POST { on: boolean }: switch a TV on or off. Permission "tvs". */
   tvPower: (id: string) => `/internal/integration/tvs/${encodeURIComponent(id)}/power`,
+  /** SDK 0.22.0, permission "members". GET: one member (name and contact included). */
+  member: (id: string) => `/internal/integration/members/${encodeURIComponent(id)}`,
+  /** POST { phone?, email?, externalId? } → { member } (null when none; externalId: your own link). */
+  memberFind: "/internal/integration/members/find",
+  /** PUT { externalId, note? }: your link on the member. DELETE removes it. */
+  memberLink: (id: string) => `/internal/integration/members/${encodeURIComponent(id)}/link`,
+  /** POST { points, note? }: add or take points (a purchase earned them, a reward spent them). */
+  memberPoints: (id: string) => `/internal/integration/members/${encodeURIComponent(id)}/points`,
 } as const;
 
 export interface IntegrationScene {
@@ -947,6 +997,11 @@ export type IntegrationMessage =
   | { type: "event"; event: BarGamesEvent }
   /** A scene ran, from anywhere (the admin, a schedule, an integration). Permission "scenes". */
   | { type: "scene"; sceneId: string; ok: boolean; by: string; at: string }
+  /**
+   * SDK 0.22.0, permission "members": a member checked in, joined, changed, or was removed.
+   * Only the id; ask for the member (INTEGRATION_PATHS.member) when you need more.
+   */
+  | { type: "member"; change: "created" | "updated" | "visit" | "points" | "removed"; memberId: string; visit?: number; at: string }
   /** Staff pressed one of the buttons from your report's `actions` on the Smart home page. */
   | { type: "action"; action: string; at: string };
 

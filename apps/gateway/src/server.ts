@@ -1,4 +1,4 @@
-import { ADMIN_COOKIE, GATEWAY_PROOF_HEADER, GUEST_COOKIE_PREFIX, safeEqual, SCREEN_COOKIE, signToken, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
+import { ADMIN_COOKIE, GATEWAY_PROOF_HEADER, GUEST_COOKIE_PREFIX, MEMBER_COOKIE, MEMBER_TTL_MS, memberOfLink, safeEqual, SCREEN_COOKIE, signMember, signToken, verifyMember, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
 import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, themeToCss, type VenueContext } from "@bargames/sdk";
 import httpProxy from "http-proxy";
 import { createHash, createHmac, randomBytes } from "node:crypto";
@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import type { Duplex } from "node:stream";
 import { checkAccess, type AccessDecision } from "./ipgate.js";
 import { PinLimiter } from "./pinLimit.js";
-import { closedPage, hubPage, joinWifiPage, pinPage, roomLinkPage, simplePage } from "./pages.js";
+import { closedPage, hubPage, joinWifiPage, onSitePage, pinPage, roomLinkPage, simplePage } from "./pages.js";
 
 const PIN_COOKIE = "bg_pin";
 export { STAFF_COOKIE };
@@ -149,6 +149,44 @@ export function createGateway(d: GatewayDeps) {
     d.log.info("guest", "guest link opened", { gameId: route.gameId, role: g.role });
   }
 
+  /** At the venue: its network, its public address, or a whitelisted one (not open mode, not the PIN). */
+  const onSite = (decision: AccessDecision): boolean => decision.reason === "local" || decision.reason === "venue-ip" || decision.reason === "whitelist";
+
+  /**
+   * Box 0.33.0: an app the venue keeps for people who are there (a check-in kiosk), even
+   * when everything else is open to the internet. Staff and guest hosts still get in.
+   */
+  const onSiteOk = (req: IncomingMessage, cfg: GatewayConfig, decision: AccessDecision, route: GatewayRoute): boolean =>
+    !route.onSite || onSite(decision) || isStaff(req) || Boolean(guestFor(req, route, cfg));
+
+  /**
+   * Box 0.33.0, GET /__bargames/member: ?t=<link> (from core, good once) makes this browser
+   * the member's; ?out=1 forgets it; neither says how to become a member. &next=/path.
+   */
+  function handleMember(req: IncomingMessage, res: ServerResponse, cfg: GatewayConfig, url: URL, route: GatewayRoute): void {
+    const domain = cfg.domain && cfg.domain !== "localhost" ? `; Domain=${cfg.domain}` : "";
+    const secure = header(req, "cf-connecting-ip") ? "; Secure" : "";
+    const location = underPrefix(route.path, safeReturn(url.searchParams.get("next")));
+    if (url.searchParams.get("out")) {
+      res.writeHead(303, { location, "cache-control": "no-store", "set-cookie": `${MEMBER_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${domain}${secure}` });
+      return void res.end();
+    }
+    const raw = url.searchParams.get("t") ?? undefined;
+    if (!raw) return send(res, 200, simplePage(cfg.venue, "Members", `Check in at ${cfg.venue.name}, then scan the code the check-in screen shows you. That makes this phone yours here.`));
+    const now = Date.now();
+    for (const [n, exp] of usedLinks) if (exp < now) usedLinks.delete(n);
+    const link = memberOfLink(d.coreToken, raw, now);
+    if (!link || usedLinks.has(link.nonce)) return send(res, 403, simplePage(cfg.venue, "Link expired", "This link has expired or was already used. Check in again for a new one."));
+    usedLinks.set(link.nonce, link.expiresAt);
+    res.writeHead(303, {
+      location,
+      "cache-control": "no-store",
+      "set-cookie": `${MEMBER_COOKIE}=${signMember(d.coreToken, link.memberId, now + MEMBER_TTL_MS)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${MEMBER_TTL_MS / 1000}${domain}${secure}`,
+    });
+    res.end();
+    d.log.info("member", "member link opened", { member: link.memberId });
+  }
+
   function pinOk(req: IncomingMessage, cfg: GatewayConfig, decision: AccessDecision, route: GatewayRoute): boolean {
     if (!cfg.access.pinEnabled || decision.reason === "local" || route.kind === "admin" || isStaff(req) || guestFor(req, route, cfg)) return true;
     return readCookie(req.headers.cookie, PIN_COOKIE) === pinToken(cfg.access.pin);
@@ -176,10 +214,14 @@ export function createGateway(d: GatewayDeps) {
       req.headers[HEADERS.screenName] = encodeURIComponent(screen.name);
       req.headers[HEADERS.screenTouch] = screen.touch ? "1" : "0";
     }
+    // Box 0.33.0: the member whose browser this is: only the id. And whether they're at the venue.
+    const member = verifyMember(d.coreToken, readCookie(req.headers.cookie, MEMBER_COOKIE));
+    if (member) req.headers[HEADERS.member] = member;
+    req.headers[HEADERS.onSite] = onSite(decision) ? "1" : "0";
     // Games never see the box admin's session either (it's scoped to /admin, but be sure),
     // nor any guest cookie (theirs could be replayed; another app's is none of their business).
     const base = route.kind === "admin" ? withoutCookie(req.headers.cookie, STAFF_COOKIE) : withoutCookie(withoutCookie(req.headers.cookie, STAFF_COOKIE), ADMIN_COOKIE);
-    const cookies = withoutGuestCookies(withoutCookie(base, SCREEN_COOKIE));
+    const cookies = withoutGuestCookies(withoutCookie(withoutCookie(base, SCREEN_COOKIE), MEMBER_COOKIE));
     if (cookies) req.headers.cookie = cookies;
     else delete req.headers.cookie;
     // Box 0.19.3: the admin session can also come as a header (browsers that drop the cookie); games never get it.
@@ -229,6 +271,9 @@ export function createGateway(d: GatewayDeps) {
     if (url.pathname === PATHS.pin && req.method === "POST") return handlePin(req, res, cfg, decision);
     if (url.pathname === PATHS.staff && req.method === "GET" && route.kind === "game") return handleStaff(req, res, cfg, url, route);
     if (url.pathname === PATHS.guest && req.method === "GET" && route.kind === "game") return handleGuest(req, res, cfg, url, route);
+    if (url.pathname === PATHS.member && req.method === "GET" && route.kind !== "admin") return handleMember(req, res, cfg, url, route);
+    // Box 0.33.0: an on-site-only app, asked for from somewhere else.
+    if (!onSiteOk(req, cfg, decision, route)) return send(res, 403, onSitePage(cfg.venue, ctx0(cfg, route)));
     if (!pinOk(req, cfg, decision, route)) {
       if (req.method !== "GET") return send(res, 401, JSON.stringify({ error: "venue PIN required" }), "application/json");
       return send(res, 401, pinPage(cfg.venue, (route.path ?? "") + url.pathname + url.search));
@@ -264,7 +309,7 @@ export function createGateway(d: GatewayDeps) {
         return send(res, matches.length ? 200 : 404, roomLinkPage(cfg.venue, code, matches));
       }
       // Box 0.29.5: staff (the box's staff cookie) also get a link back to the box admin. Guests never see it.
-      return send(res, 200, hubPage(cfg.venue, cfg.hub.games, isStaff(req) ? cfg.adminUrl : undefined));
+      return send(res, 200, hubPage(cfg.venue, onSite(decision) || isStaff(req) ? cfg.hub.games : cfg.hub.games.filter((g) => !g.onSite), isStaff(req) ? cfg.adminUrl : undefined));
     }
     if (!route.enabled) return send(res, 503, closedPage(cfg.venue, ctx?.game.displayName ?? "This game", cfg.venue.playUrl));
     if (!route.target) return send(res, 502, simplePage(cfg.venue, "Misconfigured", "No upstream for this address."));
@@ -329,7 +374,7 @@ export function createGateway(d: GatewayDeps) {
       (req as PrefixedRequest).bgPrefix = route.path;
     }
     const decision = decide(req, cfg, route);
-    if (!decision.allowed || !pinOk(req, cfg, decision, route)) return void socket.destroy();
+    if (!decision.allowed || !pinOk(req, cfg, decision, route) || !onSiteOk(req, cfg, decision, route)) return void socket.destroy();
     prepare(req, decision, route);
     proxy.ws(req, socket, head, { target: route.target });
   }
@@ -394,6 +439,11 @@ function prefixLocation(proxyRes: IncomingMessage, req: IncomingMessage): void {
   if (!prefix || typeof loc !== "string" || !loc.startsWith("/") || loc.startsWith("//")) return;
   if (loc === prefix || loc.startsWith(`${prefix}/`)) return;
   proxyRes.headers.location = prefix + loc;
+}
+
+/** The app's name, for pages about it. */
+function ctx0(cfg: GatewayConfig, route: GatewayRoute): string {
+  return cfg.contexts[route.gameId ?? "_hub"]?.game.displayName ?? "This page";
 }
 
 function findRoute(cfg: GatewayConfig, req: IncomingMessage): GatewayRoute | undefined {
