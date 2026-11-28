@@ -179,6 +179,15 @@ export function VenuePage() {
         </label>
         <p className="muted">A two-letter code (US, CA, GB…). Apps use it for phone numbers and formats.</p>
         <label>
+          Content on screens
+          <select value={v.contentLevel ?? ""} onChange={(e) => set("contentLevel", (e.target.value || null) as "family" | "adult" | null)}>
+            <option value="">Each game decides</option>
+            <option value="family">Family friendly</option>
+            <option value="adult">Adults only: anything goes</option>
+          </select>
+        </label>
+        <p className="muted">Games with a "keep it clean" option follow this (games that support it; others ignore it).</p>
+        <label>
           Idle TVs show
           <select value={v.idleModule ?? ""} onChange={(e) => set("idleModule", e.target.value || null)}>
             <option value="">The box's idle screen (games, Wi-Fi, join QR)</option>

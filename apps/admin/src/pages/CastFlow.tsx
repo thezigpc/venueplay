@@ -18,6 +18,7 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
   const [what, setWhat] = useState("");
   const [room, setRoom] = useState(NEW);
   const [typed, setTyped] = useState("");
+  const [preset, setPreset] = useState("");
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [item, setItem] = useState("");
   const [picked, setPicked] = useState<string[]>(preselect ? [preselect] : []);
@@ -32,6 +33,7 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
 
   useEffect(() => {
     setRooms([]);
+    setPreset("");
     setResult(undefined);
     if (!game || isApp(game.manifest)) return;
     setRoom(canCreate ? NEW : TYPED);
@@ -87,7 +89,7 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
         setResult({ ok, lines });
       } else if (game) {
         const roomCode = !isGame || room === NEW ? undefined : room === TYPED ? typed.trim() : room;
-        const r = await api.cast({ gameId: game.id, roomCode, displayIds: chosen, ...(isGame && room === NEW ? { firstJoinerHosts: true } : {}) });
+        const r = await api.cast({ gameId: game.id, roomCode, displayIds: chosen, ...(isGame && room === NEW ? { firstJoinerHosts: true, ...(preset ? { preset } : {}) } : {}) });
         const entries = Object.entries(r.results);
         const failed = entries.filter(([, v]) => !v.ok);
         // Box 0.30.0: whoever started a new room hosts it: this device opens its host screen.
@@ -142,6 +144,19 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
                 ))}
                 <Choice on={room === TYPED} onClick={() => setRoom(TYPED)} title="Another room" sub="Type its code" />
               </div>
+              {room === NEW && (game?.manifest.presets?.length ?? 0) > 0 && (
+                <label>
+                  Setup
+                  <select value={preset} onChange={(e) => setPreset(e.target.value)} aria-label="Room setup">
+                    <option value="">The usual</option>
+                    {game!.manifest.presets!.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {room === TYPED && <input placeholder="Room code" value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="characters" aria-label="Room code" />}
               {!canCreate && <p className="muted small-print">This game can't create rooms from the box: start one on a phone, then pick it here.</p>}
             </>

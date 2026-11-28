@@ -21,6 +21,69 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.21.0 (what staff see of a room, your own buttons, presets)
+
+- **Most modules: nothing to change.** Everything here is optional and additive; box 0.32.0
+  shows it, older boxes ignore it.
+- **More in a room's status** (`RoomSummary`, all optional; the box drops anything malformed
+  and `bargames check` says what's wrong):
+  - `next: { label }`: what `next_round` does right now, as the button's text on the box's
+    Rooms page ("Reveal answers", "Next face-off", "End writing now"; at most 28 characters).
+    This is the answer for quick-fire games too: keep one `next_round` and relabel it per
+    step. There's no separate `reveal` command.
+  - `round`, `rounds`: the round being played (from 1) and how many there are.
+  - `phaseLabel`: `phase` in words for staff ("Writing answers"). `phase` stays your own name.
+  - `spectators`: people watching or voting who aren't players. When you send it, `players`
+    counts players only.
+  - `review: [{ id, text, author?, at? }]`: things players wrote that staff may want to check
+    (up to 20; the box shows 200 characters of each). Staff press **OK** or **Hide**, which
+    send the new standard commands `approve_item` / `hide_item` with `{ itemId }`.
+    `bg.onReview((roomCode, itemId, approve) => …)` handles both; throw an Error to refuse.
+    Declare the two commands in bargames.json. A room with no host phone no longer has to
+    skip moderation.
+- **Buttons for your own commands:** `"actions": [{ "command": "x-skip-card", "label":
+  "Skip card", "confirm"?: "Skip it for everyone?", "danger"?: true }]` (up to 8; each
+  command must be in `commands` and start with `x-`). The Rooms page shows them next to
+  Start / Next / End and sends the command with the room's code, no args.
+- **Room presets:** `"presets": [{ "id": "chaos", "label": "Chaos" }]` (up to 12; needs
+  `create_room`). Staff pick one when they start a new room from the box, and it arrives as
+  `create_room`'s `args.preset`. No preset: your usual setup.
+- **`ctx.venue.contentLevel`**: `"family"` or `"adult"`, set in the box admin under Venue
+  ("Content on screens"). Use it to default or lock a "no vulgar content" option. Absent:
+  the venue hasn't said, so keep your own default.
+- **Three more theme variables**, worked out from the venue's colors so panels, hairlines
+  and small print follow the venue too: `--venue-surface-2`, `--venue-border`,
+  `--venue-muted` (always at least 4.5:1 on the background and surface). They're in
+  `/__bargames/theme.css` and `themeCssVars()`; `derivedVars(colors)` and `mixHex()` are
+  exported. Off a box they aren't set, so write `var(--venue-muted, #9aa3c7)`.
+- **`AttentionItem.count`**: "3 photos to approve" as a number. The box shows it as a badge
+  on Tonight and on your app's row under Games & apps.
+- **Reading results** (apps): `"results": { "read": true }` in bargames.json, then
+  `bg.results({ gameId?, since? })` → `ResultRecord[]` (a `GameResult` plus `gameId` and
+  `at`), oldest first: what every game reported in the last 30 days. Names and scores only.
+  Without the manifest line the box answers 403 and `bg.results()` returns `[]`.
+- **Ties:** give every tied player the same `place`. The box counts a win for each player on
+  place 1, so a five-way tie for first is five winners on Tonight's board. If that reads
+  badly for your game, break the tie yourself before you report.
+- **`bargames validate` warns** about an event that's neither standard nor `x-…` (the type
+  of `bg.emit` never allowed those) and about a command that's neither standard nor `x-…`
+  (usually a typo: the box would never send it).
+- **`bg.emit` and bursts:** `players_changed` events for one room that are still waiting to
+  be sent collapse to the newest one. Nothing to change; send them as you do now.
+- **CLI:** `bargames command` and `bargames status` now say so when the port in
+  bargames.json isn't a game started for the mock box (another process on that port answers
+  401 or 404). `--game http://127.0.0.1:PORT` picks the right one.
+- **Mock box:** the venue's `contentLevel` is `"family"`; `bg.results()` returns what your
+  app reported plus two pretend games' results (one is a tie); `bargames check` checks the
+  new room details.
+- **Already there, asked for again:**
+  - Staff don't need each game's admin password: `bg.isStaff(req)` (0.7.0) and
+    `bg.checkVenuePassword()` (0.8.0).
+  - A TV view that never calls `tableMode().setState()` never shows the "Reconnecting…"
+    strip, so a menu that keeps its last content during an outage needs nothing.
+- **Not in this round:** venue-renameable terms, rooms that survive a restart, member
+  profiles (they come with check-in), a search command for media apps.
+
 ## What's new in SDK 0.20.0 (the box's own screens, kiosk apps, check-ins, country)
 
 - **Most modules: nothing to change.**

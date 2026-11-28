@@ -9,8 +9,9 @@
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
 import { connect } from "node:net";
 import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
-import { AUDIO_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
+import { AUDIO_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
+import { roomExtrasProblems } from "./status.js";
 import { joinUrl, normalizeBasePath } from "./base.js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -92,6 +93,7 @@ export function mockContext(gameId: string, displayName: string, publicUrl: stri
       timezone: "America/New_York",
       units: "imperial",
       country: "US",
+      contentLevel: "family",
       ...(opts.announcement ? { announcement: { id: "mock-1", text: opts.announcement, ...(opts.announcementShow ? { show: opts.announcementShow } : {}), ...(opts.announcementPosition ? { position: opts.announcementPosition } : {}) } } : {}),
       // SDK 0.11.1: a pretend box admin, so BoxAdminLink / boxAdminUrl() show up on the mock.
       adminUrl: new URL(MOCK_ADMIN_PATH, publicUrl).toString(),
@@ -395,6 +397,7 @@ export function mockBox(o: MockBoxOptions) {
   const guestUrl = (id: string) => `${origin}${base ?? ""}${PATHS.guest}?t=${encodeURIComponent(id)}`;
   // SDK 0.15.0: pretend bracket matches, for tournament apps.
   const mockMatches = new Map<string, MatchRecord>();
+  const mockResults: ResultRecord[] = [];
   const finishMatch = async (rec: MatchRecord) => {
     mockMatches.set(rec.matchId, rec);
     console.log(`${c.ok("match")} ${rec.matchId} ${rec.status}${rec.result ? `: ${rec.result.results.map((r) => `#${r.place} ${r.player.name}`).join(", ")}` : ""}`);
@@ -443,7 +446,24 @@ export function mockBox(o: MockBoxOptions) {
         return json(400, { error: "results: [{ player: { name }, place?, score? }]" });
       }
       console.log(`${c.ok("results")} ${r.results.map((x) => `${x.place ? `#${x.place} ` : ""}${x.player!.name}${x.score !== undefined ? ` (${x.score})` : ""}`).join(", ")}`);
+      mockResults.push({ ...(r as GameResult), gameId: o.gameId, at: new Date().toISOString() });
+      if (mockResults.length > 200) mockResults.shift();
       return json(200, { ok: true });
+    }
+    // SDK 0.21.0: bg.results(). What this game reported, plus two pretend games' results.
+    if (req.url?.startsWith("/internal/results") && req.method === "GET") {
+      if (!o.manifest?.results?.read) {
+        console.log(c.bad(`✗ results: bargames.json needs "results": { "read": true }`));
+        return json(403, { error: `bargames.json doesn't declare "results": { "read": true }` });
+      }
+      const q = new URL(req.url, "http://x").searchParams;
+      const since = q.get("since") ? Date.parse(q.get("since")!) : 0;
+      const hour = 3600_000;
+      const fake: ResultRecord[] = [
+        { gameId: "fake-trivia", at: new Date(Date.now() - 26 * hour).toISOString(), roomCode: "TRIV", results: [{ player: { name: "Quizzy Rascals", team: true }, place: 1, score: 42 }, { player: { name: "Les Quizerables", team: true }, place: 2, score: 37 }] },
+        { gameId: "fake-bingo", at: new Date(Date.now() - 2 * hour).toISOString(), roomCode: "BING", results: [{ player: { name: "Sam" }, place: 1 }, { player: { name: "Riley" }, place: 1 }] },
+      ];
+      return json(200, { results: [...fake, ...mockResults].filter((e) => (!q.get("gameId") || e.gameId === q.get("gameId")) && (Number.isNaN(since) || Date.parse(e.at) >= since)) });
     }
     if (req.url === "/internal/tvs" && req.method === "GET") {
       if (!o.manifest?.media && !o.manifest?.video?.play) return json(403, { error: "declare media in bargames.json to use this" });
@@ -1148,7 +1168,15 @@ export async function check(manifest: GameManifest, gameUrl: string, opts: { roo
           fail(`room ${String(r.code)}: pendingClaims must be an array of { id: string, player?, detail?, at? }`);
           break;
         }
+        // SDK 0.21.0: the Next label, round, spectators and review list.
+        const extra = roomExtrasProblems(r);
+        if (extra.length) {
+          fail(`room ${String(r.code)}: ${extra.join("; ")}`);
+          break;
+        }
       }
+      const review = ["approve_item", "hide_item"].filter((x) => manifest.commands.includes(x));
+      if ((rooms as Record<string, unknown>[]).some((r) => Array.isArray(r.review) && r.review.length) && !review.length) warn(`rooms list "review" items but bargames.json declares neither approve_item nor hide_item: staff can read them, not act`);
       const open = (rooms as Record<string, unknown>[]).filter((r) => r.kind !== "private");
       if (open.length && open.every((r) => r.joinPath === undefined)) warn(`no joinPath on your rooms: the venue's games list can't show "Join" links (SDK 0.4.0)`);
     } else fail(`status → ${st.status}`, "call bg.setStatusProvider(() => ({ rooms: [...] }))");

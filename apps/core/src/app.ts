@@ -8,6 +8,7 @@ import { activeGuests, cleanGuestRequest, closingTonight, DEFAULT_GUEST_HOURS, g
 import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeScene, dueNow, isTvStep, sceneRunsLong, WAKE_RETRY_MS, WAKE_TRIES, type HostMode, type Scene, type SceneStep, type Schedule, type TvCaps } from "./scenes.js";
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
+import { CONTENT_LEVELS, roomExtras } from "@bargames/sdk";
 import {
   checkTheme,
   HEADERS,
@@ -246,7 +247,7 @@ export function createApp(d: AppDeps) {
     leaderboards: leaderboards.tonight(gameNames(), d.state.venue.get().timezone ?? undefined),
   });
   /** Needs-attention items per source (a game id, or "_box"). In memory: sources re-send them. */
-  const attention = new Map<string, { level: "info" | "warn" | "error"; message: string; actionPath?: string }[]>();
+  const attention = new Map<string, { level: "info" | "warn" | "error"; message: string; actionPath?: string; count?: number }[]>();
 
   /** The display module idle TVs show, if the venue picked one and it's on. */
   const idleModuleOf = (): InstalledGame | undefined => {
@@ -888,6 +889,8 @@ export function createApp(d: AppDeps) {
           level: i.level as "info" | "warn" | "error",
           message: String(i.message).trim().slice(0, 200),
           ...(typeof i.actionPath === "string" && i.actionPath.startsWith("/") && !i.actionPath.startsWith("//") ? { actionPath: i.actionPath.slice(0, 200) } : {}),
+          // SDK 0.21.0: "3 photos to approve" as a number badge.
+          ...(typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 9999 ? { count: i.count } : {}),
         }));
       if (clean.length) attention.set(game.id, clean);
       else attention.delete(game.id);
@@ -1044,6 +1047,21 @@ export function createApp(d: AppDeps) {
       // Box 0.18.0: a bracket match's result goes back to its tournament.
       await matches.resultReported(game, r).catch((err: Error) => d.log.warn("matches", "result handling failed", { err: err.message }));
       res.json({ ok: true });
+    }),
+  );
+  /**
+   * SDK 0.21.0: apps with "results": { "read": true } read what games reported (seasons,
+   * boards): ?gameId=&since=ISO. Oldest first; names and scores only, as the games sent them.
+   */
+  app.get(
+    "/internal/results",
+    h((req, res) => {
+      const game = gameAuth(req);
+      if (!game.manifest.results?.read) throw new HttpError(403, `this app's bargames.json doesn't declare "results": { "read": true }`);
+      const gameId = typeof req.query.gameId === "string" && req.query.gameId ? req.query.gameId : undefined;
+      const sinceMs = typeof req.query.since === "string" && req.query.since ? Date.parse(req.query.since) : NaN;
+      if (typeof req.query.since === "string" && req.query.since && Number.isNaN(sinceMs)) throw new HttpError(400, "since: an ISO time");
+      res.json({ results: leaderboards.entries(gameId, Number.isNaN(sinceMs) ? undefined : new Date(sinceMs)) });
     }),
   );
   /** Tonight and all time, per game (top 10). */
@@ -1702,7 +1720,7 @@ export function createApp(d: AppDeps) {
       const b = req.body as Partial<VenueSettings>;
       const next: VenueSettings = {
         ...cur,
-        ...pick(b, ["name", "theme", "wifi", "domain", "hostnamePattern", "playLabel", "adminLabel", "adminOwnHost", "slug", "publicScheme", "publicPort", "location", "timezone", "units", "country", "idleModule", "adminTitle"]),
+        ...pick(b, ["name", "theme", "wifi", "domain", "hostnamePattern", "playLabel", "adminLabel", "adminOwnHost", "slug", "publicScheme", "publicPort", "location", "timezone", "units", "country", "contentLevel", "idleModule", "adminTitle"]),
         ...(typeof b.adminTitle === "string" ? { adminTitle: b.adminTitle.trim().replace(/\s+/g, " ").slice(0, 24) || null } : {}),
       };
       const venueProblem = checkVenueExtras(next, (id) => d.games.get(id));
@@ -2235,7 +2253,7 @@ export function createApp(d: AppDeps) {
    * Puts a game's (or menu's) TV view on TVs. A game without a roomCode creates a venue
    * room first (standard "create_room"). Used by the admin and by TV startup rules.
    */
-  const castGame = async (gameId: string, target: { displayIds?: string[]; group?: string }, opts: { roomCode?: string; title?: string; firstJoinerHosts?: boolean } = {}) => {
+  const castGame = async (gameId: string, target: { displayIds?: string[]; group?: string }, opts: { roomCode?: string; title?: string; firstJoinerHosts?: boolean; preset?: string } = {}) => {
     const game = d.games.get(gameId);
     if (!game) throw new HttpError(404, "no such game");
     const ctx = buildContext(d.state.venue.get(), game);
@@ -2260,9 +2278,12 @@ export function createApp(d: AppDeps) {
       if (game.manifest.sdk.level < 3 || !game.manifest.commands.includes("create_room")) {
         throw new HttpError(400, `${name} can't create rooms from the box yet. Start a room on a phone and enter its code.`);
       }
+      // SDK 0.21.0: only a preset the game's manifest lists.
+      const preset = typeof opts.preset === "string" && opts.preset ? opts.preset : undefined;
+      if (preset && !game.manifest.presets?.some((p) => p.id === preset)) throw new HttpError(400, `${name} has no "${preset}" setup`);
       const r = await gameCommand(game, {
         command: "create_room",
-        args: { kind: "venue", purpose: "display", title: typeof title === "string" ? title : undefined, ...(opts.firstJoinerHosts ? { firstJoinerHosts: true } : {}) },
+        args: { kind: "venue", purpose: "display", title: typeof title === "string" ? title : undefined, ...(opts.firstJoinerHosts ? { firstJoinerHosts: true } : {}), ...(preset ? { preset } : {}) },
       });
       const created = r.result.data as CreatedRoom | undefined;
       if (!r.result.ok || typeof created?.roomCode !== "string" || !created.roomCode) {
@@ -2595,7 +2616,8 @@ export function createApp(d: AppDeps) {
   app.post(
     "/api/cast",
     h(async (req, res) => {
-      const { gameId, roomCode, title, displayIds, group, firstJoinerHosts } = (req.body ?? {}) as {
+      const { gameId, roomCode, title, displayIds, group, firstJoinerHosts, preset } = (req.body ?? {}) as {
+        preset?: string;
         gameId?: string;
         roomCode?: string;
         title?: string;
@@ -2606,7 +2628,7 @@ export function createApp(d: AppDeps) {
       const target = Array.isArray(displayIds) && displayIds.length ? { displayIds: displayIds.map(String) } : typeof group === "string" && group ? { group } : undefined;
       if (!d.games.get(String(gameId ?? ""))) throw new HttpError(404, "no such game");
       if (!target) throw new HttpError(400, "pick the TVs (displayIds or group)");
-      res.json(await castGame(String(gameId), target, { roomCode, title, firstJoinerHosts: firstJoinerHosts === true }));
+      res.json(await castGame(String(gameId), target, { roomCode, title, firstJoinerHosts: firstJoinerHosts === true, ...(typeof preset === "string" ? { preset } : {}) }));
     }),
   );
 
@@ -2665,13 +2687,16 @@ export function createApp(d: AppDeps) {
       const out = await Promise.all(
         games.map(async (game) => {
           const ctx = buildContext(venue, game);
-          const base = { id: game.id, name: ctx.game.displayName, publicUrl: ctx.game.publicUrl, commands: game.manifest.sdk.level >= 3 ? game.manifest.commands : [] };
+          const l3 = game.manifest.sdk.level >= 3;
+          const base = { id: game.id, name: ctx.game.displayName, publicUrl: ctx.game.publicUrl, commands: l3 ? game.manifest.commands : [], actions: l3 ? (game.manifest.actions ?? []) : [] };
           try {
             const st = await gameStatusOf(game);
             if (!st) return { ...base, rooms: [], error: "status unavailable" };
             const links = d.state.hostLinks.get();
-            const rooms = (st.rooms ?? []).map((r) => ({
+            const rooms = (st.rooms ?? []).map(({ next: _n, spectators: _s, round: _r, rounds: _rs, phaseLabel: _p, review: _v, ...r }) => ({
               ...r,
+              // SDK 0.21.0: the Next label, round, spectators and review list, only when well-formed.
+              ...roomExtras({ next: _n, spectators: _s, round: _r, rounds: _rs, phaseLabel: _p, review: _v }),
               tvs: displays.filter((x) => x.content?.kind === "url" && roomOf(game, x.content.url) === r.code).map((x) => ({ id: x.id, name: x.label || x.name })),
               // Box 0.15.5: rooms the box created keep their host link (admins only see this page).
               ...(links[`${game.id}:${r.code}`] ? { hostUrl: links[`${game.id}:${r.code}`]!.url } : {}),
@@ -2862,6 +2887,7 @@ export function checkVenueExtras(v: VenueSettings, gameOf: (id: string) => Insta
   }
   if (v.units != null && v.units !== "imperial" && v.units !== "metric") return "units: imperial or metric";
   if (v.country != null && v.country !== "" && (typeof v.country !== "string" || !/^[A-Z]{2}$/.test(v.country))) return 'country: a two-letter code like "US"';
+  if (v.contentLevel != null && !(CONTENT_LEVELS as readonly unknown[]).includes(v.contentLevel)) return "contentLevel: family or adult";
   if (v.idleModule != null && v.idleModule !== "") {
     const g = gameOf(String(v.idleModule));
     if (!g || !isApp(g.manifest)) return "idleModule: pick an installed app with a TV view (a menu)";

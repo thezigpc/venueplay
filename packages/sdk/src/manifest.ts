@@ -1,11 +1,32 @@
 // bargames.json: the manifest every game package ships at its repo root.
 
-import { SESSION_KINDS, type IntegrationLevel, type SessionKind } from "./protocol.js";
+import { SESSION_KINDS, STANDARD_COMMANDS, STANDARD_EVENTS, type IntegrationLevel, type SessionKind } from "./protocol.js";
 
 export const MANIFEST_FILE = "bargames.json";
 
 export const BRANDABLE_SLOTS = ["displayName", "tagline", "icon", "accent", "logo"] as const;
 export type BrandableSlot = (typeof BRANDABLE_SLOTS)[number];
+
+/**
+ * SDK 0.21.0: a button on the box's Rooms page for one of your own commands ("x-skip-card").
+ * The box sends the command with the room's code and no args.
+ */
+export interface RoomAction {
+  /** One of your "commands", starting with "x-". */
+  command: string;
+  /** The button's text, e.g. "Skip card". */
+  label: string;
+  /** Ask staff this first ("Skip this card for everyone?"). */
+  confirm?: string;
+  /** Styled as a destructive button. */
+  danger?: boolean;
+}
+
+/** SDK 0.21.0: a ready-made setup staff can pick when the box starts a room (create_room's args.preset). */
+export interface RoomPreset {
+  id: string;
+  label: string;
+}
 
 export interface ContentPack {
   id: string;
@@ -148,6 +169,15 @@ export interface GameManifest {
    * The box offers it only for touch screens and never as what idle TVs show.
    */
   kiosk?: boolean;
+  /** SDK 0.21.0: buttons for your own room commands on the box's Rooms page. */
+  actions?: RoomAction[];
+  /** SDK 0.21.0: setups staff can pick for a new room ("Chaos", "Family night"). Needs create_room. */
+  presets?: RoomPreset[];
+  /**
+   * SDK 0.21.0: may read every game's recorded results (bg.results), e.g. to build seasons.
+   * Apps only. Results hold player names and scores, nothing else.
+   */
+  results?: { read: boolean };
   /** Static, non-secret environment. Keys starting with BG_ are reserved. */
   env: Record<string, string>;
   minBoxVersion?: string;
@@ -231,7 +261,11 @@ export function validateManifest(input: unknown): ManifestResult {
   if (level === 3 && strArray(commands) && commands.length === 0) errors.push("commands: level 3 games must declare at least one command");
   if (level < 3 && strArray(commands) && commands.length > 0) warnings.push("commands: only used at sdk.level 3");
   if (strArray(events)) {
-    for (const e of events) if (!/^[a-z][a-z0-9_]*$/.test(e) && !/^x-[a-z0-9-]+$/.test(e)) errors.push(`events: "${e}" must be snake_case or x-custom`);
+    for (const e of events) {
+      if (!/^[a-z][a-z0-9_]*$/.test(e) && !/^x-[a-z0-9-]+$/.test(e)) errors.push(`events: "${e}" must be snake_case or x-custom`);
+      // SDK 0.21.0: bg.emit's type only takes the standard names or x-…; say so here, not at runtime.
+      else if (!e.startsWith("x-") && !(STANDARD_EVENTS as readonly string[]).includes(e)) warnings.push(`events: "${e}" isn't a standard event; name your own "x-${e.replace(/_/g, "-")}"`);
+    }
   }
 
   const brandable = m.brandable === undefined ? (integration ? [] : level >= 1 ? ["displayName", "accent"] : ["displayName"]) : m.brandable;
@@ -335,6 +369,44 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (m.kiosk) kiosk = true;
   }
 
+  // SDK 0.21.0: buttons for the game's own commands, and room presets.
+  let actions: RoomAction[] | undefined;
+  if (m.actions !== undefined) {
+    const list = Array.isArray(m.actions) ? (m.actions as unknown[]) : undefined;
+    const ok = list !== undefined && list.length <= 8 && list.every((a) => isObj(a) && isStr(a.command) && /^x-[a-z0-9-]+$/.test(a.command) && isStr(a.label) && a.label.length <= 24 && (a.confirm === undefined || (isStr(a.confirm) && a.confirm.length <= 120)) && (a.danger === undefined || typeof a.danger === "boolean"));
+    if (!ok) errors.push('actions: up to 8 of { "command": "x-…", "label" (at most 24 characters), "confirm"?, "danger"? }');
+    else if (display) warnings.push("actions: apps have no rooms; ignored");
+    else {
+      const declared = strArray(commands) ? commands : [];
+      for (const a of list as RoomAction[]) if (!declared.includes(a.command)) errors.push(`actions: "${a.command}" isn't in commands`);
+      if (level < 3) warnings.push("actions: only used at sdk.level 3");
+      actions = (list as RoomAction[]).map((a) => ({ command: a.command, label: a.label.trim(), ...(a.confirm ? { confirm: a.confirm.trim() } : {}), ...(a.danger ? { danger: true } : {}) }));
+    }
+  }
+  let presets: RoomPreset[] | undefined;
+  if (m.presets !== undefined) {
+    const list = Array.isArray(m.presets) ? (m.presets as unknown[]) : undefined;
+    const ok = list !== undefined && list.length <= 12 && list.every((p) => isObj(p) && isStr(p.id) && /^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$/.test(p.id) && isStr(p.label) && p.label.length <= 40);
+    if (!ok) errors.push('presets: up to 12 of { "id" (letters, digits, - and _), "label" (at most 40 characters) }');
+    else if (new Set((list as RoomPreset[]).map((p) => p.id)).size !== list!.length) errors.push("presets: ids must be different");
+    else if (display) warnings.push("presets: apps have no rooms; ignored");
+    else {
+      if (level < 3 || !(strArray(commands) && commands.includes("create_room"))) warnings.push("presets: needs sdk.level 3 and the create_room command");
+      presets = (list as RoomPreset[]).map((p) => ({ id: p.id, label: p.label.trim() }));
+    }
+  }
+  let results: { read: boolean } | undefined;
+  if (m.results !== undefined) {
+    const read = isObj(m.results) ? m.results.read : undefined;
+    if (typeof read !== "boolean") errors.push('results: { "read": true }');
+    else if (read && (!display || integration)) warnings.push("results: only apps read results; ignored");
+    else if (read) results = { read: true };
+  }
+  // A game's own commands must be x-…: a typo of a standard one would never be sent.
+  if (strArray(commands)) {
+    for (const c of commands) if (!c.startsWith("x-") && !(STANDARD_COMMANDS as readonly string[]).includes(c)) warnings.push(`commands: "${c}" isn't a standard command; name your own "x-…"`);
+  }
+
   if (errors.length) return { ok: false, errors, warnings };
 
   const sdk = m.sdk as { version: string };
@@ -375,6 +447,9 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(tournaments ? { tournaments } : {}),
     ...(guests ? { guests } : {}),
     ...(kiosk ? { kiosk } : {}),
+    ...(actions?.length ? { actions } : {}),
+    ...(presets?.length ? { presets } : {}),
+    ...(results ? { results } : {}),
   };
   return { ok: true, manifest, warnings };
 }

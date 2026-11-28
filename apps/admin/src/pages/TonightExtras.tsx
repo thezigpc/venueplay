@@ -23,7 +23,10 @@ export function AttentionCard() {
       {items.map((i, n) => (
         <div key={n} className={`row ${i.level}`}>
           <div>
-            <b>{i.sourceName}</b>
+            <b>
+              {i.sourceName}
+              {i.count ? <span className="count-badge">{i.count}</span> : null}
+            </b>
             <small>{i.message}</small>
           </div>
           {i.hostUrl ? (

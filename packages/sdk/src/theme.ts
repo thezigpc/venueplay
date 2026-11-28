@@ -20,6 +20,10 @@ export const CSS_VARS = {
   primary: "--venue-primary",
   onPrimary: "--venue-on-primary",
   accent: "--venue-accent",
+  /** SDK 0.21.0, worked out from the venue's colors: a second surface, hairlines, quieter text. */
+  surface2: "--venue-surface-2",
+  border: "--venue-border",
+  muted: "--venue-muted",
   font: "--venue-font",
   radius: "--venue-radius",
   logo: "--venue-logo",
@@ -36,11 +40,41 @@ export function themeCssVars(theme: VenueTheme): Record<string, string> {
     [CSS_VARS.primary]: theme.colors.primary,
     [CSS_VARS.onPrimary]: onPrimary(theme.colors),
     [CSS_VARS.accent]: theme.colors.accent,
+    ...derivedVars(theme.colors),
   };
   if (theme.font) vars[CSS_VARS.font] = theme.font;
   if (theme.radius !== undefined) vars[CSS_VARS.radius] = `${theme.radius}px`;
   if (theme.logoUrl) vars[CSS_VARS.logo] = `url("${theme.logoUrl.replace(/"/g, "%22")}")`;
   return vars;
+}
+
+/**
+ * SDK 0.21.0: the shades games need beyond the venue's five colors, so their panels, lines
+ * and small print follow the venue too. Mixed from surface, background and text; nothing
+ * when a color isn't a hex color.
+ */
+export function derivedVars(colors: Pick<ThemeColors, "background" | "surface" | "text">): Record<string, string> {
+  if (!isHexColor(colors.surface) || !isHexColor(colors.text) || !isHexColor(colors.background)) return {};
+  return {
+    [CSS_VARS.surface2]: mixHex(colors.surface, colors.text, 0.08),
+    [CSS_VARS.border]: mixHex(colors.surface, colors.text, 0.2),
+    [CSS_VARS.muted]: mutedText(colors),
+  };
+}
+
+/** `a` with `t` (0-1) of `b` mixed in, as #rrggbb. */
+export function mixHex(a: string, b: string, t: number): string {
+  const [x, y] = [hexToRgb(a), hexToRgb(b)];
+  return "#" + x.map((c, i) => Math.round(c + (y[i] - c) * t).toString(16).padStart(2, "0")).join("");
+}
+
+/** Text faded toward the background, but never below 4.5:1 on background or surface. */
+function mutedText(colors: Pick<ThemeColors, "background" | "surface" | "text">): string {
+  for (const t of [0.35, 0.25, 0.15, 0.08]) {
+    const m = mixHex(colors.text, colors.background, t);
+    if (contrastRatio(m, colors.background) >= 4.5 && contrastRatio(m, colors.surface) >= 4.5) return m;
+  }
+  return colors.text;
 }
 
 /** Text color for the primary color: the venue's own, else #111 or #fff, whichever reads better. */

@@ -1118,3 +1118,110 @@ test("0.20.0: bg.screen(req) on the box's own screens; kiosk apps; checked_in; v
     appServer.close();
   }
 });
+
+test("0.21.0: room details, review, own buttons, presets, content level, derived colors, results, event bursts", async () => {
+  const { STANDARD_COMMANDS, SDK_VERSION } = await import("./protocol.js");
+  const { roomExtras, roomExtrasProblems, themeCssVars, mixHex } = await import("./index.js");
+  assert.equal(SDK_VERSION, "0.21.0");
+  assert.ok(["approve_item", "hide_item"].every((c) => (STANDARD_COMMANDS as readonly string[]).includes(c)));
+
+  // Manifest: buttons for the game's own commands, presets, reading results.
+  const game = { id: "zinger", name: "Zinger", version: "1.0.0", image: "x/z:1", port: 3009, sdk: { version: "0.21.0", level: 3 }, routes: { player: "/", table: "/room/{code}" }, events: ["room_closed"], commands: ["create_room", "x-skip-card"] };
+  const m = validateManifest({ ...game, actions: [{ command: "x-skip-card", label: " Skip card ", confirm: "Skip it?", danger: true }], presets: [{ id: "chaos", label: "Chaos" }] });
+  assert.ok(m.ok);
+  assert.deepEqual(m.manifest.actions, [{ command: "x-skip-card", label: "Skip card", confirm: "Skip it?", danger: true }]);
+  assert.deepEqual(m.manifest.presets, [{ id: "chaos", label: "Chaos" }]);
+  const undeclared = validateManifest({ ...game, actions: [{ command: "x-other", label: "Other" }] });
+  assert.ok(!undeclared.ok && undeclared.errors.some((e) => e.includes("isn't in commands")));
+  assert.equal(validateManifest({ ...game, actions: [{ command: "end", label: "End" }] }).ok, false, "only x- commands get a button");
+  assert.equal(validateManifest({ ...game, presets: [{ id: "a", label: "A" }, { id: "a", label: "B" }] }).ok, false);
+  const typo = validateManifest({ ...game, events: ["room_closed", "leader_changed"], commands: ["create_room", "nextround"] });
+  assert.ok(typo.ok && typo.warnings.some((w) => w.includes('"x-leader-changed"')) && typo.warnings.some((w) => w.includes('"nextround"')));
+  assert.ok(m.warnings.every((w) => !w.startsWith("events:") && !w.startsWith("commands:")), "standard and x- names: no warning");
+  const app = { id: "seasons", name: "Seasons", kind: "app", version: "1.0.0", image: "x/s:1", port: 3010, sdk: { version: "0.21.0", level: 1 }, routes: { player: "/" } };
+  const reads = validateManifest({ ...app, results: { read: true } });
+  assert.ok(reads.ok && reads.manifest.results?.read === true);
+  const gameReads = validateManifest({ ...game, results: { read: true } });
+  assert.ok(gameReads.ok && gameReads.manifest.results === undefined && gameReads.warnings.some((w) => w.startsWith("results:")));
+
+  // Room details: what's well-formed, and what to tell the developer.
+  assert.deepEqual(roomExtras({ next: { label: "  Reveal\nanswers " }, spectators: 3, round: 2, rounds: 5, phaseLabel: "Voting", review: [{ id: "a", text: "hi", author: "Sam", at: "nope" }] }), {
+    next: { label: "Reveal answers" },
+    spectators: 3,
+    round: 2,
+    rounds: 5,
+    phaseLabel: "Voting",
+    review: [{ id: "a", text: "hi", author: "Sam" }],
+  });
+  assert.deepEqual(roomExtras({ next: "Next", spectators: 1.5, round: 3, rounds: 2, review: [{ id: "a" }] }), { round: 3 });
+  assert.deepEqual(roomExtrasProblems({ code: "AB", kind: "venue", players: 2 }), []);
+  assert.equal(roomExtrasProblems({ next: {}, spectators: -1, round: 0, rounds: 3, review: [{ id: 1 }] }).length, 4);
+
+  // Derived colors follow the venue and stay readable.
+  const vars = themeCssVars(DEFAULT_THEME);
+  for (const k of ["--venue-surface-2", "--venue-border", "--venue-muted"]) assert.match(vars[k], /^#[0-9a-f]{6}$/, k);
+  assert.ok(contrastRatio(vars["--venue-muted"], DEFAULT_THEME.colors.background) >= 4.5 && contrastRatio(vars["--venue-muted"], DEFAULT_THEME.colors.surface) >= 4.5);
+  assert.equal(mixHex("#000000", "#ffffff", 0.5), "#808080");
+  const lowContrast = themeCssVars({ colors: { background: "#777777", surface: "#777777", text: "#ffffff", primary: "#000000", accent: "#000000" } });
+  assert.equal(lowContrast["--venue-muted"], "#ffffff", "no room to fade: the text color itself");
+  assert.equal(themeCssVars({ colors: { ...DEFAULT_THEME.colors, surface: "navy" } })["--venue-border"], undefined);
+
+  // On the mock box: content level, results and the review commands.
+  const { mockBox } = await import("./devbox.js");
+  const log = console.log;
+  console.log = () => undefined;
+  let bg: ReturnType<typeof createBarGames> | undefined;
+  const appServer = createServer((req, res) => bg!.middleware()(req, res, () => res.writeHead(404).end())).listen(0);
+  await new Promise((r2) => appServer.once("listening", r2));
+  const appUrl = `http://127.0.0.1:${(appServer.address() as AddressInfo).port}`;
+  const box = mockBox({ gameId: "seasons", displayName: "Seasons", gameUrl: appUrl, corePort: 0, gatewayPort: 0, manifest: reads.ok ? reads.manifest : undefined });
+  await Promise.all([new Promise((r2) => box.core.once("listening", r2)), new Promise((r2) => box.gateway.once("listening", r2))]);
+  try {
+    const coreUrl = `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`;
+    bg = createBarGames({ coreUrl, token: "dev-token", gameId: "seasons" });
+    assert.equal((await bg.venue()).venue.contentLevel, "family");
+    await bg.reportResults({ roomCode: "AB12", results: [{ player: { name: "Sam" }, place: 1 }] });
+    const all = await bg.results();
+    assert.deepEqual(all.map((r) => r.gameId), ["fake-trivia", "fake-bingo", "seasons"]);
+    assert.deepEqual((await bg.results({ gameId: "fake-bingo" })).map((r) => r.roomCode), ["BING"]);
+    assert.equal((await bg.results({ since: new Date(Date.now() - 3 * 3600_000) })).length, 2, "the last three hours");
+    assert.deepEqual(await createBarGames({ coreUrl: "", token: "", gameId: "seasons" }).results(), [], "off a box: nothing");
+
+    const seen: [string, string, boolean][] = [];
+    bg.onReview((room, item, approve) => {
+      if (item === "gone") throw new Error("That answer is gone.");
+      seen.push([room, item, approve]);
+    });
+    const run = async (body: unknown) => (await (await fetch(`${appUrl}/__bargames/command`, { method: "POST", headers: { authorization: "Bearer dev-token", "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as { ok: boolean; message?: string };
+    assert.deepEqual(await run({ command: "approve_item", roomCode: "AB12", args: { itemId: "a1" } }), { ok: true });
+    assert.deepEqual(await run({ command: "hide_item", roomCode: "AB12", args: { itemId: "a2" } }), { ok: true });
+    assert.deepEqual(await run({ command: "hide_item", roomCode: "AB12", args: { itemId: "gone" } }), { ok: false, message: "That answer is gone." });
+    assert.equal((await run({ command: "hide_item", roomCode: "AB12" })).ok, false);
+    assert.deepEqual(seen, [["AB12", "a1", true], ["AB12", "a2", false]]);
+  } finally {
+    console.log = log;
+    box.core.close();
+    box.gateway.close();
+    appServer.close();
+  }
+
+  // A lobby filling up: the events waiting in line collapse to the newest per room.
+  const got: string[] = [];
+  let release: (() => void) | undefined;
+  const slow = (async (_url: string, init?: RequestInit) => {
+    const evt = JSON.parse(String(init?.body)) as { type: string; roomCode?: string; data?: { n?: number } };
+    if (!got.length) await new Promise<void>((r2) => (release = r2));
+    got.push(`${evt.type}:${evt.roomCode}:${evt.data?.n ?? ""}`);
+    return new Response(null, { status: 204 });
+  }) as unknown as typeof fetch;
+  const burst = createBarGames({ coreUrl: "http://core", token: "t", gameId: "g", fetch: slow });
+  burst.emit({ type: "players_changed", roomCode: "A", data: { n: 1 } }); // being sent: never replaced
+  for (const n of [2, 3, 4]) burst.emit({ type: "players_changed", roomCode: "A", data: { n } });
+  burst.emit({ type: "players_changed", roomCode: "B", data: { n: 1 } });
+  burst.emit({ type: "round_started", roomCode: "A" });
+  burst.emit({ type: "players_changed", roomCode: "A", data: { n: 5 } }); // after another event: kept in order
+  await new Promise((r2) => setTimeout(r2, 20));
+  release!();
+  await burst.flush();
+  assert.deepEqual(got, ["players_changed:A:1", "players_changed:A:4", "players_changed:B:1", "round_started:A:", "players_changed:A:5"]);
+});

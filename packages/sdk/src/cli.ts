@@ -27,6 +27,16 @@ const [cmd = "help", target = "."] = wantsHelp ? ["help"] : positional;
 /** The game server's own address (not the mock gateway). */
 const gameUrlFor = (port?: number) => flags.game ?? `http://127.0.0.1:${port ?? 3000}`;
 
+/**
+ * SDK 0.21.0: `command` and `status` go to the port in bargames.json unless --game says
+ * otherwise. On a dev PC another process may have that port (the live site, an older build),
+ * so say so when the answer doesn't look like a game started for the mock box.
+ */
+function notTheGame(status: number, url: string): void {
+  if (status === 401) console.error(`! ${url} refused the mock box's token: is this the game you started with the mock-box environment (BG_GAME_TOKEN)? Another process may have this port; pass --game http://127.0.0.1:PORT.`);
+  else if (status === 404) console.error(`! ${url} has no /__bargames/* paths: not a game with the SDK's middleware (or it isn't level 3). Another process may have this port; pass --game http://127.0.0.1:PORT.`);
+}
+
 function manifestPath(p: string): string {
   return existsSync(p) && statSync(p).isDirectory() ? path.join(p, MANIFEST_FILE) : p;
 }
@@ -140,6 +150,7 @@ Events and casts from your game print below (✗ = would be rejected, or isn't d
     const m = loadManifest(".");
     const r = await callGame(gameUrlFor(m?.port), "/__bargames/command", { command: name, roomCode: flags.room, args: flags.args ? JSON.parse(flags.args) : undefined });
     console.log(r.status, JSON.stringify(r.body, null, 2));
+    notTheGame(r.status, gameUrlFor(m?.port));
     process.exit(r.status === 200 && (r.body as { ok?: boolean }).ok ? 0 : 1);
     break;
   }
@@ -147,6 +158,7 @@ Events and casts from your game print below (✗ = would be rejected, or isn't d
     const m = loadManifest(".");
     const r = await callGame(gameUrlFor(m?.port), "/__bargames/status");
     console.log(r.status, JSON.stringify(r.body, null, 2));
+    notTheGame(r.status, gameUrlFor(m?.port));
     process.exit(r.status === 200 ? 0 : 1);
     break;
   }
@@ -184,6 +196,8 @@ Events and casts from your game print below (✗ = would be rejected, or isn't d
       start · pause · resume · next_round · end           --room CODE
       confirm_claim · reject_claim --room CODE [--args '{"claimId":"c1","reason":"Not a line"}']
                                    (no claimId: the room's oldest pending claim)
+      approve_item · hide_item     --room CODE --args '{"itemId":"a1"}'   (SDK 0.21.0: the review list)
+      x-your-command               --room CODE   (what a manifest "actions" button sends)
 
   --game defaults to http://127.0.0.1:<port from bargames.json>.`);
 }

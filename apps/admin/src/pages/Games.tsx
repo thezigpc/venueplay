@@ -9,6 +9,7 @@ export function GamesPage() {
   const games = useLoad(api.games, 15_000);
   const updates = useLoad(api.updates);
   const rooms = useLoad(api.rooms, 15_000);
+  const attention = useLoad(api.attention, 15_000);
   const reloadAll = async () => {
     await Promise.all([games.reload(), updates.reload()]);
   };
@@ -50,9 +51,11 @@ export function GamesPage() {
       .finally(() => setChecking(false));
   };
 
+  /** Box 0.32.0: how many things an app says wait for staff (its attention items' counts). */
+  const waiting = (id: string) => (attention.data?.items ?? []).filter((i) => i.source === id).reduce((n, i) => n + (i.count ?? 0), 0);
   const list = (items: Game[]) =>
     items.map((g) => (
-      <GameRow key={g.id} game={g} busy={busy} run={run} update={updateOf(g)} rooms={openRooms(g.id)} open={open === g.id} toggle={() => setOpen(open === g.id ? "" : g.id)} />
+      <GameRow key={g.id} game={g} busy={busy} run={run} update={updateOf(g)} rooms={openRooms(g.id)} waiting={waiting(g.id)} open={open === g.id} toggle={() => setOpen(open === g.id ? "" : g.id)} />
     ));
   const gamesOnly = all.filter((g) => !isApp(g.manifest));
   const apps = all.filter((g) => isApp(g.manifest));
@@ -123,7 +126,7 @@ export function GamesPage() {
   );
 }
 
-function GameRow({ game, busy, run, update, rooms, open, toggle }: { game: Game; busy: boolean; run: (fn: () => Promise<unknown>) => void; update?: UpdateInfo; rooms: number; open: boolean; toggle: () => void }) {
+function GameRow({ game, busy, run, update, rooms, waiting, open, toggle }: { game: Game; busy: boolean; run: (fn: () => Promise<unknown>) => void; update?: UpdateInfo; rooms: number; waiting: number; open: boolean; toggle: () => void }) {
   const name = game.context.game.displayName;
   const url = game.context.game.publicUrl;
   const hasUpdate = Boolean(update?.available && update.installed === game.manifest.version);
@@ -143,7 +146,13 @@ function GameRow({ game, busy, run, update, rooms, open, toggle }: { game: Game;
           </span>
         )}
         <div className="game-main">
-          <b>{name}</b> <span className="muted">{game.manifest.version}</span>
+          <b>{name}</b>
+          {waiting > 0 && game.enabled ? (
+            <span className="count-badge" title={`${waiting} waiting for staff`}>
+              {waiting}
+            </span>
+          ) : null}{" "}
+          <span className="muted">{game.manifest.version}</span>
           <div className="muted game-sub">
             {url ? (
               <a href={url} target="_blank" rel="noreferrer">

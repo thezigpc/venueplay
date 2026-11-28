@@ -27,6 +27,7 @@ export function venueInfo(v: VenueSettings, extras: VenueExtras = {}): VenueInfo
   if (v.timezone) info.timezone = v.timezone;
   if (v.units) info.units = v.units;
   if (v.country) info.country = v.country;
+  if (v.contentLevel) info.contentLevel = v.contentLevel;
   const a = liveAnnouncement(extras.announcement);
   if (a) info.announcement = a;
   const c = extras.countdown;

@@ -32,6 +32,8 @@ import {
   type VideoRemote,
   type Countdown,
   type GameResult,
+  type ResultRecord,
+  type ReviewArgs,
   type LaunchResult,
   type VideoAction,
   type VideoRequest,
@@ -157,6 +159,18 @@ export interface BarGames {
   clearCountdown(): Promise<void>;
   /** A finished game's results: feeds the venue's leaderboards (and, later, rewards). Also emits "game_result". */
   reportResults(r: GameResult): Promise<void>;
+  /**
+   * SDK 0.21.0 (apps with "results": { "read": true } in bargames.json): the results games
+   * reported, oldest first: every game's, or one game's; since a time (default: the last 30
+   * days, all the box keeps). Player names and scores only. [] off a box or without the manifest's OK.
+   */
+  results(opts?: { gameId?: string; since?: Date | string }): Promise<ResultRecord[]>;
+  /**
+   * SDK 0.21.0: handles "approve_item" and "hide_item" for the review list in your status
+   * (RoomSummary.review). `approve` false = hide it. Throw an Error to refuse; staff see its
+   * message. Declare both commands in bargames.json.
+   */
+  onReview(handler: (roomCode: string, itemId: string, approve: boolean) => void | Promise<void>): void;
   /** STUB (planned): the venue profile of the player behind this request. Always undefined for now. */
   profile(req: IncomingMessage): Promise<PlayerProfile | undefined>;
   /**
@@ -319,8 +333,16 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
 
   function emit<T extends Record<string, unknown>>(event: GameEventInput<T>): void {
     if (!connected) return;
-    if (queue.length >= MAX_QUEUE) queue.shift();
-    queue.push({ ...event, gameId, at: new Date().toISOString() } as BarGamesEvent);
+    const evt = { ...event, gameId, at: new Date().toISOString() } as BarGamesEvent;
+    // SDK 0.21.0: a burst of players_changed for one room (a lobby filling up) collapses to
+    // the newest while it waits behind the event being sent. Order with other events is kept:
+    // only the last one in line is replaced.
+    const last = queue.length > (draining ? 1 : 0) ? queue[queue.length - 1] : undefined;
+    if (evt.type === "players_changed" && last?.type === "players_changed" && last.roomCode === evt.roomCode) queue[queue.length - 1] = evt;
+    else {
+      if (queue.length >= MAX_QUEUE) queue.shift();
+      queue.push(evt);
+    }
     draining ??= drain().finally(() => (draining = undefined));
   }
 
@@ -508,6 +530,28 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
       if (!connected) return;
       emit({ type: "game_result", roomCode: r.roomCode, data: r as unknown as Record<string, unknown> });
       await core("POST", "/internal/results", r).catch(() => undefined);
+    },
+    async results(o = {}) {
+      if (!connected) return [];
+      const q = new URLSearchParams();
+      if (o.gameId) q.set("gameId", o.gameId);
+      if (o.since) q.set("since", o.since instanceof Date ? o.since.toISOString() : o.since);
+      const r = await core("GET", `/internal/results${q.size ? `?${q}` : ""}`).catch(() => undefined);
+      return r?.ok ? (((await r.json()) as { results?: ResultRecord[] }).results ?? []) : [];
+    },
+    onReview(handler) {
+      for (const [name, approve] of [["approve_item", true], ["hide_item", false]] as const) {
+        commands.set(name, async ({ roomCode, args }) => {
+          const itemId = (args as Partial<ReviewArgs> | undefined)?.itemId;
+          if (!roomCode || typeof itemId !== "string" || !itemId) return { ok: false, message: `${name} needs roomCode and args.itemId` };
+          try {
+            await handler(roomCode, itemId, approve);
+            return { ok: true };
+          } catch (err) {
+            return { ok: false, message: err instanceof Error ? err.message : String(err) };
+          }
+        });
+      }
     },
     profile: async () => undefined,
     audio,

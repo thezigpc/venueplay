@@ -1,7 +1,7 @@
 // The contract between a game and the Bar Games box. Everything here is plain data,
 // safe to import from browser code, Node code, and the box itself.
 
-export const SDK_VERSION = "0.20.0";
+export const SDK_VERSION = "0.21.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -78,11 +78,19 @@ export interface VenueInfo {
   units?: "imperial" | "metric";
   /** SDK 0.20.0: the venue's country, an ISO 3166-1 code like "US" (phone numbers, formats). */
   country?: string;
+  /**
+   * SDK 0.21.0: what the venue allows on its screens. "family": keep it clean (default or
+   * lock your "no vulgar content" option); "adult": anything goes. Absent: the venue hasn't said.
+   */
+  contentLevel?: ContentLevel;
   /** A lobby countdown, if one is running (SDK 0.9.0). */
   countdown?: Countdown;
   /** Tonight's winners per game that reports results (SDK 0.9.0). */
   leaderboards?: LeaderboardSummary[];
 }
+
+export type ContentLevel = "family" | "adult";
+export const CONTENT_LEVELS: readonly ContentLevel[] = ["family", "adult"];
 
 export interface VenueLocation {
   latitude: number;
@@ -190,7 +198,7 @@ export interface BarGamesEvent<T = Record<string, unknown>> extends GameEventInp
 
 // ---------------------------------------------------------------- commands
 
-export const STANDARD_COMMANDS = ["create_room", "start", "pause", "resume", "next_round", "end", "confirm_claim", "reject_claim", "media_list", "media_play", "media_stop", "host_link", "cohost_link", "remove_cohost", "match_result"] as const;
+export const STANDARD_COMMANDS = ["create_room", "start", "pause", "resume", "next_round", "end", "confirm_claim", "reject_claim", "media_list", "media_play", "media_stop", "host_link", "cohost_link", "remove_cohost", "match_result", "approve_item", "hide_item"] as const;
 export type StandardCommand = (typeof STANDARD_COMMANDS)[number];
 
 /**
@@ -239,6 +247,11 @@ export interface CommandResult {
 export interface CreateRoomArgs {
   /** "venue" when the box creates it. */
   kind: SessionKind;
+  /**
+   * SDK 0.21.0: one of the presets your manifest lists ("presets": [{ id, label }]), picked
+   * by staff when they start the room. Absent: your default setup.
+   */
+  preset?: string;
   /** Why: "display" = its table view is about to be cast to TVs. */
   purpose?: "display";
   /** Optional title, e.g. "Friday Bingo". */
@@ -441,6 +454,28 @@ export interface ClaimArgs {
   reason?: string;
 }
 
+/**
+ * SDK 0.21.0: something players wrote that staff may want to check before or while a TV
+ * shows it (an answer, a caption, a photo's note). List the ones worth a look in the room's
+ * status; staff resolve them from the box's Rooms page with "approve_item" / "hide_item"
+ * (declare the ones you handle). Like PendingClaim, but for content.
+ */
+export interface ReviewItem {
+  /** Stable id the game recognises in ReviewArgs. */
+  id: string;
+  /** What was written, as plain text (the box shows at most 200 characters). */
+  text: string;
+  /** Who wrote it, as shown to staff. */
+  author?: string;
+  /** ISO time it was sent. */
+  at?: string;
+}
+
+/** args of the standard "approve_item" / "hide_item" commands (roomCode is on the request). */
+export interface ReviewArgs {
+  itemId: string;
+}
+
 export interface RoomSummary {
   code: string;
   kind: SessionKind;
@@ -466,6 +501,20 @@ export interface RoomSummary {
    * private rooms are never listed.
    */
   joinPath?: string;
+  /**
+   * SDK 0.21.0: what "next_round" does right now, as the button's label on the box's Rooms
+   * page ("Reveal answers", "Next face-off", "End writing now"). Absent: "Next round".
+   */
+  next?: { label: string };
+  /** SDK 0.21.0: people watching or voting who aren't players. `players` then counts players only. */
+  spectators?: number;
+  /** SDK 0.21.0: the round being played (1-based), and how many there are if that's fixed. */
+  round?: number;
+  rounds?: number;
+  /** SDK 0.21.0: `phase` in words for staff ("Writing answers"). `phase` stays your own machine name. */
+  phaseLabel?: string;
+  /** SDK 0.21.0: content waiting for a staff look. Games with approve_item / hide_item list it. */
+  review?: ReviewItem[];
 }
 
 export interface GameStatus {
@@ -539,6 +588,15 @@ export interface AttentionItem {
   message: string;
   /** A path on the game's own address, e.g. "/admin#google". */
   actionPath?: string;
+  /** SDK 0.21.0: how many things wait ("3 photos to approve"): a number badge on Tonight and on the app's card. */
+  count?: number;
+}
+
+/** SDK 0.21.0: one recorded result, as bg.results() returns it (manifest "results": { "read": true }). */
+export interface ResultRecord extends GameResult {
+  gameId: string;
+  /** ISO time the game reported it. */
+  at: string;
 }
 
 /** "Trivia starts in 5:00": one at a time per venue, on phones, the games list and idle TVs. */

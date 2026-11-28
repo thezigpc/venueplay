@@ -38,6 +38,7 @@ export function RoomsPage() {
     players: all.reduce((n, x) => n + x.r.players, 0),
     tvs: all.reduce((n, x) => n + x.r.tvs.length, 0),
     claims: all.reduce((n, x) => n + (x.r.pendingClaims?.length ?? 0), 0),
+    review: all.reduce((n, x) => n + (x.r.review?.length ?? 0), 0),
   };
 
   const act = async (fn: () => Promise<string>) => {
@@ -51,9 +52,10 @@ export function RoomsPage() {
       void overview.reload();
     }
   };
-  const command = (g: Game, command: string, r: Room, args?: Record<string, unknown>) =>
+  const command = (g: Game, command: string, r: Room, args?: Record<string, unknown>, ask?: string) =>
     act(async () => {
       if (command === "end" && !confirm(`End ${g.name} room ${r.code}? Players are sent home.`)) return "";
+      if (ask && !confirm(ask)) return "";
       const res = await api.command(g.id, { command, roomCode: r.code, args });
       return res.ok ? (res.message ?? `${g.name} ${r.code}: done.`) : `Refused: ${res.message ?? "no reason given"}`;
     });
@@ -67,6 +69,7 @@ export function RoomsPage() {
           <Stat n={totals.players} label="players" />
           <Stat n={totals.tvs} label="on TVs" />
           <Stat n={totals.claims} label="claims waiting" warn={totals.claims > 0} />
+          {totals.review > 0 && <Stat n={totals.review} label="to review" warn />}
         </div>
         <div className="buttons">
           <select value={filter} onChange={(e) => setFilter(e.target.value)}>
@@ -94,7 +97,7 @@ export function RoomsPage() {
       </section>
 
       {shown.map(({ g, r }) => (
-        <section key={`${g.id}/${r.code}`} className={`card room${(r.pendingClaims?.length ?? 0) > 0 ? " attention" : ""}`}>
+        <section key={`${g.id}/${r.code}`} className={`card room${(r.pendingClaims?.length ?? 0) + (r.review?.length ?? 0) > 0 ? " attention" : ""}`}>
           <h2>
             {g.publicUrl ? (
               <a href={g.publicUrl} target="_blank" rel="noreferrer">
@@ -107,8 +110,10 @@ export function RoomsPage() {
             {r.title ? <small> {r.title}</small> : null}
           </h2>
           <p className="muted">
-            <span className={`badge ${r.kind}`}>{r.kind}</span> {r.phase ?? ""} · {r.players}
+            <span className={`badge ${r.kind}`}>{r.kind}</span> {r.phaseLabel ?? r.phase ?? ""}
+            {r.round ? ` · round ${r.round}${r.rounds ? ` of ${r.rounds}` : ""}` : ""} · {r.players}
             {r.maxPlayers ? `/${r.maxPlayers}` : ""} player(s)
+            {r.spectators ? ` + ${r.spectators} watching` : ""}
             {r.tables !== undefined ? ` · ${r.tables} screen(s)` : ""}
             {r.hostConnected !== undefined ? ` · host ${r.hostConnected ? "here" : "away"}` : ""}
             {r.hostName ? ` (${r.hostName})` : ""}
@@ -139,10 +144,34 @@ export function RoomsPage() {
               )}
             </div>
           ))}
+          {(r.review ?? []).map((v) => (
+            <div key={v.id} className="claim">
+              <span>
+                <b>Review</b> {v.author ? `${v.author}: ` : ""}
+                {v.text}
+                {v.at ? <small> {ago(v.at)}</small> : null}
+              </span>
+              {g.commands.includes("approve_item") && (
+                <button className="primary" disabled={busy} onClick={() => void command(g, "approve_item", r, { itemId: v.id })}>
+                  OK
+                </button>
+              )}
+              {g.commands.includes("hide_item") && (
+                <button className="danger" disabled={busy} onClick={() => void command(g, "hide_item", r, { itemId: v.id })}>
+                  Hide
+                </button>
+              )}
+            </div>
+          ))}
           <div className="buttons">
             {ROOM_COMMANDS.filter(([c]) => g.commands.includes(c)).map(([c, label]) => (
               <button key={c} className={c === "end" ? "danger" : undefined} disabled={busy} onClick={() => void command(g, c, r)}>
-                {label}
+                {c === "next_round" && r.next ? r.next.label : label}
+              </button>
+            ))}
+            {(g.actions ?? []).filter((a) => g.commands.includes(a.command)).map((a) => (
+              <button key={a.command} className={a.danger ? "danger" : undefined} disabled={busy} onClick={() => void command(g, a.command, r, undefined, a.confirm)}>
+                {a.label}
               </button>
             ))}
           </div>

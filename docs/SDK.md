@@ -102,6 +102,17 @@ that guest a cookie for this app only and tells the app `x-bargames-guest` (id),
 hours staff chose), on "Turn off", or when the admin password changes; a co-host ends with
 their host. Results can mark teams: `results[].player.team: true`.
 
+**What staff see of a room (SDK 0.21.0, box 0.32.0):** a room's status may add `next: {
+label }` (the Next button's text), `round` / `rounds`, `phaseLabel`, `spectators` and a
+`review` list (`[{ id, text, author?, at? }]`) that staff resolve with the standard commands
+`approve_item` / `hide_item` (`bg.onReview`). The manifest may add `actions` (buttons for
+the game's own `x-` commands on the Rooms page), `presets` (setups staff pick for a new
+room; `create_room`'s `args.preset`) and, for apps, `results: { read: true }`
+(`bg.results()` reads what games reported). `roomExtras()` in `status.ts` says what's
+well-formed; core runs it before the admin sees a room. Also: `ctx.venue.contentLevel`
+("family" | "adult"), `--venue-surface-2` / `--venue-border` / `--venue-muted` in the
+theme, and `AttentionItem.count`.
+
 **The box's own screens (SDK 0.20.0, box 0.31.0):** `bg.screen(req)` returns
 `{ id, name, touch }` when the request comes from a screen plugged into the box (and the
 virtual test TV), else undefined. The broker sets a signed `bg_screen` cookie in its own

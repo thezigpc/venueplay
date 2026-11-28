@@ -78,6 +78,7 @@ export interface Venue {
   units?: "imperial" | "metric" | null;
   /** Box 0.31.0: ISO 3166-1 alpha-2. */
   country?: string | null;
+  contentLevel?: "family" | "adult" | null;
   idleModule?: string | null;
   /** The name at the top of this admin. Empty: "Bar Games". */
   adminTitle?: string | null;
@@ -328,6 +329,13 @@ export interface RoomSummary {
   tables?: number;
   maxPlayers?: number;
   hostName?: string;
+  /** Box 0.32.0 (SDK 0.21.0): checked by core before they get here. */
+  next?: { label: string };
+  spectators?: number;
+  round?: number;
+  rounds?: number;
+  phaseLabel?: string;
+  review?: { id: string; text: string; author?: string; at?: string }[];
 }
 
 /** Box 0.19.0: a guest host or co-host link. */
@@ -353,7 +361,7 @@ export interface GuestsOverview {
 
 export interface RoomsOverview {
   at: string;
-  games: { id: string; name: string; publicUrl?: string; commands: string[]; error?: string; rooms: (RoomSummary & { tvs: { id: string; name: string }[]; /** Box 0.15.5: rooms the box created. */ hostUrl?: string })[] }[];
+  games: { id: string; name: string; publicUrl?: string; commands: string[]; actions?: { command: string; label: string; confirm?: string; danger?: boolean }[]; error?: string; rooms: (RoomSummary & { tvs: { id: string; name: string }[]; /** Box 0.15.5: rooms the box created. */ hostUrl?: string })[] }[];
 }
 
 export interface CfZone {
@@ -419,7 +427,7 @@ export const api = {
   /** Stub: Tailscale from the venue's side (planned). */
   tailscale: () => call<{ built: boolean }>("GET", "/tailscale"),
   attention: () =>
-    call<{ items: { source: string; sourceName: string; level: "info" | "warn" | "error"; message: string; actionPath?: string; hostUrl?: string; hostKey?: string; hostName?: string }[] }>("GET", "/attention"),
+    call<{ items: { source: string; sourceName: string; level: "info" | "warn" | "error"; message: string; actionPath?: string; count?: number; hostUrl?: string; hostKey?: string; hostName?: string }[] }>("GET", "/attention"),
   countdown: () => call<{ id: string; label: string; endsAt: string; gameId?: string; joinUrl?: string } | null>("GET", "/countdown"),
   startCountdown: (label: string, minutes: number, gameId?: string) => call("PUT", "/countdown", { label, minutes, gameId }),
   clearCountdown: () => call("DELETE", "/countdown"),
@@ -547,7 +555,7 @@ export const api = {
   /** Box 0.24.0: the players' page or a game's own start page on TVs (kiosks, host screens). */
   castPage: (body: { page: "players" | "game"; gameId?: string; displayIds?: string[]; group?: string }) =>
     call<{ url: string; results: Record<string, ShowResult> }>("POST", "/cast/page", body),
-  cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean }) =>
+  cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean; preset?: string }) =>
     call<{ roomCode?: string; created?: boolean; hostUrl?: string; url: string; results: Record<string, ShowResult> }>("POST", "/cast", body),
   castSettings: () => call<CastSettings>("GET", "/cast-settings"),
   saveCastSettings: (s: CastSettings) => call<CastSettings>("PUT", "/cast-settings", s),
