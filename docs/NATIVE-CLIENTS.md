@@ -146,6 +146,8 @@ the same rule as the game SDK.
     4K; pages stay 1920x1080 CSS), reports the panel's real size in `w`/`h`, sends `screens`
     when the mode changes. Tablets: landscape lock and an opt-in home-screen mode, so a
     dedicated tablet restarts straight into the app. Not yet tested on a real 4K TV or tablet.
+  - **v0.5.0 (box 0.36.0 kiosks):** reports `touch`, follows `show.touch` (taps only within the shown origin; a non-touch screen swallows touches), sets `show.cookie` and renews it with no reload, and has a kiosk lock (lock-task + home app, 4-8 digit PIN, a 3 s top-left hold to get out; optional device owner via `adb shell dpm set-device-owner com.bargames.venuebox/.android.AdminReceiver` on a reset tablet). The Android TV emulator reports a touchscreen; real sticks usually don't.
+  - Desktop **v0.6.0** does the same for Windows (touch from Chromium's per-display touchSupport, lock-down with a staff PIN, Ctrl+Alt+Shift+V or a 3 s corner hold to get out).
   - Before venues install updates, it needs one shared release signing key, kept out of
     every repo. An APK signed with a different key can't upgrade the installed app.
 
