@@ -68,7 +68,7 @@ function Hub() {
   const integrations = useLoad(api.integrations, 30_000);
   const audio = useLoad(api.audio, 30_000);
   const members = useLoad(() => api.members(), 60_000);
-  const waitingApps = (members.data?.apps ?? []).filter((x) => x.enabled && !x.approved);
+  const waitingApps = (members.data?.apps ?? []).filter((x) => x.enabled && (!x.approved || (x.points && !x.pointsApproved)));
 
   const v = venue.data;
   const a = access.data;

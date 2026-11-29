@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.25.0";
+export const SDK_VERSION = "0.26.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -679,6 +679,11 @@ export const MEMBER_PATHS = {
   one: (id: string) => `/internal/members/${encodeURIComponent(id)}`,
   /** POST { pin?, override?, at? } → { member, visit }. `at` (SDK 0.23.0): when it happened, for a check-in taken while the box was away. */
   visit: (id: string) => `/internal/members/${encodeURIComponent(id)}/visit`,
+  /**
+   * SDK 0.26.0, apps with "members": { "points": true } the venue allowed: POST { memberId,
+   * points (1-10000), note? } → { memberId, points (the new balance), added }; GET ?id= → { memberId, points }.
+   */
+  award: "/internal/members/award",
   /** POST { points, note? } → { member }. */
   points: (id: string) => `/internal/members/${encodeURIComponent(id)}/points`,
   /** PUT { pin } sets it; DELETE removes it; POST { pin } → { ok } checks it. */

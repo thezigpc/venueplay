@@ -123,9 +123,9 @@ export class Members {
 
   // ---------------------------------------------------------------- apps
 
-  private access(game: InstalledGame): { read: boolean; manage: boolean } {
+  private access(game: InstalledGame): { read: boolean; manage: boolean; points: boolean } {
     const m = game.manifest.members;
-    return { read: Boolean(game.enabled && m?.read), manage: Boolean(game.enabled && m?.manage && game.membersApproved) };
+    return { read: Boolean(game.enabled && m?.read), manage: Boolean(game.enabled && m?.manage && game.membersApproved), points: Boolean(game.enabled && m?.points && game.pointsApproved) };
   }
 
   private manage(req: Request): InstalledGame {
@@ -144,6 +144,35 @@ export class Members {
   mountInternal(app: Express): void {
     const book = this.book;
     app.get(MEMBER_PATHS.access, h((req, res) => res.json(this.access(this.d.gameAuth(req)))));
+    // SDK 0.26.0: points from a game or app the venue allowed. The app decides how many; the box keeps the balance.
+    const pointsApp = (req: Request): InstalledGame => {
+      const game = this.d.gameAuth(req);
+      if (!game.manifest.members?.points) throw new HttpError(403, `this app's bargames.json doesn't declare "members": { "points": true }`);
+      if (!this.access(game).points) throw new HttpError(403, "The venue hasn't allowed this app to award points (box admin → Settings → Members).");
+      return game;
+    };
+    app.get(
+      MEMBER_PATHS.award,
+      h((req, res) => {
+        pointsApp(req);
+        const m = typeof req.query.id === "string" && isMemberId(req.query.id) ? book.get(req.query.id) : undefined;
+        if (!m || m.blocked) throw new HttpError(404, "no such member");
+        res.json({ memberId: m.id, points: m.points });
+      }),
+    );
+    app.post(
+      MEMBER_PATHS.award,
+      h((req, res) => {
+        const game = pointsApp(req);
+        const id = String(req.body?.memberId ?? "");
+        const m = isMemberId(id) ? book.get(id) : undefined;
+        if (!m || m.blocked) throw new HttpError(404, "no such member");
+        const points = req.body?.points;
+        if (!Number.isInteger(points) || points < 1 || points > 10_000) throw new HttpError(400, "points: a whole number from 1 to 10000");
+        const after = book.award(m.id, { points, note: typeof req.body?.note === "string" ? req.body.note : undefined }, game.id);
+        res.json({ memberId: m.id, points: after.points, added: points });
+      }),
+    );
 
     app.get(
       MEMBER_PATHS.public,
@@ -274,7 +303,7 @@ export class Members {
 
   // ---------------------------------------------------------------- box admin (/api, signed-in staff)
 
-  mountAdmin(app: Express, apps: () => InstalledGame[], approve: (id: string, allow: boolean) => Promise<void>): void {
+  mountAdmin(app: Express, apps: () => InstalledGame[], approve: (id: string, allow: boolean) => Promise<void>, approvePoints: (id: string, allow: boolean) => Promise<void> = async () => undefined): void {
     const book = this.book;
     app.get(
       "/api/members",
@@ -289,10 +318,16 @@ export class Members {
           total: r.total,
           members: r.members.map(adminRow),
           linked,
-          // Who may manage members, and whether the venue said yes.
+          // Who may manage members or award points, and whether the venue said yes.
           apps: apps()
-            .filter((g) => g.manifest.members?.manage)
-            .map((g) => ({ id: g.id, name: g.branding.displayName ?? g.manifest.name, approved: Boolean(g.membersApproved), enabled: g.enabled })),
+            .filter((g) => g.manifest.members?.manage || g.manifest.members?.points)
+            .map((g) => ({
+              id: g.id,
+              name: g.branding.displayName ?? g.manifest.name,
+              enabled: g.enabled,
+              ...(g.manifest.members?.manage ? { manage: true, approved: Boolean(g.membersApproved) } : { approved: true }),
+              ...(g.manifest.members?.points ? { points: true, pointsApproved: Boolean(g.pointsApproved) } : {}),
+            })),
         });
       }),
     );
@@ -355,6 +390,13 @@ export class Members {
       "/api/members/access/:id",
       h(async (req, res) => {
         const g = apps().find((x) => x.id === req.params.id);
+        // SDK 0.26.0: { points: true|false } is the "award points" switch; { allow } the "manage" one.
+        if (typeof req.body?.points === "boolean") {
+          if (!g?.manifest.members?.points) throw new HttpError(404, "that app doesn't ask to award points");
+          await approvePoints(g.id, req.body.points);
+          this.d.log.info("members", req.body.points ? "app allowed to award points" : "app no longer awards points", { app: g.id });
+          return void res.json({ ok: true });
+        }
         if (!g?.manifest.members?.manage) throw new HttpError(404, "that app doesn't ask to manage members");
         await approve(g.id, req.body?.allow === true);
         this.d.log.info("members", req.body?.allow === true ? "app allowed to manage members" : "app no longer manages members", { app: g.id });

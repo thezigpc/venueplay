@@ -442,7 +442,25 @@ export function mockBox(o: MockBoxOptions) {
     const url = new URL(req.url!, "http://x");
     const p = url.pathname;
     const decl = o.manifest?.members;
-    if (p === MEMBER_PATHS.access) return json(200, { read: Boolean(decl?.read), manage: Boolean(decl?.manage) });
+    if (p === MEMBER_PATHS.access) return json(200, { read: Boolean(decl?.read), manage: Boolean(decl?.manage), points: Boolean(decl?.points) });
+    // SDK 0.26.0: points from an app that declares them (on a real box the venue also allows it).
+    if (p === MEMBER_PATHS.award) {
+      if (!decl?.points) {
+        console.log(c.bad(`✗ members: bargames.json needs "members": { "points": true } (on a real box the venue also has to allow it)`));
+        return json(403, { error: `this app's bargames.json doesn't declare "members": { "points": true }` });
+      }
+      if (req.method === "GET") {
+        const m = mockMembers.get(url.searchParams.get("id") ?? "");
+        return m && !m.blocked ? json(200, { memberId: m.id, points: m.points }) : json(404, { error: "no such member" });
+      }
+      const b = JSON.parse((await readBody(req)) || "{}") as { memberId?: string; points?: number; note?: string };
+      const m = mockMembers.get(String(b.memberId ?? ""));
+      if (!m || m.blocked) return json(404, { error: "no such member" });
+      if (!Number.isInteger(b.points) || (b.points as number) < 1 || (b.points as number) > 10_000) return json(400, { error: "points: a whole number from 1 to 10000" });
+      const after = mockMembers.award(m.id, { points: b.points as number, note: b.note }, o.gameId);
+      console.log(`${c.ok("points")} ${o.gameId} gave ${m.id} ${b.points} (now ${after.points})`);
+      return json(200, { memberId: m.id, points: after.points, added: b.points });
+    }
     if (p === MEMBER_PATHS.public) {
       if (!decl?.read) return json(403, { error: `bargames.json doesn't declare "members": { "read": true }` });
       const m = mockMembers.get(url.searchParams.get("id") ?? "");

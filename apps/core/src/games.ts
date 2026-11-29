@@ -19,6 +19,7 @@ export interface GamePatch {
   /** Box 0.35.0: null clears it. */
   hoursMargin?: HoursMargin | null;
   membersApproved?: boolean;
+  pointsApproved?: boolean;
 }
 
 export class GameRegistry {
@@ -107,6 +108,7 @@ export class GameRegistry {
       }
     }
     if (patch.membersApproved !== undefined) next.membersApproved = patch.membersApproved && game.manifest.members?.manage ? true : undefined;
+    if (patch.pointsApproved !== undefined) next.pointsApproved = patch.pointsApproved && game.manifest.members?.points ? true : undefined;
     if (patch.hostnameAlias !== undefined) {
       const alias = patch.hostnameAlias?.trim().toLowerCase() || undefined;
       if (alias && !isLabel(alias)) throw new HttpError(400, "hostnameAlias must be a single DNS label (a-z, 0-9, -)");

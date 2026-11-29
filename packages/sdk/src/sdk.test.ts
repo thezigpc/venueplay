@@ -1339,7 +1339,7 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
   try {
     bg = createBarGames({ coreUrl: `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`, token: "dev-token", gameId: "checkin" });
     const gw = `http://127.0.0.1:${(box.gateway.address() as AddressInfo).port}`;
-    assert.deepEqual(await bg.members.access(), { read: true, manage: true, box: "ok" });
+    assert.deepEqual(await bg.members.access(), { read: true, manage: true, points: false, box: "ok" });
     assert.equal(await bg.members.count(), 2);
     const known = await bg.members.find({ phone: MOCK_MEMBERS[0].phone });
     assert.equal(known?.nickname, "Big Sam");
@@ -1400,7 +1400,7 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
 
     // Off a box: no members, and nothing throws for a game that only reads.
     const alone = createBarGames({ coreUrl: "", token: "", gameId: "checkin" });
-    assert.deepEqual(await alone.members.access(), { read: false, manage: false, box: "none" });
+    assert.deepEqual(await alone.members.access(), { read: false, manage: false, points: false, box: "none" });
     assert.equal(await alone.member({ headers: { "x-bargames-via": "1", "x-bargames-member": MOCK_MEMBERS[0].id } } as never), undefined);
     assert.equal(alone.onSite({ headers: { "x-bargames-via": "1", "x-bargames-on-site": "1" } } as never), undefined);
     assert.equal(await alone.memberSignInUrl(), undefined);

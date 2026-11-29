@@ -21,6 +21,25 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.26.0 (box 0.37.0: points)
+
+- **Any game or app can give members points.** Declare `"members": { "read": true, "points": true }`.
+  The venue then switches it on for your app (Settings → Members → "Who can give points").
+  - `await bg.members.awardPoints(memberId, points, note?)` adds 1-10000 points and answers
+    `{ memberId, points, added }`, where `points` is the new balance.
+  - `await bg.members.pointsOf(memberId)` answers the balance.
+  - `bg.members.access()` now also says `points: true` once the venue allows it.
+  - Errors are MemberError 403 (not allowed) or 404 (no such member, or blocked).
+- **How many points, for what, and what they're worth is your app's choice.** Put it in your
+  own admin settings ("points for a contest win"). The box keeps one balance per member and a
+  log of who gave what (the app's id and your note).
+  - Apps only give points. Taking or spending them stays with apps that manage members
+    (`bg.members.award` with a negative number), POS connectors and staff.
+- Get the member id from `await bg.member(req)` (a phone that checked in).
+- Pretend box: it answers awardPoints and pointsOf as soon as your bargames.json declares
+  `points`; there's no venue switch there.
+- Nothing else changed.
+
 ## What's new in SDK 0.25.0 (box 0.35.1: a win counts for the member)
 
 - **`results[].player.memberId`** in `bg.reportResults(...)`: when a player is a venue member

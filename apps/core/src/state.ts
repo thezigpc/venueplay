@@ -87,6 +87,8 @@ export interface InstalledGame {
   granted?: IntegrationPermission[];
   /** Box 0.33.0: the venue lets this app manage members (its manifest asks: members.manage). */
   membersApproved?: boolean;
+  /** Box 0.37.0: the venue lets this app award points (its manifest asks: members.points). */
+  pointsApproved?: boolean;
   /**
    * Box 0.33.0: the venue's choice for "only at the venue". Absent: what the manifest says
    * (onSite). false lifts a manifest's onSite; true adds it to an app that didn't ask.

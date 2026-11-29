@@ -37,6 +37,7 @@ The rules are in `packages/sdk/src/members.ts` (`MemberBook`). Core keeps the bo
 | Any app or game | manifest `"members": { "read": true }` | `bg.member(req)`: a display name, handle, avatar, "checked in today". Never contact. |
 | A check-in app | manifest `"members": { "manage": true }` **and** the venue's OK (Settings → Members) | `bg.members`: the whole list, check-ins, PINs, points, member links. |
 | A POS connector | integration permission `members`, approved under Settings → Smart home | Name and contact, its own link on each member, points, and changes on its stream. |
+| A game or app that gives points (SDK 0.26.0) | manifest `"members": { "points": true }` **and** the venue's OK (Settings → Members → Who can give points) | `bg.members.awardPoints` / `pointsOf`: add points (1-10000 at a time) and read a balance. How many, and for what, is the app's own setting. |
 | Staff | signed in to the box admin | Settings → Members: find, note, tags, block, points, clear a PIN, export, delete. |
 
 ## How a phone becomes a member's

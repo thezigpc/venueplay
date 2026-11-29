@@ -101,7 +101,15 @@ export interface MembersApi {
    * "unreachable" = the box didn't answer (try again; nothing for staff to change),
    * "ok" = the box answered, so `manage: false` means the venue hasn't allowed it.
    */
-  access(): Promise<{ read: boolean; manage: boolean; box: "ok" | "none" | "unreachable" }>;
+  access(): Promise<{ read: boolean; manage: boolean; /** SDK 0.26.0: may award points (declared and allowed by the venue). */ points: boolean; box: "ok" | "none" | "unreachable" }>;
+  /**
+   * SDK 0.26.0: give a member points ("members": { "points": true }, allowed by the venue).
+   * 1-10000 at a time; how many and what for is your app's choice (show it in your own
+   * settings). Answers the new balance. MemberError 403: not allowed (or blocked), 404: no such member.
+   */
+  awardPoints(memberId: string, points: number, note?: string): Promise<{ memberId: string; points: number; added: number }>;
+  /** SDK 0.26.0: a member's balance, for apps that award points. */
+  pointsOf(memberId: string): Promise<number | undefined>;
   find(by: { phone?: string; email?: string }): Promise<MemberView | undefined>;
   get(id: string): Promise<MemberView | undefined>;
   /** SDK 0.23.0: up to 500 members by id in one call, in the order asked. Ids nobody has are left out. */
@@ -458,10 +466,19 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
   const forget = (id: string) => memberCache.delete(id);
   const members: MembersApi = {
     async access() {
-      if (!connected) return { read: false, manage: false, box: "none" };
+      if (!connected) return { read: false, manage: false, points: false, box: "none" };
       const r = await core("GET", MEMBER_PATHS.access).catch(() => undefined);
-      const a = r?.ok ? ((await r.json().catch(() => undefined)) as { read?: boolean; manage?: boolean } | undefined) : undefined;
-      return a ? { read: Boolean(a.read), manage: Boolean(a.manage), box: "ok" } : { read: false, manage: false, box: "unreachable" };
+      const a = r?.ok ? ((await r.json().catch(() => undefined)) as { read?: boolean; manage?: boolean; points?: boolean } | undefined) : undefined;
+      return a ? { read: Boolean(a.read), manage: Boolean(a.manage), points: Boolean(a.points), box: "ok" } : { read: false, manage: false, points: false, box: "unreachable" };
+    },
+    awardPoints: (memberId, points, note) => (forget(memberId), mcall<{ memberId: string; points: number; added: number }>("POST", MEMBER_PATHS.award, { memberId, points, ...(note ? { note } : {}) })),
+    async pointsOf(memberId) {
+      try {
+        return (await mcall<{ points: number }>("GET", `${MEMBER_PATHS.award}?id=${encodeURIComponent(memberId)}`)).points;
+      } catch (err) {
+        if (err instanceof MemberError && err.status === 404) return undefined;
+        throw err;
+      }
     },
     find: async (by) => (await mcall<{ member: MemberView | null }>("POST", MEMBER_PATHS.find, by)).member ?? undefined,
     async get(id) {

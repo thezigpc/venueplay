@@ -395,7 +395,7 @@ export interface MembersOverview {
   total: number;
   members: MemberRow[];
   linked: Record<string, number>;
-  apps: { id: string; name: string; approved: boolean; enabled: boolean }[];
+  apps: { id: string; name: string; approved: boolean; enabled: boolean; manage?: boolean; points?: boolean; pointsApproved?: boolean }[];
 }
 
 export interface RoomsOverview {
@@ -572,6 +572,8 @@ export const api = {
   clearMemberPin: (id: string) => call<{ ok: boolean }>("DELETE", `/members/${id}/pin`),
   removeMember: (id: string) => call<{ ok: boolean }>("DELETE", `/members/${id}`),
   memberAccess: (appId: string, allow: boolean) => call<{ ok: boolean }>("PUT", `/members/access/${encodeURIComponent(appId)}`, { allow }),
+  /** Box 0.37.0: let an app award points. */
+  memberPointsAccess: (appId: string, points: boolean) => call<{ ok: boolean }>("PUT", `/members/access/${encodeURIComponent(appId)}`, { points }),
   exportMembers: async (): Promise<Blob> => {
     const headers: Record<string, string> = { "content-type": "application/json" };
     if (fallbackSession) headers["x-bargames-admin-session"] = fallbackSession;

@@ -671,7 +671,7 @@ export function createApp(d: AppDeps) {
   );
 
   // Box 0.33.0: members for the box admin (Settings → Members).
-  members.mountAdmin(app, () => d.games.list(), async (id, allow) => void (await d.games.patch(id, { membersApproved: allow })));
+  members.mountAdmin(app, () => d.games.list(), async (id, allow) => void (await d.games.patch(id, { membersApproved: allow })), async (id, allow) => void (await d.games.patch(id, { pointsApproved: allow })));
 
   // A change to TVs, scenes or games: integrations re-sync (only those whose view changed).
   app.use("/api", (req, res, next) => {

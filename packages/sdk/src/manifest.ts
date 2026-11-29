@@ -185,8 +185,10 @@ export interface GameManifest {
    * SDK 0.22.0: venue members. `read`: bg.member(req) tells you the member behind a request
    * (a display name, never their contact). `manage` (apps; the venue approves it in the box
    * admin): the whole member list through bg.members, for a check-in app.
+   * `points` (SDK 0.26.0): award points to members (bg.members.awardPoints) once the venue
+   * allows it for this app (Settings → Members). How many, and what they mean, is the app's.
    */
-  members?: { read?: boolean; manage?: boolean };
+  members?: { read?: boolean; manage?: boolean; points?: boolean };
   /**
    * SDK 0.22.0: only for people at the venue (on its network or public address, or a
    * whitelisted one), even when the venue lets everyone else play from anywhere. A check-in
@@ -424,15 +426,16 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (read) results = { read: true };
   }
   // SDK 0.22.0: members, and on-site only.
-  let members: { read?: boolean; manage?: boolean } | undefined;
+  let members: { read?: boolean; manage?: boolean; points?: boolean } | undefined;
   if (m.members !== undefined) {
     const mm = isObj(m.members) ? m.members : undefined;
-    if (!mm || (mm.read !== undefined && typeof mm.read !== "boolean") || (mm.manage !== undefined && typeof mm.manage !== "boolean")) errors.push('members: { "read"?: true, "manage"?: true }');
+    if (!mm || (mm.read !== undefined && typeof mm.read !== "boolean") || (mm.manage !== undefined && typeof mm.manage !== "boolean") || (mm.points !== undefined && typeof mm.points !== "boolean")) errors.push('members: { "read"?: true, "manage"?: true, "points"?: true }');
     else if (integration) warnings.push('members: integrations ask for the "members" permission instead; ignored');
     else {
       if (mm.manage && !display) warnings.push("members.manage: only apps manage members; a game gets read");
       const manage = mm.manage === true && display;
-      if (mm.read === true || mm.manage === true) members = { read: true, ...(manage ? { manage: true } : {}) };
+      // SDK 0.26.0: "points": this game or app awards points (the venue allows it per app).
+      if (mm.read === true || mm.manage === true || mm.points === true) members = { read: true, ...(manage ? { manage: true } : {}), ...(mm.points === true ? { points: true } : {}) };
     }
   }
   let openHoursOnly: boolean | undefined;

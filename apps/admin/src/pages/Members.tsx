@@ -124,14 +124,27 @@ export function MembersPage() {
       {data && (
         <section className="card wide">
           <h2>Who can manage members</h2>
-          {data.apps.length === 0 && <p className="muted">No installed app asks to manage members. A check-in app does.</p>}
-          {data.apps.map((a) => (
-            <label key={a.id} className="check">
-              <input type="checkbox" checked={a.approved} onChange={(e) => void run(() => api.memberAccess(a.id, e.target.checked))} />
-              {a.name}
-              <small className="muted">Sees every member's name, number and email, adds members and records check-ins.{a.enabled ? "" : " (This app is turned off.)"}</small>
-            </label>
-          ))}
+          {!data.apps.some((a) => a.manage) && <p className="muted">No installed app asks to manage members. A check-in app does.</p>}
+          {data.apps
+            .filter((a) => a.manage)
+            .map((a) => (
+              <label key={a.id} className="check">
+                <input type="checkbox" checked={a.approved} onChange={(e) => void run(() => api.memberAccess(a.id, e.target.checked))} />
+                {a.name}
+                <small className="muted">Sees every member's name, number and email, adds members and records check-ins.{a.enabled ? "" : " (This app is turned off.)"}</small>
+              </label>
+            ))}
+          <h2>Who can give points</h2>
+          {!data.apps.some((a) => a.points) && <p className="muted">No installed game or app asks to give points.</p>}
+          {data.apps
+            .filter((a) => a.points)
+            .map((a) => (
+              <label key={`p-${a.id}`} className="check">
+                <input type="checkbox" checked={Boolean(a.pointsApproved)} onChange={(e) => void run(() => api.memberPointsAccess(a.id, e.target.checked))} />
+                {a.name}
+                <small className="muted">Adds points to members (for a win, an entry…). How many is set in the app's own settings.{a.enabled ? "" : " (This app is turned off.)"}</small>
+              </label>
+            ))}
           {Object.keys(data.linked).length > 0 && (
             <p className="muted">
               Linked to other systems: {Object.entries(data.linked).map(([k, n]) => `${k} (${n})`).join(", ")}. Connectors are under Settings → Smart home.

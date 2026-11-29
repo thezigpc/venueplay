@@ -19,7 +19,7 @@ import { openState } from "./state.js";
 
 const mod = (id: string, extra: Record<string, unknown>) => ({ id, name: id, version: "1.0.0", image: `ghcr.io/acme/${id}:1.0.0`, port: 3000, sdk: { version: "0.22.0", level: 1 }, routes: { player: "/" }, ...extra });
 const checkin = mod("checkin", { kind: "app", routes: { player: "/", table: "/kiosk" }, kiosk: true, onSite: true, members: { manage: true } });
-const fantasy = mod("fantasy", { kind: "app", members: { read: true }, results: { read: true } });
+const fantasy = mod("fantasy", { kind: "app", members: { read: true, points: true }, results: { read: true } });
 const bingo = mod("bingo", {});
 const clover = mod("clover", { kind: "integration", integration: { permissions: ["members"] }, network: { internet: true } });
 
@@ -60,13 +60,13 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     const as = (id: string) => ({ authorization: `Bearer ${games.all().find((g) => g.id === id)!.token}` });
 
     // Nothing until the venue says yes.
-    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: false });
+    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: false, points: false });
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("checkin"))).status, 403);
     const waiting = (await call("GET", "/api/members", undefined, authed)).body as unknown as { apps: { id: string; approved: boolean }[] };
-    assert.deepEqual(waiting.apps.map((a) => [a.id, a.approved]), [["checkin", false]]);
+    assert.deepEqual(waiting.apps.map((a) => [a.id, a.approved]), [["checkin", false], ["fantasy", true]]);
     assert.equal((await call("PUT", "/api/members/access/fantasy", { allow: true }, authed)).status, 404, "an app that didn't ask can't be given it");
     assert.equal((await call("PUT", "/api/members/access/checkin", { allow: true }, authed)).status, 200);
-    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: true });
+    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: true, points: false });
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("fantasy"))).status, 403, "read is not manage");
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("bingo"))).status, 403);
 
@@ -179,6 +179,26 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     assert.deepEqual(c.routes.filter((r) => r.onSite).map((r) => r.gameId), ["bingo"]);
     await call("PATCH", "/api/games/checkin", { onSite: null }, authed);
     assert.ok((await cfg()).routes.some((r) => r.gameId === "checkin" && r.onSite), "null: back to what the app asks for");
+
+    // SDK 0.26.0: points from an app the venue allows; the app picks how many.
+    const give = (body: unknown, who = "fantasy") => call("POST", "/internal/members/award", body, as(who));
+    const pat = ((await call("POST", "/internal/members", { email: "pat@example.com", firstName: "Pat" }, as("checkin"))).body as unknown as { member: MemberView }).member;
+    assert.equal((await give({ memberId: pat.id, points: 10 })).status, 403, "not allowed yet");
+    assert.equal((await give({ memberId: pat.id, points: 10 }, "bingo")).status, 403, "bingo doesn't ask");
+    assert.equal((await call("PUT", "/api/members/access/fantasy", { points: true }, authed)).status, 200);
+    assert.equal(((await call("GET", "/internal/members/access", undefined, as("fantasy"))).body as { points?: boolean }).points, true);
+    const listed = ((await call("GET", "/api/members", undefined, authed)).body as unknown as { apps: { id: string; points?: boolean; pointsApproved?: boolean }[] }).apps.find((a) => a.id === "fantasy");
+    assert.deepEqual([listed?.points, listed?.pointsApproved], [true, true]);
+    const before = ((await call("GET", `/internal/members/award?id=${pat.id}`, undefined, as("fantasy"))).body as { points: number }).points;
+    const won = (await give({ memberId: pat.id, points: 25, note: "Week 3 winner" })).body as { points: number; added: number };
+    assert.deepEqual([won.added, won.points], [25, before + 25]);
+    assert.equal((await give({ memberId: pat.id, points: -5 })).status, 400, "apps only give");
+    assert.equal((await give({ memberId: pat.id, points: 10_001 })).status, 400);
+    assert.equal((await give({ memberId: "ffffffffffffffff", points: 5 })).status, 404);
+    const log = ((await call("GET", `/internal/members/${pat.id}`, undefined, as("checkin"))).body as unknown as { member: { pointsLog?: { by: string; delta: number; note?: string }[] } }).member.pointsLog!.at(-1);
+    assert.deepEqual([log?.by, log?.delta, log?.note], ["fantasy", 25, "Week 3 winner"], "the log says which app gave them");
+    assert.equal((await call("PUT", "/api/members/access/fantasy", { points: false }, authed)).status, 200);
+    assert.equal((await give({ memberId: pat.id, points: 1 })).status, 403, "switched off again");
 
     // Turning the approval off takes the access away.
     await call("PUT", "/api/members/access/checkin", { allow: false }, authed);
