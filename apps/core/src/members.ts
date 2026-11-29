@@ -29,6 +29,7 @@ import {
   type Member,
   type MemberChange,
   type MemberView,
+  visitTime,
 } from "@bargames/sdk";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { randomBytes } from "node:crypto";
@@ -95,14 +96,14 @@ export class Members {
   }
 
   /** A check-in. A member with a PIN needs it (or staff's override), so a number alone isn't enough. */
-  async visit(id: string, body: { pin?: unknown; override?: unknown }): Promise<{ member: MemberView; visit: number }> {
+  async visit(id: string, body: { pin?: unknown; override?: unknown; at?: unknown }): Promise<{ member: MemberView; visit: number }> {
     const m = this.book.get(id);
     if (!m) throw new HttpError(404, "no such member");
     if (m.pin && body?.override !== true) {
       if (body?.pin === undefined || body.pin === "") throw new HttpError(401, "This member has a PIN.");
       if (!(await this.pinOk(m, body.pin))) throw new HttpError(403, "Wrong PIN.");
     }
-    const after = this.book.recordVisit(id);
+    const after = this.book.recordVisit(id, visitTime(body?.at));
     return { member: memberView(after), visit: after.visitCount };
   }
 
@@ -182,6 +183,7 @@ export class Members {
         res.json(out);
       }),
     );
+    app.post(MEMBER_PATHS.many, h((req, res) => (this.manage(req), res.json({ members: book.getMany(req.body?.ids).map(memberView) }))));
     app.get(MEMBER_PATHS.list, h((req, res) => (this.manage(req), res.json({ members: book.list().map(memberView) }))));
     app.post(
       MEMBER_PATHS.list,

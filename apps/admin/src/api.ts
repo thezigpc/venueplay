@@ -317,6 +317,8 @@ export interface ShowResult {
 export interface CastSettings {
   fromGames: boolean;
   pin: string;
+  /** Box 0.34.0: a video nobody touched for two hours: "off" (default) or "idle". */
+  videoLeftOn?: "off" | "idle";
 }
 export interface RoomSummary {
   code: string;

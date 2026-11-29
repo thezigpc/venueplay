@@ -1,12 +1,17 @@
 // Box 0.33.1: ends a video nobody is watching. A TV that was handed a video (content
-// "external", app "video") goes back to the venue idle screen when the video has made no
-// progress for two hours: paused, stopped, failed, or "playing" at the same second.
+// "external", app "video") is let go (box 0.34.0: the box stops sending to it; or the idle
+// screen, if the venue chose that) when the video has made no progress for two hours:
+// paused, stopped, failed, or "playing" at the same second.
 // A player that reports no position at all (an Apple TV often reports none) can't be told
 // from one that is playing, so it gets five hours from when the video was first seen:
-// longer than a film. Another video on the same TV starts the count again.
+// longer than a film. Another video on the same TV starts the count again, and so does
+// playing the same one again (`started`).
 
 import type { Logger } from "@bargames/common";
 import type { IdleContent } from "./tvWatch.js";
+
+/** What the TV gets when its video is ended: nothing from the box, or the idle screen. */
+export type AfterVideo = IdleContent | { kind: "off" };
 
 export const VIDEO_STALE_MS = 2 * 60 * 60_000;
 export const VIDEO_BLIND_MS = 5 * 60 * 60_000;
@@ -21,8 +26,8 @@ export interface VideoWatchDeps {
   /** The TV's player; undefined when it can't be asked (decide next time). */
   status(displayId: string): Promise<{ state: string; position?: number } | undefined>;
   stop(displayId: string): Promise<unknown>;
-  show(displayIds: string[], content: IdleContent): Promise<unknown>;
-  idle(): Promise<IdleContent>;
+  show(displayIds: string[], content: AfterVideo): Promise<unknown>;
+  after(): Promise<AfterVideo>;
   log: Logger;
   now?: () => number;
   staleMs?: number;
@@ -54,6 +59,11 @@ export class VideoWatch {
     clearInterval(this.timer);
   }
 
+  /** A video was just handed to this TV: its count starts now, even for the same title. */
+  started(displayId: string): void {
+    this.seen.delete(displayId);
+  }
+
   async sweep(): Promise<void> {
     if (this.running) return;
     this.running = true;
@@ -81,9 +91,9 @@ export class VideoWatch {
         }
         if (!why) continue;
         this.seen.delete(tv.id);
-        this.d.log.info("videowatch", "video left on, TV to idle", { display: tv.id, provider: c.provider, why, hours: Math.round((now - s.since) / 360_000) / 10 });
+        this.d.log.info("videowatch", "video left on, ended", { display: tv.id, provider: c.provider, why, hours: Math.round((now - s.since) / 360_000) / 10 });
         await this.d.stop(tv.id).catch(() => undefined);
-        await this.d.show([tv.id], await this.d.idle());
+        await this.d.show([tv.id], await this.d.after());
       }
       for (const id of [...this.seen.keys()]) if (!live.has(id)) this.seen.delete(id);
     } finally {

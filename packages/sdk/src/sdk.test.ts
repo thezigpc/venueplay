@@ -1227,7 +1227,7 @@ test("0.21.0: room details, review, own buttons, presets, content level, derived
 
 test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box end to end", async () => {
   const { MemberBook, MemberError, memberView, displayName, hashPin, checkPin, maskPhone, maskEmail, cleanEmail, SDK_VERSION, INTEGRATION_PERMISSIONS } = await import("./index.js");
-  assert.match(SDK_VERSION, /^0\.22\./);
+  assert.match(SDK_VERSION, /^0\.2[23]\./);
   assert.ok((INTEGRATION_PERMISSIONS as readonly string[]).includes("members"));
 
   // ---- the rules
@@ -1335,7 +1335,7 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
   try {
     bg = createBarGames({ coreUrl: `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`, token: "dev-token", gameId: "checkin" });
     const gw = `http://127.0.0.1:${(box.gateway.address() as AddressInfo).port}`;
-    assert.deepEqual(await bg.members.access(), { read: true, manage: true });
+    assert.deepEqual(await bg.members.access(), { read: true, manage: true, box: "ok" });
     assert.equal(await bg.members.count(), 2);
     const known = await bg.members.find({ phone: MOCK_MEMBERS[0].phone });
     assert.equal(known?.nickname, "Big Sam");
@@ -1350,9 +1350,21 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
 
     // A PIN: a number alone no longer checks them in.
     await bg.members.setPin(made.member.id, "2468");
+    // SDK 0.23.0: several members in one call, and a check-in replayed with its own time.
+    const everyone = await bg.members.list();
+    const some = await bg.members.getMany([made.member.id, "0000000000000000", everyone[0].id, made.member.id]);
+    assert.deepEqual(some.map((m) => m.id), [...new Set([made.member.id, everyone[0].id])], "in the order asked, unknown and repeated ids left out");
+    assert.deepEqual(await bg.members.getMany([]), []);
+    const before = (await bg.members.get(made.member.id))!;
+    const replayed = await bg.members.recordVisit(made.member.id, { override: true, at: new Date(Date.now() - 3 * 3600_000) });
+    assert.equal(replayed.visit, before.visitCount + 1);
+    assert.equal(replayed.member.lastSeen, before.lastSeen, "a replayed check-in never moves the last visit back");
+    await assert.rejects(bg.members.recordVisit(made.member.id, { override: true, at: Date.now() + 3600_000 }), (e: unknown) => e instanceof MemberError && e.status === 400);
+    await assert.rejects(bg.members.recordVisit(made.member.id, { override: true, at: "2020-01-01T00:00:00Z" }), (e: unknown) => e instanceof MemberError && e.status === 400);
+    await bg.members.update(made.member.id, {});
     await assert.rejects(bg.members.recordVisit(made.member.id), (e: unknown) => e instanceof MemberError && e.status === 401);
     await assert.rejects(bg.members.recordVisit(made.member.id, { pin: "0000" }), (e: unknown) => e instanceof MemberError && e.status === 403);
-    assert.equal((await bg.members.recordVisit(made.member.id, { pin: "2468" })).visit, 2);
+    assert.equal((await bg.members.recordVisit(made.member.id, { pin: "2468" })).visit, 3);
     assert.deepEqual([await bg.members.checkPin(made.member.id, "2468"), await bg.members.checkPin(made.member.id, "1111")], [true, false]);
     await assert.rejects(bg.members.setPin(made.member.id, "1357"), (e: unknown) => e instanceof MemberError && e.status === 403);
     await bg.members.clearPin(made.member.id, { override: true });
@@ -1384,7 +1396,7 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
 
     // Off a box: no members, and nothing throws for a game that only reads.
     const alone = createBarGames({ coreUrl: "", token: "", gameId: "checkin" });
-    assert.deepEqual(await alone.members.access(), { read: false, manage: false });
+    assert.deepEqual(await alone.members.access(), { read: false, manage: false, box: "none" });
     assert.equal(await alone.member({ headers: { "x-bargames-via": "1", "x-bargames-member": MOCK_MEMBERS[0].id } } as never), undefined);
     assert.equal(alone.onSite({ headers: { "x-bargames-via": "1", "x-bargames-on-site": "1" } } as never), undefined);
     assert.equal(await alone.memberSignInUrl(), undefined);

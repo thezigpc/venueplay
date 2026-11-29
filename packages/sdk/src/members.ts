@@ -393,6 +393,24 @@ export function memberFromStored(raw: unknown, now = Date.now()): Member | undef
  * Every member of one venue, in memory. Whoever owns it saves `toJSON()` after each change
  * (`onChange` says when) and loads it back with `new MemberBook(stored)`.
  */
+/** SDK 0.23.0: how many members one getMany may ask for. */
+export const MAX_MANY = 500;
+/** SDK 0.23.0: how far back a replayed check-in may be dated. */
+export const MAX_VISIT_AGE_MS = 7 * 24 * 60 * 60_000;
+
+/**
+ * SDK 0.23.0: the time of a replayed check-in (`recordVisit`'s `at`: an ISO time or
+ * milliseconds). Undefined: now. Throws 400 for one in the future or older than a week.
+ */
+export function visitTime(at: unknown, now = Date.now()): number | undefined {
+  if (at === undefined || at === null || at === "") return undefined;
+  const t = typeof at === "number" ? at : typeof at === "string" ? Date.parse(at) : NaN;
+  if (!Number.isFinite(t)) throw new MemberError(400, "at: an ISO time or milliseconds");
+  if (t > now + 60_000) throw new MemberError(400, "at: a check-in can't be in the future");
+  if (t < now - MAX_VISIT_AGE_MS) throw new MemberError(400, "at: a check-in can be replayed for a week, no longer");
+  return Math.min(t, now);
+}
+
 export class MemberBook {
   private byId = new Map<string, Member>();
   private byPhone = new Map<string, Member>();
@@ -610,12 +628,26 @@ export class MemberBook {
     return m;
   }
 
+  /** The members with these ids, in the order asked; unknown ids are left out. */
+  getMany(ids: unknown): Member[] {
+    if (!Array.isArray(ids) || ids.length > MAX_MANY) throw new MemberError(400, `ids: a list of at most ${MAX_MANY} member ids`);
+    const out: Member[] = [];
+    const had = new Set<string>();
+    for (const id of ids) {
+      const m = typeof id === "string" && !had.has(id) ? this.byId.get(id) : undefined;
+      if (m) out.push(m), had.add(m.id);
+    }
+    return out;
+  }
+
   /** One more visit: bumps visitCount and lastSeen. A blocked member can't check in (403). */
   recordVisit(id: string, at = Date.now()): Member {
     const m = this.need(id);
     if (m.blocked) throw new MemberError(403, "This member is blocked.");
     m.visitCount += 1;
-    m.lastSeen = new Date(at).toISOString();
+    // A check-in replayed later (SDK 0.23.0) never moves lastSeen back.
+    const when = new Date(at).toISOString();
+    if (when > m.lastSeen) m.lastSeen = when;
     this.onChange({ type: "visit", member: m, visit: m.visitCount });
     return m;
   }

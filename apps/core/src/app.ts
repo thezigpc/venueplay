@@ -376,13 +376,14 @@ export function createApp(d: AppDeps) {
     idle: idleContent,
     log: d.log,
   });
-  // Box 0.33.1: a video left paused or stopped for two hours ends, and the TV goes to idle.
+  // Box 0.33.1: a video left paused or stopped for two hours ends. Box 0.34.0: the box then
+  // lets go of the TV, or shows the idle screen if the venue chose that (TVs page).
   const videoWatch = new VideoWatch({
     displays: async () => (await brokerCall("GET", "/displays")) as VideoDisplay[],
     status: async (id) => (await brokerCall("GET", "/displays/" + encodeURIComponent(id) + "/video")) as { state: string; position?: number },
     stop: (id) => brokerCall("POST", "/displays/" + encodeURIComponent(id) + "/video/control", { action: "stop" }),
     show: (displayIds, content) => brokerCall("POST", "/show", { displayIds, content }),
-    idle: idleContent,
+    after: async () => (d.state.cast.get().videoLeftOn === "idle" ? await idleContent() : { kind: "off" }),
     log: d.log,
   });
 
@@ -789,6 +790,7 @@ export function createApp(d: AppDeps) {
       const { displayId, url, mime, title, poster, startAt, tracks } = (req.body ?? {}) as Record<string, unknown>;
       const id = tvId(displayId);
       const r = (await videoBroker(id, "POST", "", { url, mime, title, poster, startAt, tracks, provider: game.id })) as { ok?: boolean; reason?: string; message?: string };
+      if (r.ok) videoWatch.started(id);
       // The broker's message has its links redacted already: it says why a TV refused.
       d.log.info("video", "play", { game: game.id, display: id, title: typeof title === "string" ? title.slice(0, 80) : undefined, ok: r.ok, reason: r.reason, ...(r.ok ? {} : { message: typeof r.message === "string" ? r.message.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<link>").slice(0, 200) : undefined }) });
       res.json(r);
@@ -1852,8 +1854,9 @@ export function createApp(d: AppDeps) {
     "/api/cast-settings",
     h(async (req, res) => {
       const b = (req.body ?? {}) as Partial<CastSettings>;
-      const next: CastSettings = { ...d.state.cast.get(), ...pick(b, ["fromGames", "pin"]) };
+      const next: CastSettings = { ...d.state.cast.get(), ...pick(b, ["fromGames", "pin", "videoLeftOn"]) };
       next.fromGames = Boolean(next.fromGames);
+      if (next.videoLeftOn !== "idle") delete next.videoLeftOn;
       next.pin = String(next.pin ?? "").trim();
       if (next.pin && !/^\d{4,8}$/.test(next.pin)) throw new HttpError(400, "TV PIN must be 4-8 digits (or empty for none)");
       await d.state.cast.set(next);

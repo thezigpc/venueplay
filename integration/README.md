@@ -21,6 +21,21 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.23.0 (box 0.34.0: three things a check-in app asked for)
+
+- **`bg.members.access()` says why.** It now answers `{ read, manage, box }`:
+  - `box: "ok"`: the box answered, so `manage: false` means the venue hasn't allowed the
+    app yet (Settings → Members);
+  - `box: "unreachable"`: the box didn't answer. Try again; there's nothing for staff to change;
+  - `box: "none"`: not running on a box.
+- **`bg.members.getMany(ids)`**: up to 500 members in one call, in the order you asked.
+  Ids nobody has are left out. Needs box 0.34.0 (an older box answers 404: fall back to `get`).
+- **`bg.members.recordVisit(id, { at })`**: when the check-in really happened (a `Date`, an
+  ISO time or milliseconds), for check-ins you took while the box was unreachable and replay
+  later. Up to a week back, never in the future (`MemberError` 400). The visit counts; the
+  member's last visit never moves back. A box older than 0.34.0 ignores `at`.
+- Nothing else changed. A game that doesn't use members has no reason to move.
+
 ## What's new in SDK 0.22.1
 
 - **Mock box only:** `/__bargames/dev/check-in` (`?id=<member id>`; none: the first pretend

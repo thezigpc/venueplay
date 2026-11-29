@@ -58,6 +58,9 @@ as them. Core enforces it: a check-in for a member with a PIN needs it. Five wro
 lock that member's PIN for 15 minutes. Staff can vouch for someone (`override`) or clear a
 forgotten PIN in the box admin.
 
+A check-in app that worked while the box was unreachable can replay those check-ins later
+with their own time (`recordVisit(id, { at })`, SDK 0.23.0): up to a week back.
+
 ## Only at the venue
 
 `"onSite": true` in a manifest (or the per-app "Only at the venue" switch in the box admin)

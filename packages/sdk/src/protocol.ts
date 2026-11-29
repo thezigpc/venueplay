@@ -1,7 +1,7 @@
 // The contract between a game and the Bar Games box. Everything here is plain data,
 // safe to import from browser code, Node code, and the box itself.
 
-export const SDK_VERSION = "0.22.1";
+export const SDK_VERSION = "0.23.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -653,13 +653,15 @@ export const MEMBER_PATHS = {
   /** GET: { members } (everyone). POST { phone?, email?, firstName?, nickname? }: create. */
   list: "/internal/members",
   count: "/internal/members/count",
+  /** SDK 0.23.0: POST { ids: [...] } (at most 500) → { members }: the ones that exist, in the order asked. */
+  many: "/internal/members/many",
   /** POST { digits?, name?, tag?, limit? } → { total, members }. */
   search: "/internal/members/search",
   /** POST { members: [...] } → { added, merged, skipped }. */
   import: "/internal/members/import",
   /** GET, PATCH (a MemberPatch), DELETE. */
   one: (id: string) => `/internal/members/${encodeURIComponent(id)}`,
-  /** POST { pin?, override? } → { member, visit }. */
+  /** POST { pin?, override?, at? } → { member, visit }. `at` (SDK 0.23.0): when it happened, for a check-in taken while the box was away. */
   visit: (id: string) => `/internal/members/${encodeURIComponent(id)}/visit`,
   /** POST { points, note? } → { member }. */
   points: (id: string) => `/internal/members/${encodeURIComponent(id)}/points`,

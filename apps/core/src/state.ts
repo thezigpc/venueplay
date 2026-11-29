@@ -122,6 +122,8 @@ export interface CastSettings {
   fromGames: boolean;
   /** Optional TV PIN a game host must enter to cast; empty = none. */
   pin: string;
+  /** Box 0.34.0: a video nobody touched for two hours: "off" = the box lets go of the TV (default), "idle" = the idle screen. */
+  videoLeftOn?: "off" | "idle";
 }
 export const DEFAULT_CAST: CastSettings = { fromGames: false, pin: "" };
 

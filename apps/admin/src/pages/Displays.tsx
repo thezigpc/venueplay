@@ -977,6 +977,13 @@ function CastFromGames() {
         TV PIN (optional, 4-8 digits). Hosts must enter it to cast. Leave empty for no PIN.
         <input inputMode="numeric" placeholder="none" value={s.pin} onChange={(e) => setS({ ...s, pin: e.target.value.replace(/\D/g, "").slice(0, 8) })} />
       </label>
+      <label>
+        When a movie or video is left paused or stopped for two hours
+        <select value={s.videoLeftOn ?? "off"} onChange={(e) => setS({ ...s, videoLeftOn: e.target.value === "idle" ? "idle" : "off" })}>
+          <option value="off">End it and disconnect the box from the TV</option>
+          <option value="idle">End it and show the idle screen</option>
+        </select>
+      </label>
       <div className="buttons">
         <button
           className="primary"

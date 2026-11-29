@@ -94,18 +94,27 @@ export interface GatewayInfo {
 
 /** SDK 0.22.0: the venue's members, for an app with "members": { "manage": true } that the venue approved. */
 export interface MembersApi {
-  /** What this app may do right now. Off a box: both false. Check `manage` before you rely on the rest. */
-  access(): Promise<{ read: boolean; manage: boolean }>;
+  /**
+   * What this app may do right now. Check `manage` before you rely on the rest.
+   * `box` (SDK 0.23.0) says why both are false: "none" = not running on a box,
+   * "unreachable" = the box didn't answer (try again; nothing for staff to change),
+   * "ok" = the box answered, so `manage: false` means the venue hasn't allowed it.
+   */
+  access(): Promise<{ read: boolean; manage: boolean; box: "ok" | "none" | "unreachable" }>;
   find(by: { phone?: string; email?: string }): Promise<MemberView | undefined>;
   get(id: string): Promise<MemberView | undefined>;
+  /** SDK 0.23.0: up to 500 members by id in one call, in the order asked. Ids nobody has are left out. */
+  getMany(ids: string[]): Promise<MemberView[]>;
   /** A new member (a phone, an email, or both). The same number or email again answers who they already are. */
   create(input: { phone?: string; email?: string; firstName?: string; nickname?: string }): Promise<{ member: MemberView; created: boolean }>;
   update(id: string, patch: MemberPatch): Promise<MemberView>;
   /**
    * A check-in. A member with a PIN (member.hasPin) needs it: without one this throws
    * MemberError 401, with a wrong one 403, after too many 429. `override`: staff vouch for them.
+   * `at` (SDK 0.23.0): when it really happened, for a check-in you took while the box was
+   * unreachable and replay now (up to a week back; a member's last visit never moves back).
    */
-  recordVisit(id: string, opts?: { pin?: string; override?: boolean }): Promise<{ member: MemberView; visit: number }>;
+  recordVisit(id: string, opts?: { pin?: string; override?: boolean; at?: string | number | Date }): Promise<{ member: MemberView; visit: number }>;
   search(query?: MemberQuery, limit?: number): Promise<{ total: number; members: MemberView[] }>;
   remove(id: string): Promise<boolean>;
   list(): Promise<MemberView[]>;
@@ -436,9 +445,10 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
   const forget = (id: string) => memberCache.delete(id);
   const members: MembersApi = {
     async access() {
-      if (!connected) return { read: false, manage: false };
+      if (!connected) return { read: false, manage: false, box: "none" };
       const r = await core("GET", MEMBER_PATHS.access).catch(() => undefined);
-      return r?.ok ? ((await r.json()) as { read: boolean; manage: boolean }) : { read: false, manage: false };
+      const a = r?.ok ? ((await r.json().catch(() => undefined)) as { read?: boolean; manage?: boolean } | undefined) : undefined;
+      return a ? { read: Boolean(a.read), manage: Boolean(a.manage), box: "ok" } : { read: false, manage: false, box: "unreachable" };
     },
     find: async (by) => (await mcall<{ member: MemberView | null }>("POST", MEMBER_PATHS.find, by)).member ?? undefined,
     async get(id) {
@@ -451,7 +461,8 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     },
     create: (input) => mcall<{ member: MemberView; created: boolean }>("POST", MEMBER_PATHS.list, input),
     update: async (id, patch) => (forget(id), (await mcall<{ member: MemberView }>("PATCH", MEMBER_PATHS.one(id), patch)).member),
-    recordVisit: (id, o = {}) => (forget(id), mcall<{ member: MemberView; visit: number }>("POST", MEMBER_PATHS.visit(id), o)),
+    getMany: async (ids) => (ids.length ? (await mcall<{ members: MemberView[] }>("POST", MEMBER_PATHS.many, { ids })).members : []),
+    recordVisit: (id, o = {}) => (forget(id), mcall<{ member: MemberView; visit: number }>("POST", MEMBER_PATHS.visit(id), { ...o, ...(o.at instanceof Date ? { at: o.at.toISOString() } : {}) })),
     search: (query = {}, limit = 50) => mcall<{ total: number; members: MemberView[] }>("POST", MEMBER_PATHS.search, { ...query, limit }),
     remove: async (id) => (forget(id), (await mcall<{ ok: boolean }>("DELETE", MEMBER_PATHS.one(id))).ok),
     list: async () => (await mcall<{ members: MemberView[] }>("GET", MEMBER_PATHS.list)).members,

@@ -12,7 +12,7 @@ import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type G
 import { AUDIO_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
-import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView, type Member } from "./members.js";
+import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView, visitTime, type Member } from "./members.js";
 import { joinUrl, normalizeBasePath } from "./base.js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -445,6 +445,7 @@ export function mockBox(o: MockBoxOptions) {
       return json(200, { member: m ? memberView(m) : null });
     }
     if (p === MEMBER_PATHS.count) return json(200, { count: mockMembers.count() });
+    if (p === MEMBER_PATHS.many && req.method === "POST") return json(200, { members: mockMembers.getMany(body.ids).map(memberView) });
     if (p === MEMBER_PATHS.search) {
       const r = mockMembers.search(body, Number(body.limit) || 50);
       return json(200, { total: r.total, members: r.members.map(memberView) });
@@ -468,7 +469,7 @@ export function mockBox(o: MockBoxOptions) {
     if (one[2] === "visit" && req.method === "POST") {
       if (m.pin && body.override !== true && (body.pin === undefined || body.pin === "")) return json(401, { error: "This member has a PIN." });
       if (await pinNeeded()) return json(403, { error: "Wrong PIN." });
-      const after = mockMembers.recordVisit(m.id);
+      const after = mockMembers.recordVisit(m.id, visitTime(body.at));
       return json(200, { member: memberView(after), visit: after.visitCount });
     }
     if (one[2] === "points" && req.method === "POST") return json(200, { member: memberView(mockMembers.award(m.id, body as { points: number; note?: string }, o.gameId)) });
