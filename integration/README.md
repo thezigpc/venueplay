@@ -21,6 +21,14 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.23.1 (a fix for every game that uses `bg.onCreateRoom`)
+
+- **`bg.onCreateRoom` now passes `args.preset` and `args.match`.** It dropped both, so a
+  game using the helper (every kit game) never saw the preset staff picked (0.21.0) or the
+  bracket match a tournament started the room for (0.15.0). Only `bg.onCommand("create_room")`
+  saw them. If you worked around it with `onCommand`, you can go back to `onCreateRoom`.
+- Nothing else changed.
+
 ## What's new in SDK 0.23.0 (box 0.34.0: three things a check-in app asked for)
 
 - **`bg.members.access()` says why.** It now answers `{ read, manage, box }`:

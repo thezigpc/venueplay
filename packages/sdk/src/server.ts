@@ -623,6 +623,10 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
             purpose: a.purpose,
             title: typeof a.title === "string" ? a.title : undefined,
             ...(a.firstJoinerHosts === true ? { firstJoinerHosts: true } : {}),
+            // SDK 0.23.1: these two were dropped here (0.15.0 and 0.21.0), so a game using
+            // onCreateRoom never saw the preset staff picked or the bracket match.
+            ...(typeof a.preset === "string" && a.preset ? { preset: a.preset } : {}),
+            ...(a.match && typeof a.match === "object" ? { match: a.match } : {}),
           });
           if (!room || typeof room.roomCode !== "string" || !room.roomCode) return { ok: false, message: "create_room handler returned no roomCode" };
           return { ok: true, data: room };

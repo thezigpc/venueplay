@@ -130,6 +130,9 @@ test("server sdk: connected flow (venue, emit, command auth)", async () => {
     fetch(`${gameUrl}/__bargames/command`, { method: "POST", headers: { authorization: "Bearer t0k" }, body: JSON.stringify({ command: "create_room", args }) }).then((r) => r.json());
   assert.deepEqual(await create({ kind: "venue", purpose: "display", title: "Fri" }), { ok: true, data: { roomCode: "R-venue-Fri", hostUrl: "/host?key=k" } });
   assert.deepEqual(await create(undefined), { ok: true, data: { roomCode: "R-venue-", hostUrl: "/host?key=k" } });
+  // SDK 0.23.1: so do the preset staff picked and a bracket match (both were dropped).
+  await create({ kind: "venue", preset: "chaos", match: { id: "m1", players: [{ name: "A" }, { name: "B" }] } });
+  assert.deepEqual(seenArgs.at(-1), { kind: "venue", purpose: undefined, title: undefined, preset: "chaos", match: { id: "m1", players: [{ name: "A" }, { name: "B" }] } });
   // SDK 0.7.1: the box's "first joiner hosts" flag reaches the game (0.7.0 dropped it).
   await create({ kind: "venue", purpose: "display", firstJoinerHosts: true });
   assert.equal((seenArgs.at(-1) as { firstJoinerHosts?: boolean }).firstJoinerHosts, true);
