@@ -22,6 +22,8 @@ export interface Screen {
   w: number;
   h: number;
   hz?: number;
+  /** Box 0.36.0: the device has a touchscreen on this screen (staff still switch Touch on). */
+  touch?: boolean;
 }
 
 export type Delivery = "native-url" | "hls";
@@ -168,6 +170,32 @@ export interface ShowMsg {
   url: string;
   kind: Delivery;
   title?: string;
+  /**
+   * Box 0.36.0: staff switched Touch on for this screen (TVs page): it's a kiosk people tap.
+   * Let touch and taps through, keep it on the venue's own pages (no address bar, no
+   * navigation off the box's site), and show the page's own keyboard. Absent/false: a TV
+   * nobody touches (ignore input, as before).
+   */
+  touch?: boolean;
+  /**
+   * Box 0.36.0: set this cookie in the page's web view for `cookie.url` (the page's origin)
+   * BEFORE loading `url`. It tells the venue's apps this is one of the box's screens
+   * (bg.screen). Never log its value. A later "cookie" message replaces it.
+   */
+  cookie?: ScreenCookie;
+}
+
+/** Box 0.36.0: a cookie for the web view (Electron session.cookies.set / Android CookieManager). */
+export interface ScreenCookie {
+  url: string;
+  name: string;
+  value: string;
+  path: string;
+  httpOnly: boolean;
+  secure: boolean;
+  sameSite: "Lax";
+  /** Unix seconds. */
+  expires: number;
 }
 /**
  * Box 0.28.0: play a video link full screen over the page (play), or control it. The client
@@ -187,6 +215,8 @@ export type BoxMsg =
   | ShowMsg
   | VideoMsg
   | { type: "key"; screen: string; key: string }
+  /** Box 0.36.0: a fresh screen cookie for what's showing (set it; don't reload the page). */
+  | { type: "cookie"; screen: string; cookie: ScreenCookie }
   | { type: "off"; screen: string }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }
@@ -235,7 +265,7 @@ export function checkScreens(v: unknown): Screen[] | undefined {
     const h = Number(s.h);
     if (!(w > 0 && w <= 16384 && h > 0 && h <= 16384)) return undefined;
     const hz = s.hz === undefined ? undefined : Number(s.hz);
-    out.push({ id: s.id, name: typeof s.name === "string" && s.name.trim() ? s.name.trim().slice(0, 60) : s.id, w, h, ...(hz && hz > 0 && hz <= 500 ? { hz } : {}) });
+    out.push({ id: s.id, name: typeof s.name === "string" && s.name.trim() ? s.name.trim().slice(0, 60) : s.id, w, h, ...(hz && hz > 0 && hz <= 500 ? { hz } : {}), ...(s.touch === true ? { touch: true } : {}) });
   }
   return new Set(out.map((s) => s.id)).size === out.length ? out : undefined;
 }

@@ -130,6 +130,7 @@ const venuebox = process.env.VENUEBOX !== "off"
         await registry.merge(found);
         await registry.removeMany(removed);
       },
+      screenKey: screenKey(token),
       reconnected: (ids) => {
         for (const id of ids) {
           const d = registry.get(id);

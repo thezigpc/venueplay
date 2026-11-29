@@ -1,4 +1,4 @@
-import { createLogger, JsonStore } from "@bargames/common";
+import { createLogger, JsonStore, SCREEN_COOKIE, verifyScreen } from "@bargames/common";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:http";
@@ -359,6 +359,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     pairings: new Pairings(),
     log: createLogger("test", "error"),
     boxName: () => "Test box",
+    screenKey: "screen-key",
     displaysChanged: async (found, removed) => {
       await registry.merge(found);
       await registry.removeMany(removed);
@@ -425,8 +426,23 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     // Casting to the screen sends it a show.
     const shown = registry.show({ displayIds: [displayId] }, { kind: "url", url: "https://bingo.example.com/room/AB?role=table", title: "Bingo · AB" });
     const show = await next("show");
-    assert.deepEqual(show, { type: "show", screen: "1", url: "https://bingo.example.com/room/AB?role=table", kind: "native-url", title: "Bingo · AB" });
+    // Box 0.36.0: with a cookie that tells the venue's apps it's one of the box's screens.
+    const { cookie, ...plain } = show as { cookie?: { url: string; name: string; value: string; secure: boolean } };
+    assert.deepEqual(plain, { type: "show", screen: "1", url: "https://bingo.example.com/room/AB?role=table", kind: "native-url", title: "Bingo · AB" });
+    assert.deepEqual([cookie?.url, cookie?.name, cookie?.secure], ["https://bingo.example.com", SCREEN_COOKIE, true]);
+    assert.deepEqual(verifyScreen("screen-key", cookie?.value), { id: displayId, name: registry.get(displayId)!.name, touch: false });
     assert.equal((await shown)[displayId].ok, true);
+    // Touch on (TVs page): the same page again, as a kiosk, with touch in the cookie.
+    assert.equal((await hub.capabilities(registry.get(displayId)!)).touch?.devices.length, 0, "the app reported no touchscreen");
+    const reshown = next("show");
+    assert.equal((await admin("PATCH", `/displays/${encodeURIComponent(displayId)}`, { touch: true })).status, 200);
+    const kiosk = (await reshown) as { touch?: boolean; cookie?: { value: string } };
+    assert.equal(kiosk.touch, true);
+    assert.equal(verifyScreen("screen-key", kiosk.cookie?.value)?.touch, true);
+    // Renewed every few hours while it shows.
+    const renewed = next("cookie");
+    hub.renewCookies();
+    assert.equal(verifyScreen("screen-key", ((await renewed) as { cookie?: { value: string } }).cookie?.value)?.id, displayId);
     ws.send(JSON.stringify({ type: "state", screen: "1", showing: "https://bingo.example.com/room/AB?role=table", status: "playing" }));
     await new Promise((r) => setTimeout(r, 30));
     assert.equal(hub.streamState(registry.get(displayId)!)?.state, "streaming");

@@ -168,7 +168,8 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       const { label, group, delivery, streamSettings, ignored, touch } = req.body ?? {};
       if (touch !== undefined) {
         if (typeof touch !== "boolean") return void res.status(400).json({ error: "touch: true or false" });
-        if (one(req.params.id).driver !== "local") return void res.status(400).json({ error: "touch is for screens plugged into the box" });
+        const driver = one(req.params.id).driver;
+        if (driver !== "local" && driver !== "venuebox") return void res.status(400).json({ error: "touch is for screens plugged into the box or running the Venuebox app" });
       }
       if (ignored !== undefined) {
         if (typeof ignored !== "boolean") return void res.status(400).json({ error: "ignored: true or false" });

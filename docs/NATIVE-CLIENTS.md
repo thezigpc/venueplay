@@ -225,6 +225,39 @@ All optional: a client that declares none of it keeps working as in 0.28.
   plays (arrows open or move in its menu), otherwise as that key in the page (WebView
   `dispatchKeyEvent` / Electron `sendInputEvent`: arrow keys, Enter, Escape).
 
+## Kiosks: touch screens on a Venuebox app (box 0.36.0, still protocol v1)
+
+A touchscreen laptop, an all-in-one PC or an Android tablet running the app can be a **kiosk**:
+a page people tap, such as the check-in screen. It works the same as a touch screen plugged
+into the box. Everything below is optional, and an older app keeps working as before.
+
+- **Report the hardware:** add `touch: true` to a screen in `hello` / `screens` when the device
+  has a touchscreen on it (Windows: `navigator.maxTouchPoints` / `GetSystemMetrics(SM_DIGITIZER)`;
+  Android: `FEATURE_TOUCHSCREEN`). It only tells staff on the TVs page; staff still switch
+  **Touch** on for that screen. Without the report they can switch it on anyway.
+- **`show.touch: true`:** staff switched Touch on. Then:
+  - let taps, touch and the page's own keyboard through. Without it, a TV nobody touches
+    ignores input, as before.
+  - stay on the venue's pages: no address bar, no back/forward, and no navigation to another
+    origin than the shown page's (open nothing else, block new windows).
+  - When Touch goes on or off, the box sends the same page again with the new flag.
+- **`show.cookie`** (every http(s) show while the box has a screen key): set it in the web view
+  for `cookie.url` **before** loading the page. Electron: `session.cookies.set({ url, name,
+  value, path, httpOnly, secure, sameSite: "lax", expirationDate: expires })`; Android:
+  `CookieManager.setCookie(url, "name=value; Path=/; HttpOnly; Secure; SameSite=Lax; Expires=…")`
+  then `flush()`.
+  - The cookie tells the venue's apps this is one of the box's screens (`bg.screen(req)` →
+    `{ id, name, touch }`), which is how Check-in knows it's a kiosk.
+  - It lasts 24 hours. While a page shows, the box sends `{ type: "cookie", screen, cookie }`
+    every 6 hours: set it, but don't reload. A removed device's cookie runs out within a day.
+  - Never log its value.
+- **Locking the device down** is the app's job and the OS's, not the box's:
+  - Windows: start at sign-in, full screen, no window frame, and optionally Assigned Access
+    or Shell Launcher, so the device runs only the app.
+  - Android: lock-task (screen pinning) or the app as the home screen, which v0.2.0 already
+    offers for tablets.
+  - Staff need a way out, such as a long press in a corner plus a PIN typed on the device.
+
 ## Box side (when building starts)
 
 1. Core: pairing endpoints and the device registry (data/core/devices.json), LAN-only.

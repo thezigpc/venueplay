@@ -450,9 +450,13 @@ function TvPanel({
                 <input type="checkbox" checked={touch} onChange={(e) => setTouch(e.target.checked)} style={{ width: "auto" }} /> Touch screen: people can tap it
               </label>
               <p className="muted small-print">
-                {d.capabilities.touch.devices.length
-                  ? `Touchscreen found: ${d.capabilities.touch.devices.join(", ")}.`
-                  : "No touchscreen found yet: plug its USB cable into the box."}{" "}
+                {d.driver === "venuebox"
+                  ? d.capabilities.touch.devices.length
+                    ? "The Venuebox app found a touchscreen. Touch on makes it a kiosk: the app stays on the venue's pages and apps know it's one of the box's screens."
+                    : "The Venuebox app hasn't reported a touchscreen (an older app, or none on this screen). You can still switch it on."
+                  : d.capabilities.touch.devices.length
+                    ? `Touchscreen found: ${d.capabilities.touch.devices.join(", ")}.`
+                    : "No touchscreen found yet: plug its USB cable into the box."}{" "}
                 With touch on, the screen only opens the venue's own pages, and games show their own big keyboard. Off: the screen ignores any touch, mouse or keyboard.
               </p>
             </div>

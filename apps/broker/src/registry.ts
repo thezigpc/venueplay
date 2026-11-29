@@ -150,8 +150,9 @@ export class DisplayRegistry {
       s.displays = s.displays.map((d) => (d.id === id ? next : d));
     });
     // Box 0.21.0: touch on or off restarts a plugged-in screen's kiosk (its input and flags).
-    if (Boolean(cur.touch) !== Boolean(next.touch) && next.driver === "local") {
-      await this.driverFor(next).stop(next).catch(() => undefined);
+    // Box 0.36.0: a Venuebox screen gets the same page again with the new touch flag (and cookie).
+    if (Boolean(cur.touch) !== Boolean(next.touch) && (next.driver === "local" || next.driver === "venuebox")) {
+      if (next.driver === "local") await this.driverFor(next).stop(next).catch(() => undefined);
       if (next.content && playable(next.content).kind === "url") await this.show({ displayIds: [id] }, next.content).catch(() => undefined);
     }
     // New settings take effect now on a TV that's casting: show its content again.

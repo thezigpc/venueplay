@@ -7,7 +7,8 @@ import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
 import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DisplayContent, type DisplayDevice, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../types.js";
 import { type Device, type DeviceStore, type Pairings } from "./devices.js";
-import { checkKeys, checkRemoteAsk, checkScreens, checkVideoCaps, CLIENT_PROTOCOL, CLOSE, type BoxMsg, type ClientMsg, type Delivery, type Screen, type VideoCaps, type VideoMsg, type VideoReplyMsg, type VideoState } from "./protocol.js";
+import { screenCookieParams } from "../screenCookie.js";
+import { checkKeys, checkRemoteAsk, checkScreens, checkVideoCaps, CLIENT_PROTOCOL, CLOSE, type BoxMsg, type ClientMsg, type Delivery, type Screen, type ScreenCookie, type VideoCaps, type VideoMsg, type VideoReplyMsg, type VideoState } from "./protocol.js";
 
 /** Box 0.28.0: how long a client gets to accept a video op (play: until its player is loading). */
 const VIDEO_TIMEOUT = { play: 15_000, other: 5_000, status: 3_000 };
@@ -49,13 +50,22 @@ export interface HubDeps {
   displaysChanged: (devices: DisplayDevice[], removedIds: string[]) => Promise<void>;
   /** A device (re)connected: put back what its screens were showing. */
   reconnected: (displayIds: string[]) => void;
+  /** Box 0.36.0: the key for screen cookies (screenKey(brokerToken)); absent: no cookies. */
+  screenKey?: string;
 }
+
+/** Box 0.36.0: a Venuebox screen's cookie lasts a day and is renewed every 6 hours, so a removed device's runs out soon. */
+export const VENUEBOX_COOKIE_TTL_MS = 24 * 3600_000;
+const COOKIE_RENEW_MS = 6 * 3600_000;
 
 export class VenueboxHub implements DisplayDriver {
   readonly id = DRIVER_ID;
   private readonly sessions = new Map<string, Session>();
   private readonly wss = new WebSocketServer({ noServer: true, maxPayload: 512 * 1024 });
   private pinger?: NodeJS.Timeout;
+  private renewer?: NodeJS.Timeout;
+  /** Box 0.36.0: what each screen shows (http(s) only), to renew its cookie. */
+  private readonly shown = new Map<string, { device: DisplayDevice; url: string }>();
 
   constructor(private readonly d: HubDeps) {}
 
@@ -69,11 +79,14 @@ export class VenueboxHub implements DisplayDriver {
     });
     this.pinger = setInterval(() => this.ping(), 30_000);
     this.pinger.unref();
+    this.renewer = setInterval(() => this.renewCookies(), COOKIE_RENEW_MS);
+    this.renewer.unref();
     return server.listen(port, host);
   }
 
   close(): void {
     if (this.pinger) clearInterval(this.pinger);
+    if (this.renewer) clearInterval(this.renewer);
     for (const s of this.sessions.values()) s.ws.close(1001, "box shutting down");
     this.wss.close();
   }
@@ -282,6 +295,24 @@ export class VenueboxHub implements DisplayDriver {
     );
   }
 
+  /** Box 0.36.0: the signed screen cookie for this page's site (bg.screen in the venue's apps). */
+  private cookieFor(device: DisplayDevice, url: string): ScreenCookie | undefined {
+    return screenCookieParams(this.d.screenKey, device, url, Date.now(), VENUEBOX_COOKIE_TTL_MS) as ScreenCookie | undefined;
+  }
+
+  /** Box 0.36.0: renew the cookies of what's showing on connected screens. */
+  renewCookies(): void {
+    for (const [id, { device, url }] of this.shown) {
+      const { s, screen } = this.find(device);
+      const cookie = this.cookieFor(device, url);
+      if (!s || !screen || !cookie) {
+        if (!s) this.shown.delete(id);
+        continue;
+      }
+      this.post(s, { type: "cookie", screen: screen.id, cookie });
+    }
+  }
+
   private toDisplay(device: Device, screen: Screen): DisplayDevice {
     return {
       id: displayId(device.id, screen.id),
@@ -311,7 +342,10 @@ export class VenueboxHub implements DisplayDriver {
     // Offline devices keep their last declared ability (native-url for every v1 client).
     // Box 0.29.0: a remote for it: the keys it takes, plus the ones that drive its video player.
     const remoteKeys = s ? [...new Set([...s.keys, ...(s.video ? VIDEO_KEYS : [])])] : [];
-    return { delivery: s ? s.deliveries.filter((x) => x === "native-url") : ["native-url"], power: false, inputs: [], ...(remoteKeys.length ? { remoteKeys } : {}) };
+    // Box 0.36.0: staff can switch Touch on for any Venuebox screen (a kiosk); `devices`: the app found a touchscreen.
+    const screen = this.find(device).screen ?? this.d.devices.list().find((d) => d.id === device.id.split(":")[1])?.screens.find((x) => x.id === device.id.split(":")[2]);
+    const touch = { devices: screen?.touch ? ["the app's touchscreen"] : [] };
+    return { delivery: s ? s.deliveries.filter((x) => x === "native-url") : ["native-url"], power: false, inputs: [], ...(remoteKeys.length ? { remoteKeys } : {}), touch };
   }
 
   /** Box 0.29.0: a remote key. While a video plays, Play/Rev/Fwd/Back drive it; other keys go to the client if it takes them. */
@@ -345,12 +379,16 @@ export class VenueboxHub implements DisplayDriver {
     const { s, screen } = this.find(device);
     if (!s || !screen) return { ok: false, message: `${device.name} isn't connected to the box right now.` };
     if (content.kind === "off") {
+      this.shown.delete(device.id);
       this.post(s, { type: "off", screen: screen.id });
       return { ok: true, delivery: "native-url" };
     }
     if (content.kind === "external") return { ok: false, message: "an app on the TV: nothing to send" };
     if (!content.url) return { ok: false, message: "nothing to show" };
-    this.post(s, { type: "show", screen: screen.id, url: content.url, kind: "native-url", title: content.title });
+    const cookie = this.cookieFor(device, content.url);
+    if (cookie) this.shown.set(device.id, { device, url: content.url });
+    else this.shown.delete(device.id);
+    this.post(s, { type: "show", screen: screen.id, url: content.url, kind: "native-url", title: content.title, ...(device.touch ? { touch: true } : {}), ...(cookie ? { cookie } : {}) });
     return { ok: true, delivery: "native-url" };
   }
 
