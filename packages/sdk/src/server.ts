@@ -56,6 +56,7 @@ import {
   type MatchStart,
 } from "./protocol.js";
 import { themeToCss } from "./theme.js";
+import { venueOpen, type VenueOpenState } from "./hours.js";
 import { isMemberId, MemberError, type MemberPatch, type MemberPublic, type MemberQuery, type MemberView } from "./members.js";
 import { AudioError, createAudio, type Audio } from "./audio.js";
 
@@ -146,6 +147,11 @@ export interface BarGames {
    */
   readonly basePath: string;
   venue(): Promise<VenueContext>;
+  /**
+   * SDK 0.24.0: is the venue open (its business hours, Venue settings) at `at` (default now)?
+   * `known: false` off a box, on older boxes, or when the venue hasn't set hours.
+   */
+  venueOpen(at?: Date | number): Promise<VenueOpenState>;
   /**
    * An absolute link on the venue's address for this game, e.g. publicUrl(`/join/${code}`)
    * for a room QR. On a box it follows the venue's subdomain (also after a rename).
@@ -290,6 +296,13 @@ export interface BarGames {
    * "onSite": true instead and the box enforces it.
    */
   onSite(req: IncomingMessage): boolean | undefined;
+  /**
+   * SDK 0.24.0: how the box knows the visitor is at the venue: "local" (a private address:
+   * the venue LAN), "venue-ip" (the venue's public address: its Wi-Fi through the tunnel) or
+   * "whitelist" (an address staff let in, which may not be the venue). Undefined when
+   * onSite(req) isn't true. Strict check-in: accept "local" and "venue-ip" only.
+   */
+  onSiteVia(req: IncomingMessage): "local" | "venue-ip" | "whitelist" | undefined;
   /** SDK 0.22.0: the venue's members (manifest "members": { "manage": true }, approved by the venue). */
   members: MembersApi;
   /** SDK 0.16.0: your app's guest links. Off a box: list() is [], the rest throws. */
@@ -732,6 +745,14 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
       return `${base.replace(/\/$/, "")}${PATHS.member}${to}`;
     },
     onSite: (req) => gateway(req).onSite,
+    onSiteVia: (req) => {
+      const g = gateway(req);
+      return g.onSite && (g.access === "local" || g.access === "venue-ip" || g.access === "whitelist") ? g.access : undefined;
+    },
+    venueOpen: async (at) => {
+      const ctx = await venue();
+      return ctx.standalone ? { known: false, open: false } : venueOpen(ctx.venue, at);
+    },
     members,
     guests: {
       async list() {

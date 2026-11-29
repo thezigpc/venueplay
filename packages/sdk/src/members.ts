@@ -113,6 +113,8 @@ export interface MemberPublic {
   avatar?: { color?: string; icon?: string };
   /** Checked in since the venue's day began (4 AM local). */
   checkedInRecently: boolean;
+  /** SDK 0.24.0: the last check-in (ISO). Absent: never checked in (or an older box). */
+  lastVisitAt?: string;
 }
 
 export interface MemberQuery {
@@ -776,6 +778,7 @@ export class MemberBook {
       ...(m.handle ? { handle: m.handle } : {}),
       ...(m.avatar ? { avatar: m.avatar } : {}),
       checkedInRecently: m.visitCount > 0 && Date.parse(m.lastSeen) >= since.getTime(),
+      ...(m.visitCount > 0 ? { lastVisitAt: m.lastSeen } : {}),
     };
   }
 }

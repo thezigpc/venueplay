@@ -1,7 +1,9 @@
 // The contract between a game and the Bar Games box. Everything here is plain data,
 // safe to import from browser code, Node code, and the box itself.
 
-export const SDK_VERSION = "0.23.1";
+import type { SpecialHours, VenueHours } from "./hours.js";
+
+export const SDK_VERSION = "0.24.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -83,6 +85,15 @@ export interface VenueInfo {
    * lock your "no vulgar content" option); "adult": anything goes. Absent: the venue hasn't said.
    */
   contentLevel?: ContentLevel;
+  /**
+   * SDK 0.24.0: the venue's business hours (Venue settings), in `timezone`. Absent: not set.
+   * Use venueOpen(ctx.venue) rather than reading them yourself.
+   */
+  hours?: VenueHours;
+  /** SDK 0.24.0: dates that run differently (today onward). venueOpen() reads them. */
+  specialHours?: SpecialHours[];
+  /** SDK 0.24.0: true on boxes that keep business hours (box 0.35.0+), whether or not they're set. */
+  hoursSupported?: boolean;
   /** A lobby countdown, if one is running (SDK 0.9.0). */
   countdown?: Countdown;
   /** Tonight's winners per game that reports results (SDK 0.9.0). */

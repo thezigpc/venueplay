@@ -1,7 +1,7 @@
 import type { GatewayConfig, GatewayGuest, GatewayRoute, HubGame, HubRoom } from "@bargames/common";
-import { isApp, PROTOCOL_VERSION, withAccent, type Announcement, type Countdown, type LeaderboardSummary, type VenueContext, type VenueGameLink, type VenueInfo } from "@bargames/sdk";
+import { businessDate, cleanHours, cleanSpecialHours, isApp, type SpecialHours, PROTOCOL_VERSION, withAccent, type Announcement, type Countdown, type LeaderboardSummary, type VenueContext, type VenueGameLink, type VenueInfo } from "@bargames/sdk";
 import { hostFor, publicUrl } from "./hostnames.js";
-import { onSiteOnly, type AccessSettings, type InstalledGame, type VenueSettings } from "./state.js";
+import { hoursOnly, onSiteOnly, type AccessSettings, type InstalledGame, type VenueSettings } from "./state.js";
 
 /** What every game hears about the venue around it (SDK 0.4.0): the lineup and the announcement. */
 export interface VenueExtras {
@@ -28,12 +28,24 @@ export function venueInfo(v: VenueSettings, extras: VenueExtras = {}): VenueInfo
   if (v.units) info.units = v.units;
   if (v.country) info.country = v.country;
   if (v.contentLevel) info.contentLevel = v.contentLevel;
+  info.hoursSupported = true;
+  const hours = cleanHours(v.hours);
+  if (hours) info.hours = hours;
+  const special = upcomingSpecial(v);
+  if (hours && special.length) info.specialHours = special;
   const a = liveAnnouncement(extras.announcement);
   if (a) info.announcement = a;
   const c = extras.countdown;
   if (c?.id && c.label && c.endsAt && Date.parse(c.endsAt) > Date.now()) info.countdown = c as Countdown;
   if (extras.leaderboards?.length) info.leaderboards = extras.leaderboards;
   return info;
+}
+
+/** Box 0.35.0: special dates from today's business day on. */
+export function upcomingSpecial(v: Pick<VenueSettings, "specialHours" | "timezone">, now = Date.now()): SpecialHours[] {
+  const list = cleanSpecialHours(v.specialHours ?? []) ?? [];
+  const today = v.timezone ? businessDate(v.timezone, now) : undefined;
+  return today ? list.filter((e) => e.date >= today) : list;
 }
 
 /** The announcement, unless it's empty or past its time. */
@@ -133,14 +145,14 @@ export function buildGatewayConfig(input: {
   for (const g of games) {
     const host = gameHost(venue, g);
     const path = gamePath(g);
-    routes.push({ host, ...(path ? { path } : {}), kind: "game", gameId: g.id, target: gameTarget(g), enabled: g.enabled, injectTheme: g.manifest.sdk.level === 0, ...(onSiteOnly(g) ? { onSite: true } : {}) });
+    routes.push({ host, ...(path ? { path } : {}), kind: "game", gameId: g.id, target: gameTarget(g), enabled: g.enabled, injectTheme: g.manifest.sdk.level === 0, ...(onSiteOnly(g) ? { onSite: true } : {}), ...(hoursOnly(g) ? { openHoursOnly: true, ...(g.hoursMargin ? { hoursMargin: g.hoursMargin } : {}) } : {}) });
     // Moved to a path: its old subdomain redirects there while it still resolves (its DNS
     // record is no longer kept, so this only lasts on a LAN name or a wildcard record).
     const old = gameSubdomain(venue, g);
     if (path && old !== host) routes.push({ host: old, kind: "game", gameId: g.id, enabled: g.enabled, injectTheme: false, redirectTo: gameUrl(venue, g) });
     const ctx = buildContext(venue, g, extras);
     contexts[g.id] = ctx;
-    hub.push({ id: g.id, displayName: ctx.game.displayName, tagline: ctx.game.tagline, iconUrl: ctx.game.iconUrl, url: ctx.game.publicUrl!, enabled: g.enabled, kind: isApp(g.manifest) ? "app" : "game", rooms: input.rooms?.[g.id], ...(onSiteOnly(g) ? { onSite: true } : {}) });
+    hub.push({ id: g.id, displayName: ctx.game.displayName, tagline: ctx.game.tagline, iconUrl: ctx.game.iconUrl, url: ctx.game.publicUrl!, enabled: g.enabled, kind: isApp(g.manifest) ? "app" : "game", rooms: input.rooms?.[g.id], ...(onSiteOnly(g) ? { onSite: true } : {}), ...(hoursOnly(g) ? { openHoursOnly: true, ...(g.hoursMargin ? { hoursMargin: g.hoursMargin } : {}) } : {}) });
   }
   contexts._hub = {
     protocol: PROTOCOL_VERSION,

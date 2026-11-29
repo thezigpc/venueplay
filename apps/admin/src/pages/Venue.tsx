@@ -1,4 +1,4 @@
-import { checkTheme, isApp, onPrimary, type ThemeColors } from "@bargames/sdk";
+import { checkTheme, isApp, onPrimary, venueOpen, WEEKDAYS, type SpecialHours, type ThemeColors, type VenueHours, type Weekday, businessDate } from "@bargames/sdk";
 import { useEffect, useState } from "react";
 import { api, type Venue } from "../api";
 
@@ -187,6 +187,8 @@ export function VenuePage() {
           </select>
         </label>
         <p className="muted">Games with a "keep it clean" option follow this (games that support it; others ignore it).</p>
+        <HoursEditor hours={v.hours ?? null} timezone={v.timezone ?? null} onChange={(h) => set("hours", h)} />
+        {v.hours && <SpecialHoursEditor hours={v.hours} list={v.specialHours ?? []} timezone={v.timezone ?? null} onChange={(l) => set("specialHours", l.length ? l : null)} />}
         <label>
           Idle TVs show
           <select value={v.idleModule ?? ""} onChange={(e) => set("idleModule", e.target.value || null)}>
@@ -262,5 +264,136 @@ export function VenuePage() {
         </button>
       </div>
     </div>
+  );
+}
+
+const DAY_NAMES: Record<Weekday, string> = { sun: "Sunday", mon: "Monday", tue: "Tuesday", wed: "Wednesday", thu: "Thursday", fri: "Friday", sat: "Saturday" };
+
+/** Box 0.35.0: business hours, one row per weekday. Apps read them (SDK 0.24.0 venueOpen). */
+function HoursEditor({ hours, timezone, onChange }: { hours: VenueHours | null; timezone: string | null; onChange: (h: VenueHours | null) => void }) {
+  if (!hours) {
+    return (
+      <>
+        <label>Business hours</label>
+        <p className="muted">
+          Not set. Apps that care (check-in during open hours, for example) treat the hours as unknown.{" "}
+          <button onClick={() => onChange(Object.fromEntries(WEEKDAYS.map((d) => [d, { open: "16:00", close: "02:00" }])) as VenueHours)}>Set business hours</button>
+        </p>
+      </>
+    );
+  }
+  const now = venueOpen({ hours, timezone }); // the usual week (special dates: below)
+  const setDay = (d: Weekday, val: VenueHours[Weekday]) => onChange({ ...hours, [d]: val });
+  return (
+    <>
+      <label>Business hours</label>
+      <table className="hours">
+        <tbody>
+          {WEEKDAYS.map((d) => {
+            const h = hours[d];
+            return (
+              <tr key={d}>
+                <td>{DAY_NAMES[d]}</td>
+                <td>
+                  <label className="inline">
+                    <input type="checkbox" checked={!h} onChange={(e) => setDay(d, e.target.checked ? null : { open: "16:00", close: "02:00" })} /> Closed
+                  </label>
+                </td>
+                <td>
+                  {h && (
+                    <span className="inline">
+                      <input type="time" value={h.open} onChange={(e) => e.target.value && setDay(d, { ...h, close: h.close, open: e.target.value })} />
+                      to
+                      <input type="time" value={h.close} onChange={(e) => e.target.value && setDay(d, { ...h, close: e.target.value })} />
+                      {h.close <= h.open && <span className="muted">{h.close === h.open ? "all day" : "next day"}</span>}
+                    </span>
+                  )}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="muted">
+        In the venue's time zone{timezone ? ` (${timezone})` : ": set one above, or apps treat the hours as unknown"}. A closing time earlier than the opening time means past midnight.
+        {now.known && (now.open ? " Open now." : " Closed now.")}{" "}
+        <button onClick={() => onChange(null)}>Clear business hours</button>
+      </p>
+    </>
+  );
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+const addMin = (hhmm: string, mins: number) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  const t = (((h * 60 + m + mins) % 1440) + 1440) % 1440;
+  return `${pad(Math.floor(t / 60))}:${pad(t % 60)}`;
+};
+const weekdayOf = (date: string): Weekday => WEEKDAYS[new Date(`${date}T12:00:00Z`).getUTCDay()];
+
+/** Box 0.35.0: dates that run differently, and quick changes for tonight. */
+function SpecialHoursEditor({ hours, list, timezone, onChange }: { hours: VenueHours; list: SpecialHours[]; timezone: string | null; onChange: (l: SpecialHours[]) => void }) {
+  const today = timezone ? businessDate(timezone) : undefined;
+  const [date, setDate] = useState("");
+  const usual = (d: string) => hours[weekdayOf(d)];
+  const put = (e: SpecialHours) => onChange([...list.filter((x) => x.date !== e.date), e].sort((a, b) => a.date.localeCompare(b.date)));
+  const tonight = today ? (list.find((x) => x.date === today)?.hours ?? (list.some((x) => x.date === today) ? null : usual(today))) : null;
+  const shift = (field: "open" | "close", mins: number) => {
+    if (!today || !tonight) return;
+    put({ date: today, hours: { ...tonight, [field]: addMin(tonight[field], mins) }, note: list.find((x) => x.date === today)?.note });
+  };
+  return (
+    <>
+      <label>Special dates</label>
+      {today && (
+        <p className="inline">
+          Tonight{tonight ? ` (${tonight.open} to ${tonight.close})` : " (closed)"}:
+          {tonight && (
+            <>
+              <button onClick={() => shift("close", 60)}>Close 1 h later</button>
+              <button onClick={() => shift("close", 120)}>Close 2 h later</button>
+              <button onClick={() => shift("close", -60)}>Close 1 h earlier</button>
+              <button onClick={() => shift("open", -60)}>Opened 1 h early</button>
+            </>
+          )}
+          {list.some((x) => x.date === today) && <button onClick={() => onChange(list.filter((x) => x.date !== today))}>Back to the usual hours</button>}
+        </p>
+      )}
+      {!timezone && <p className="muted">Set the time zone above for "tonight".</p>}
+      <table className="hours">
+        <tbody>
+          {list.map((e) => (
+            <tr key={e.date}>
+              <td>{e.date}</td>
+              <td>
+                <label className="inline">
+                  <input type="checkbox" checked={!e.hours} onChange={(x) => put({ ...e, hours: x.target.checked ? null : (usual(e.date) ?? { open: "16:00", close: "02:00" }) })} /> Closed
+                </label>
+              </td>
+              <td>
+                {e.hours && (
+                  <span className="inline">
+                    <input type="time" value={e.hours.open} onChange={(x) => x.target.value && put({ ...e, hours: { ...e.hours!, open: x.target.value } })} />
+                    to
+                    <input type="time" value={e.hours.close} onChange={(x) => x.target.value && put({ ...e, hours: { ...e.hours!, close: x.target.value } })} />
+                  </span>
+                )}
+              </td>
+              <td>
+                <input value={e.note ?? ""} placeholder="Note (staff only)" maxLength={60} onChange={(x) => put({ ...e, note: x.target.value || undefined })} />
+              </td>
+              <td>
+                <button onClick={() => onChange(list.filter((x) => x.date !== e.date))}>Remove</button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="inline">
+        <input type="date" value={date} min={today} onChange={(e) => setDate(e.target.value)} />
+        <button disabled={!date || list.some((x) => x.date === date)} onClick={() => { put({ date, hours: usual(date) ? { ...usual(date)! } : null }); setDate(""); }}>Add a date</button>
+      </p>
+      <p className="muted">A holiday, a late night, an early close: the date the night starts on. Past dates drop off by themselves. Save the page to apply.</p>
+    </>
   );
 }

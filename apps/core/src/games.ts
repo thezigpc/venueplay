@@ -1,6 +1,6 @@
 import { randomToken, type JsonStore } from "@bargames/common";
-import type { GameBranding, GameManifest, IntegrationPermission } from "@bargames/sdk";
-import { isHexColor, isIntegration } from "@bargames/sdk";
+import type { GameBranding, GameManifest, HoursMargin, IntegrationPermission } from "@bargames/sdk";
+import { hoursMarginError, isHexColor, isIntegration } from "@bargames/sdk";
 import { isLabel } from "./hostnames.js";
 import type { InstalledGame } from "./state.js";
 
@@ -14,6 +14,10 @@ export interface GamePatch {
   ownHostname?: boolean;
   /** Box 0.33.0: null goes back to what the manifest says. */
   onSite?: boolean | null;
+  /** Box 0.35.0: null goes back to what the manifest says. */
+  openHoursOnly?: boolean | null;
+  /** Box 0.35.0: null clears it. */
+  hoursMargin?: HoursMargin | null;
   membersApproved?: boolean;
 }
 
@@ -91,6 +95,17 @@ export class GameRegistry {
     if (patch.branding) next.branding = sanitizeBranding(game.manifest, patch.branding);
     if (patch.ownHostname !== undefined) next.ownHostname = patch.ownHostname ? true : undefined;
     if (patch.onSite !== undefined) next.onSite = patch.onSite === null ? undefined : Boolean(patch.onSite);
+    if (patch.openHoursOnly !== undefined) next.openHoursOnly = patch.openHoursOnly === null ? undefined : Boolean(patch.openHoursOnly);
+    if (patch.hoursMargin !== undefined) {
+      if (patch.hoursMargin === null) delete next.hoursMargin;
+      else {
+        const e = hoursMarginError(patch.hoursMargin);
+        if (e) throw new HttpError(400, e);
+        const { before, after } = patch.hoursMargin;
+        next.hoursMargin = { ...(before ? { before } : {}), ...(after ? { after } : {}) };
+        if (!before && !after) delete next.hoursMargin;
+      }
+    }
     if (patch.membersApproved !== undefined) next.membersApproved = patch.membersApproved && game.manifest.members?.manage ? true : undefined;
     if (patch.hostnameAlias !== undefined) {
       const alias = patch.hostnameAlias?.trim().toLowerCase() || undefined;

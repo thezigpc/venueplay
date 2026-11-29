@@ -9,3 +9,4 @@ export * from "./links.js";
 export * from "./base.js";
 export * from "./status.js";
 export * from "./members.js";
+export * from "./hours.js";

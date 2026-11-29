@@ -9,7 +9,7 @@ import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeS
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
 import { Members } from "./members.js";
-import { CONTENT_LEVELS, roomExtras } from "@bargames/sdk";
+import { cleanHours, CONTENT_LEVELS, hoursError, roomExtras, specialHoursError } from "@bargames/sdk";
 import {
   checkTheme,
   HEADERS,
@@ -58,7 +58,7 @@ import { TvWatch } from "./tvWatch.js";
 import { VideoWatch, type VideoDisplay } from "./videoWatch.js";
 import type { GameRuntime } from "./runtime/types.js";
 import type { AccessSettings, CastSettings, InstalledGame, State, VenueSettings } from "./state.js";
-import { allHosts, buildContext, buildGatewayConfig, gameHost, gameTarget, liveAnnouncement, venueInfo } from "./venue.js";
+import { allHosts, buildContext, buildGatewayConfig, gameHost, gameTarget, liveAnnouncement, upcomingSpecial, venueInfo } from "./venue.js";
 
 export interface AppDeps {
   state: State;
@@ -1750,11 +1750,14 @@ export function createApp(d: AppDeps) {
       const b = req.body as Partial<VenueSettings>;
       const next: VenueSettings = {
         ...cur,
-        ...pick(b, ["name", "theme", "wifi", "domain", "hostnamePattern", "playLabel", "adminLabel", "adminOwnHost", "slug", "publicScheme", "publicPort", "location", "timezone", "units", "country", "contentLevel", "idleModule", "adminTitle"]),
+        ...pick(b, ["name", "theme", "wifi", "domain", "hostnamePattern", "playLabel", "adminLabel", "adminOwnHost", "slug", "publicScheme", "publicPort", "location", "timezone", "units", "country", "contentLevel", "hours", "specialHours", "idleModule", "adminTitle"]),
         ...(typeof b.adminTitle === "string" ? { adminTitle: b.adminTitle.trim().replace(/\s+/g, " ").slice(0, 24) || null } : {}),
       };
       const venueProblem = checkVenueExtras(next, (id) => d.games.get(id));
       if (venueProblem) throw new HttpError(400, venueProblem);
+      // Box 0.35.0: stored clean; past special dates go.
+      if (next.hours != null) next.hours = cleanHours(next.hours) ?? null;
+      if (next.specialHours != null) next.specialHours = upcomingSpecial(next);
       const problems = checkPattern(next.hostnamePattern);
       if (problems.length) throw new HttpError(400, problems.join("; "));
       if (!Object.values(next.theme?.colors ?? {}).every(isHexColor)) throw new HttpError(400, "theme colors must be hex");
@@ -2920,6 +2923,14 @@ export function checkVenueExtras(v: VenueSettings, gameOf: (id: string) => Insta
   if (v.units != null && v.units !== "imperial" && v.units !== "metric") return "units: imperial or metric";
   if (v.country != null && v.country !== "" && (typeof v.country !== "string" || !/^[A-Z]{2}$/.test(v.country))) return 'country: a two-letter code like "US"';
   if (v.contentLevel != null && !(CONTENT_LEVELS as readonly unknown[]).includes(v.contentLevel)) return "contentLevel: family or adult";
+  if (v.hours != null) {
+    const e = hoursError(v.hours);
+    if (e) return e;
+  }
+  if (v.specialHours != null) {
+    const e = specialHoursError(v.specialHours);
+    if (e) return e;
+  }
   if (v.idleModule != null && v.idleModule !== "") {
     const g = gameOf(String(v.idleModule));
     if (!g || !isApp(g.manifest)) return "idleModule: pick an installed app with a TV view (a menu)";

@@ -6,7 +6,7 @@ import type { CloudflareSettings } from "./cloudflare/service.js";
 import type { StartupRule } from "./startup.js";
 import type { ResultEntry } from "./leaderboard.js";
 import { DEFAULT_CLOSING, sceneOf, type ClosingSettings, type Scene, type Schedule } from "./scenes.js";
-import type { MatchRecord, Member } from "@bargames/sdk";
+import type { HoursMargin, MatchRecord, Member, SpecialHours, VenueHours } from "@bargames/sdk";
 import { DEFAULT_GUESTS, type GuestStore } from "./guests.js";
 
 export interface VenueSettings {
@@ -47,6 +47,10 @@ export interface VenueSettings {
   country?: string | null;
   /** Box 0.32.0: what the venue allows on screens (SDK 0.21.0 ctx.venue.contentLevel). null: not said. */
   contentLevel?: "family" | "adult" | null;
+  /** Box 0.35.0: business hours (SDK 0.24.0 ctx.venue.hours). null: not set. */
+  hours?: VenueHours | null;
+  /** Box 0.35.0: dates that run differently. Past ones are dropped on save. */
+  specialHours?: SpecialHours[] | null;
   /** A display module (menu) idle TVs show instead of the box's idle screen. null: the box's. */
   idleModule?: string | null;
   /** The name at the top of the admin, its sign-in screen and browser tab. Empty: "Bar Games". */
@@ -88,11 +92,20 @@ export interface InstalledGame {
    * (onSite). false lifts a manifest's onSite; true adds it to an app that didn't ask.
    */
   onSite?: boolean;
+  /** Box 0.35.0: the venue's choice for "only during business hours". Absent: the manifest's (openHoursOnly). */
+  openHoursOnly?: boolean;
+  /** Box 0.35.0: this app opens `before` minutes early and stays `after` minutes past closing. */
+  hoursMargin?: HoursMargin;
 }
 
 /** Whether this module is only for people at the venue: the venue's choice, else the manifest's. */
 export function onSiteOnly(g: InstalledGame): boolean {
   return g.onSite ?? Boolean(g.manifest.onSite);
+}
+
+/** Box 0.35.0: whether this module closes outside business hours: the venue's choice, else the manifest's. */
+export function hoursOnly(g: InstalledGame): boolean {
+  return g.openHoursOnly ?? Boolean(g.manifest.openHoursOnly);
 }
 
 export const DEFAULT_VENUE: VenueSettings = {

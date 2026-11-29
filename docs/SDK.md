@@ -108,7 +108,11 @@ contact); `"members": { "manage": true }` plus the venue's OK gives a check-in a
 `bg.members` (the list, check-ins, PINs, points, one-time member links); integrations with
 the `members` permission (POS connectors) get contact, their own link per member and a
 `member` message on the stream. `"onSite": true` keeps an app for people at the venue; the
-gateway enforces it and sends every app `x-bargames-on-site` (`bg.onSite(req)`).
+gateway enforces it and sends every app `x-bargames-on-site` (`bg.onSite(req)`; SDK 0.24.0:
+`bg.onSiteVia(req)` says whether that's the venue LAN, its public address or a whitelisted one).
+SDK 0.24.0: `"openHoursOnly": true` closes an app outside the venue's business hours (box
+0.35.0; the venue can override it per app and add an early/late margin). For a part of an
+app, ask `venueOpen(ctx.venue)` or `bg.venueOpen()`: `{ known, open, opensAt?, closesAt?, why? }`.
 
 **What staff see of a room (SDK 0.21.0, box 0.32.0):** a room's status may add `next: {
 label }` (the Next button's text), `round` / `rounds`, `phaseLabel`, `spectators` and a

@@ -62,6 +62,14 @@ export const MOCK_OFFSITE_PATH = "/__bargames/dev/off-site";
 /** SDK 0.22.1: GET or POST: a pretend member checks in (?id=…), so a POS connector hears a "visit". */
 export const MOCK_CHECKIN_PATH = "/__bargames/dev/check-in";
 export const MOCK_OFFSITE_COOKIE = "bg_offsite_mock";
+/** SDK 0.24.0: how this browser is on site (bg.onSiteVia): MOCK_OFFSITE_PATH?via=local|venue-ip|whitelist. Default venue-ip. */
+export const MOCK_ONSITE_VIA_COOKIE = "bg_onsite_via_mock";
+/**
+ * SDK 0.24.0: the pretend venue's business hours, for the whole mock box: GET
+ * MOCK_HOURS_PATH?state=open (open all day) | closed (closed every day) | none (not set: the
+ * default). An "openHoursOnly" app answers "closed" while closed (staff still get in).
+ */
+export const MOCK_HOURS_PATH = "/__bargames/dev/hours";
 export const MOCK_MEMBERS: Member[] = [
   { id: "00000000000000a1", phone: "+18285550142", firstName: "Sam", nickname: "Big Sam", handle: "sammy", firstSeen: "2026-01-05T23:00:00.000Z", lastSeen: new Date().toISOString(), visitCount: 12, consent: { sms: { status: "none", at: null }, email: { status: "none", at: null } }, points: 120, tags: ["regular"] },
   { id: "00000000000000b2", email: "riley@example.com", firstName: "Riley", firstSeen: "2026-03-01T23:00:00.000Z", lastSeen: "2026-03-01T23:00:00.000Z", visitCount: 1, consent: { sms: { status: "none", at: null }, email: { status: "none", at: null } }, points: 0 },
@@ -88,6 +96,9 @@ export const MOCK_MATCHES_PATH = "/__bargames/dev/matches";
 /** SDK 0.15.0: the mock box's pretend game that plays matches (for tournament apps). */
 export const MOCK_MATCH_GAME = { id: "fake-pool", name: "Pool (fake)", players: { min: 2, max: 2 } } as const;
 
+/** SDK 0.24.0: the pretend venue's hours (MOCK_HOURS_PATH). */
+let mockHours: "none" | "open" | "closed" = "none";
+
 export function mockContext(gameId: string, displayName: string, publicUrl: string, opts: { announcement?: string; announcementShow?: "everywhere" | "phones" | "tvs"; announcementPosition?: "top" | "bottom"; app?: boolean; /** @deprecated */ display?: boolean } = {}): VenueContext {
   const app = Boolean(opts.app ?? opts.display);
   const self = { id: gameId, displayName, tagline: "Branded by the mock box", url: publicUrl };
@@ -111,6 +122,7 @@ export function mockContext(gameId: string, displayName: string, publicUrl: stri
       units: "imperial",
       country: "US",
       contentLevel: "family",
+      hoursSupported: true,
       ...(opts.announcement ? { announcement: { id: "mock-1", text: opts.announcement, ...(opts.announcementShow ? { show: opts.announcementShow } : {}), ...(opts.announcementPosition ? { position: opts.announcementPosition } : {}) } } : {}),
       // SDK 0.11.1: a pretend box admin, so BoxAdminLink / boxAdminUrl() show up on the mock.
       adminUrl: new URL(MOCK_ADMIN_PATH, publicUrl).toString(),
@@ -823,6 +835,10 @@ export function mockBox(o: MockBoxOptions) {
         for (const g of [...(ctx.venue.games ?? []), ...(ctx.venue.apps ?? []), ...(ctx.venue.modules ?? [])]) if (g.id === o.gameId) g.url = publicUrl;
       }
       if (countdown && Date.parse(countdown.endsAt) > Date.now()) ctx.venue.countdown = countdown;
+      if (mockHours !== "none") {
+        const day = mockHours === "open" ? { open: "00:00", close: "00:00" } : null;
+        ctx.venue.hours = { sun: day, mon: day, tue: day, wed: day, thu: day, fri: day, sat: day };
+      }
       return json(200, ctx);
     }
     if (req.url === "/internal/displays" && req.method === "GET") {
@@ -924,7 +940,11 @@ export function mockBox(o: MockBoxOptions) {
     if (member && isMemberId(member)) h[HEADERS.member] = member;
     h[HEADERS.onSite] = cookies.includes(`${MOCK_OFFSITE_COOKIE}=1`) ? "0" : "1";
     if (h[HEADERS.onSite] === "0") h[HEADERS.access] = "open";
-    const rest = cookies.filter((c) => ![MOCK_STAFF_COOKIE, MOCK_GUEST_COOKIE, MOCK_SCREEN_COOKIE, MOCK_MEMBER_COOKIE, MOCK_OFFSITE_COOKIE].some((n) => c.startsWith(`${n}=`))).join("; ");
+    else {
+      const via = cookies.find((c) => c.startsWith(`${MOCK_ONSITE_VIA_COOKIE}=`))?.slice(MOCK_ONSITE_VIA_COOKIE.length + 1);
+      h[HEADERS.access] = via === "local" || via === "whitelist" ? via : "venue-ip";
+    }
+    const rest = cookies.filter((c) => ![MOCK_STAFF_COOKIE, MOCK_GUEST_COOKIE, MOCK_SCREEN_COOKIE, MOCK_MEMBER_COOKIE, MOCK_OFFSITE_COOKIE, MOCK_ONSITE_VIA_COOKIE].some((n) => c.startsWith(`${n}=`))).join("; ");
     if (rest) h.cookie = rest;
     else delete h.cookie;
     h["x-forwarded-proto"] = "http";
@@ -1023,11 +1043,30 @@ export function mockBox(o: MockBoxOptions) {
       const m = mockMembers.recordVisit(id);
       return void res.end(JSON.stringify({ ok: true, memberId: m.id, visit: m.visitCount }));
     }
+    if (staffPath === MOCK_HOURS_PATH || (base && staffPath === base + MOCK_HOURS_PATH)) {
+      const st = new URL(req.url!, "http://x").searchParams.get("state");
+      mockHours = st === "open" || st === "closed" ? st : "none";
+      res.writeHead(200, { "content-type": "application/json" });
+      console.log(c.ok(`the pretend venue's hours: ${mockHours === "none" ? "not set" : mockHours === "open" ? "open all day" : "closed every day"} (apps see it after their venue cache)`));
+      return void res.end(JSON.stringify({ ok: true, hours: mockHours }));
+    }
     if (staffPath === MOCK_OFFSITE_PATH || (base && staffPath === base + MOCK_OFFSITE_PATH)) {
-      const off = new URL(req.url!, "http://x").searchParams.get("off") === "1";
+      const q = new URL(req.url!, "http://x").searchParams;
+      const via = q.get("via");
+      if (via === "local" || via === "venue-ip" || via === "whitelist") {
+        res.writeHead(303, { location: `${base ?? ""}/`, "set-cookie": [`${MOCK_ONSITE_VIA_COOKIE}=${via}; Path=/; HttpOnly; SameSite=Lax; Max-Age=86400`, `${MOCK_OFFSITE_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`] });
+        console.log(c.ok(`this browser is at the venue, via ${via} (bg.onSiteVia)`));
+        return void res.end();
+      }
+      const off = q.get("off") === "1";
       res.writeHead(303, { location: `${base ?? ""}/`, "set-cookie": `${MOCK_OFFSITE_COOKIE}=${off ? "" : "1"}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
       console.log(c.ok(off ? "back at the venue" : `this browser is now away from the venue (${HEADERS.onSite}: 0${o.manifest?.onSite ? '; this app is "onSite", so it answers 403' : ""})`));
       return void res.end();
+    }
+    // SDK 0.24.0: an "openHoursOnly" app while the pretend venue is closed.
+    if (o.manifest?.openHoursOnly && mockHours === "closed" && !String(req.headers.cookie ?? "").includes(`${MOCK_STAFF_COOKIE}=1`)) {
+      res.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      return void res.end("Closed: this app works during business hours. (Mock box: open /__bargames/dev/hours?state=open.)");
     }
     // SDK 0.22.0: an "onSite" app, asked for from somewhere else: refused, as on the box.
     if (o.manifest?.onSite && String(req.headers.cookie ?? "").includes(`${MOCK_OFFSITE_COOKIE}=1`) && !String(req.headers.cookie ?? "").includes(`${MOCK_STAFF_COOKIE}=1`)) {

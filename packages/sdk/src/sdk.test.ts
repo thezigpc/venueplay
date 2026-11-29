@@ -1230,7 +1230,7 @@ test("0.21.0: room details, review, own buttons, presets, content level, derived
 
 test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box end to end", async () => {
   const { MemberBook, MemberError, memberView, displayName, hashPin, checkPin, maskPhone, maskEmail, cleanEmail, SDK_VERSION, INTEGRATION_PERMISSIONS } = await import("./index.js");
-  assert.match(SDK_VERSION, /^0\.2[23]\./);
+  assert.match(SDK_VERSION, /^0\.2\d\./);
   assert.ok((INTEGRATION_PERMISSIONS as readonly string[]).includes("members"));
 
   // ---- the rules
@@ -1268,7 +1268,8 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
   // Visits, points, blocking.
   assert.equal(book.recordVisit(sam.id, Date.parse("2026-11-28T20:00:00Z")).visitCount, 1);
   assert.equal(book.publicView(sam, new Date("2026-11-28T09:00:00Z"))?.checkedInRecently, true);
-  assert.equal(book.publicView(sam, new Date("2026-11-29T09:00:00Z"))?.checkedInRecently, false, "yesterday's visit");
+  assert.equal(book.publicView(sam, new Date(Date.now() + 60_000))?.checkedInRecently, false, "no visit since the day began");
+  assert.equal(book.publicView(sam, new Date(0))?.lastVisitAt, sam.lastSeen, "SDK 0.24.0: the last check-in");
   assert.deepEqual(book.publicView(riley, new Date(0)), { memberId: riley.id, displayName: "Rye", checkedInRecently: false }, "no visit yet");
   assert.equal(book.award(sam.id, { points: 50, note: "Trivia win" }, "trivia").points, 50);
   assert.throws(() => book.award(sam.id, { points: -51 }, "clover"), (e: unknown) => e instanceof MemberError && e.status === 409);
@@ -1440,4 +1441,62 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
     posBox.core.close();
     posBox.gateway.close();
   }
+});
+
+test("SDK 0.24.0: venueOpen follows the week, past midnight, special dates, margins and DST", async () => {
+  const { venueOpen, hoursError, specialHoursError, businessDate, cleanHours } = await import("./hours.js");
+  const night = { open: "16:00", close: "02:00" };
+  const week = { sun: null, mon: night, tue: night, wed: night, thu: night, fri: { open: "16:00", close: "03:00" }, sat: night };
+  const v = { hours: week, timezone: "America/New_York", hoursSupported: true };
+  // Monday 2026-11-30, New York is UTC-5.
+  const at = (iso: string) => new Date(iso);
+  assert.deepEqual(venueOpen(v, at("2026-11-30T20:00:00Z")), { known: true, open: false, opensAt: "2026-11-30T21:00:00.000Z" }, "Monday 3 PM");
+  assert.deepEqual(venueOpen(v, at("2026-11-30T21:00:00Z")), { known: true, open: true, closesAt: "2026-12-01T07:00:00.000Z" }, "opens on the minute");
+  assert.equal(venueOpen(v, at("2026-12-01T06:59:00Z")).open, true, "1:59 AM Tuesday is still Monday night");
+  assert.equal(venueOpen(v, at("2026-12-01T07:00:00Z")).open, false, "closed at 2:00");
+  // Saturday night into Sunday (closed Sunday): open until 2, then next opens Monday 4 PM.
+  assert.equal(venueOpen(v, at("2026-12-06T06:30:00Z")).open, true, "Sunday 1:30 AM, Saturday's night");
+  assert.equal(venueOpen(v, at("2026-12-06T12:00:00Z")).opensAt, "2026-12-07T21:00:00.000Z", "Sunday closed");
+  // Special date: Monday closes at 4 instead; Tuesday closed.
+  const sv = { ...v, specialHours: [{ date: "2026-11-30", hours: { open: "16:00", close: "04:00" } }, { date: "2026-12-01", hours: null }] };
+  assert.equal(venueOpen(sv, at("2026-12-01T08:30:00Z")).open, true, "3:30 AM: the late night");
+  assert.equal(venueOpen(sv, at("2026-12-01T22:00:00Z")).open, false, "Tuesday closed");
+  assert.equal(venueOpen(sv, at("2026-12-01T22:00:00Z")).opensAt, "2026-12-02T21:00:00.000Z");
+  // Margins: 30 minutes early, an hour late.
+  assert.equal(venueOpen(v, at("2026-11-30T20:40:00Z"), { before: 30 }).open, true);
+  assert.equal(venueOpen(v, at("2026-12-01T07:30:00Z"), { after: 60 }).open, true);
+  assert.equal(venueOpen(v, at("2026-12-01T07:30:00Z")).open, false);
+  // Open all day every day: joined, so no close inside the week.
+  const allDay = { open: "00:00", close: "00:00" };
+  const always = venueOpen({ ...v, hours: { sun: allDay, mon: allDay, tue: allDay, wed: allDay, thu: allDay, fri: allDay, sat: allDay } }, at("2026-11-30T20:00:00Z"));
+  assert.deepEqual(always, { known: true, open: true });
+  // DST: Saturday 2027-03-13 night into Sunday (clocks jump at 2 AM); 16:00 EDT on Monday 3-15 = 20:00Z.
+  assert.equal(venueOpen(v, at("2027-03-15T20:00:00Z")).open, true);
+  assert.equal(venueOpen(v, at("2027-03-15T19:59:00Z")).open, false);
+  // Unknown.
+  assert.deepEqual(venueOpen({ timezone: "America/New_York" }), { known: false, open: false, why: "unsupported" });
+  assert.deepEqual(venueOpen({ timezone: "America/New_York", hoursSupported: true }), { known: false, open: false, why: "not-set" });
+  assert.deepEqual(venueOpen({ hours: week }), { known: false, open: false, why: "no-timezone" });
+  assert.equal(venueOpen(undefined).known, false);
+  // Checks.
+  assert.equal(hoursError(week), undefined);
+  assert.match(hoursError({ mon: { open: "4pm", close: "02:00" } })!, /hours.mon.open/);
+  assert.match(hoursError({ funday: null })!, /weekday/);
+  assert.deepEqual(cleanHours({ mon: night })!.tue, null, "missing days are closed");
+  assert.equal(specialHoursError([{ date: "2026-12-31", hours: night, note: "NYE" }]), undefined);
+  assert.match(specialHoursError([{ date: "2026-12-31", hours: null }, { date: "2026-12-31", hours: null }])!, /twice/);
+  assert.match(specialHoursError([{ date: "12/31", hours: null }])!, /YYYY-MM-DD/);
+  assert.equal(businessDate("America/New_York", at("2026-12-01T07:30:00Z")), "2026-11-30", "2:30 AM belongs to the night before");
+  assert.equal(businessDate("America/New_York", at("2026-12-01T15:00:00Z")), "2026-12-01");
+});
+
+test("SDK 0.24.0: onSiteVia says how the visitor is on site; venueOpen on the server", async () => {
+  const bg = createBarGames({ coreUrl: "http://127.0.0.1:9", token: "t", gameId: "g" });
+  const req = (h: Record<string, string>) => ({ headers: { "x-bargames-via": "1", ...h }, socket: {} }) as never;
+  assert.equal(bg.onSiteVia(req({ "x-bargames-on-site": "1", "x-bargames-access": "venue-ip" })), "venue-ip");
+  assert.equal(bg.onSiteVia(req({ "x-bargames-on-site": "1", "x-bargames-access": "whitelist" })), "whitelist");
+  assert.equal(bg.onSiteVia(req({ "x-bargames-on-site": "0", "x-bargames-access": "open" })), undefined);
+  assert.equal(bg.onSiteVia(req({})), undefined, "older box");
+  const off = createBarGames({ gameId: "g", coreUrl: "", token: "" });
+  assert.deepEqual(await off.venueOpen(), { known: false, open: false }, "off a box");
 });

@@ -1,5 +1,5 @@
 import { bgUrl } from "@bargames/sdk";
-import type { BarGamesEvent, GameBranding, IntegrationReport, GameManifest, VenueContext, VenueLocation, VenueTheme, WifiInfo } from "@bargames/sdk";
+import type { BarGamesEvent, GameBranding, IntegrationReport, GameManifest, SpecialHours, VenueContext, VenueHours, VenueLocation, VenueTheme, WifiInfo } from "@bargames/sdk";
 
 export class ApiError extends Error {
   constructor(
@@ -79,6 +79,8 @@ export interface Venue {
   /** Box 0.31.0: ISO 3166-1 alpha-2. */
   country?: string | null;
   contentLevel?: "family" | "adult" | null;
+  hours?: VenueHours | null;
+  specialHours?: SpecialHours[] | null;
   idleModule?: string | null;
   /** The name at the top of this admin. Empty: "Bar Games". */
   adminTitle?: string | null;
@@ -139,6 +141,9 @@ export interface Game {
   ownHostname?: boolean;
   /** Box 0.33.0: the venue's "only at the venue" choice; absent: what the manifest says. */
   onSite?: boolean;
+  /** Box 0.35.0 */
+  openHoursOnly?: boolean;
+  hoursMargin?: { before?: number; after?: number };
   host: string;
   context: VenueContext;
   state: string;
@@ -516,7 +521,7 @@ export const api = {
   checkUpdates: () => call<Updates>("POST", "/games/updates/check"),
   updateGame: (id: string, force = false) => call<{ game: Game; from: string; warnings: string[] }>("POST", `/games/${encodeURIComponent(id)}/update`, force ? { force: true } : undefined),
   install: (url: string, hostnameAlias?: string) => call<{ game: Game; upgraded: boolean; warnings: string[] }>("POST", "/games/install", { url, hostnameAlias: hostnameAlias || undefined }),
-  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean; onSite?: boolean | null }) => call<Game>("PATCH", `/games/${id}`, patch),
+  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean; onSite?: boolean | null; openHoursOnly?: boolean | null; hoursMargin?: { before?: number; after?: number } | null }) => call<Game>("PATCH", `/games/${id}`, patch),
   removeGame: (id: string) => call("DELETE", `/games/${id}`),
   events: () => call<BarGamesEvent[]>("GET", "/events/recent?limit=30"),
   displays: () => call<Display[]>("GET", "/broker/displays?health=1"),

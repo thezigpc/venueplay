@@ -104,7 +104,8 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     // What games see: a display name, never contact. Members are optional: no id, no member.
     await call("PATCH", `/internal/members/${id}`, { nickname: "Big Sam", handle: "sammy", avatar: { color: "#FF8800", icon: "🎱" } }, as("checkin"));
     const pub = (await call("GET", `/internal/members/public?id=${id}`, undefined, as("fantasy"))).body as unknown as MemberPublic;
-    assert.deepEqual(pub, { memberId: id, displayName: "Big Sam", handle: "sammy", avatar: { color: "#ff8800", icon: "🎱" }, checkedInRecently: true });
+    assert.ok(typeof pub.lastVisitAt === "string" && !Number.isNaN(Date.parse(pub.lastVisitAt)), "SDK 0.24.0: the last check-in");
+    assert.deepEqual({ ...pub, lastVisitAt: undefined }, { memberId: id, displayName: "Big Sam", handle: "sammy", avatar: { color: "#ff8800", icon: "🎱" }, checkedInRecently: true, lastVisitAt: undefined });
     assert.equal(((await call("GET", `/internal/members/public?id=${riley.id}`, undefined, as("fantasy"))).body as unknown as MemberPublic).checkedInRecently, false);
     assert.equal((await call("GET", `/internal/members/public?id=${id}`, undefined, as("bingo"))).status, 403, "a module that didn't ask");
     assert.equal((await call("PATCH", `/internal/members/${riley.id}`, { handle: "SAMMY" }, as("checkin"))).status, 409, "handles are unique, any case");

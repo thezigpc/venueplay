@@ -1,12 +1,12 @@
 import { ADMIN_COOKIE, GATEWAY_PROOF_HEADER, GUEST_COOKIE_PREFIX, MEMBER_COOKIE, MEMBER_TTL_MS, memberOfLink, safeEqual, SCREEN_COOKIE, signMember, signToken, verifyMember, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
-import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, themeToCss, type VenueContext } from "@bargames/sdk";
+import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, themeToCss, venueOpen, type HoursMargin, type VenueContext } from "@bargames/sdk";
 import httpProxy from "http-proxy";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { checkAccess, type AccessDecision } from "./ipgate.js";
 import { PinLimiter } from "./pinLimit.js";
-import { closedPage, hubPage, joinWifiPage, onSitePage, pinPage, roomLinkPage, simplePage } from "./pages.js";
+import { closedPage, hoursPage, hubPage, joinWifiPage, onSitePage, pinPage, roomLinkPage, simplePage } from "./pages.js";
 
 const PIN_COOKIE = "bg_pin";
 export { STAFF_COOKIE };
@@ -158,6 +158,13 @@ export function createGateway(d: GatewayDeps) {
    */
   const onSiteOk = (req: IncomingMessage, cfg: GatewayConfig, decision: AccessDecision, route: GatewayRoute): boolean =>
     !route.onSite || onSite(decision) || isStaff(req) || Boolean(guestFor(req, route, cfg));
+  /** Box 0.35.0: outside business hours (none set: always open). */
+  const closedNow = (cfg: GatewayConfig, margin?: HoursMargin): boolean => {
+    const s = venueOpen(cfg.venue, Date.now(), margin);
+    return s.known && !s.open;
+  };
+  const hoursOk = (req: IncomingMessage, cfg: GatewayConfig, route: GatewayRoute): boolean =>
+    !route.openHoursOnly || isStaff(req) || Boolean(guestFor(req, route, cfg)) || !closedNow(cfg, route.hoursMargin);
 
   /**
    * Box 0.33.0, GET /__bargames/member: ?t=<link> (from core, good once) makes this browser
@@ -274,6 +281,8 @@ export function createGateway(d: GatewayDeps) {
     if (url.pathname === PATHS.member && req.method === "GET" && route.kind !== "admin") return handleMember(req, res, cfg, url, route);
     // Box 0.33.0: an on-site-only app, asked for from somewhere else.
     if (!onSiteOk(req, cfg, decision, route)) return send(res, 403, onSitePage(cfg.venue, ctx0(cfg, route)));
+    // Box 0.35.0: an app that's only on during business hours, outside them.
+    if (!hoursOk(req, cfg, route)) return send(res, 403, hoursPage(cfg.venue, ctx0(cfg, route), venueOpen(cfg.venue, Date.now(), route.hoursMargin).opensAt));
     if (!pinOk(req, cfg, decision, route)) {
       if (req.method !== "GET") return send(res, 401, JSON.stringify({ error: "venue PIN required" }), "application/json");
       return send(res, 401, pinPage(cfg.venue, (route.path ?? "") + url.pathname + url.search));
@@ -309,7 +318,7 @@ export function createGateway(d: GatewayDeps) {
         return send(res, matches.length ? 200 : 404, roomLinkPage(cfg.venue, code, matches));
       }
       // Box 0.29.5: staff (the box's staff cookie) also get a link back to the box admin. Guests never see it.
-      return send(res, 200, hubPage(cfg.venue, onSite(decision) || isStaff(req) ? cfg.hub.games : cfg.hub.games.filter((g) => !g.onSite), isStaff(req) ? cfg.adminUrl : undefined));
+      return send(res, 200, hubPage(cfg.venue, isStaff(req) ? cfg.hub.games : cfg.hub.games.filter((g) => (!g.onSite || onSite(decision)) && (!g.openHoursOnly || !closedNow(cfg, g.hoursMargin))), isStaff(req) ? cfg.adminUrl : undefined));
     }
     if (!route.enabled) return send(res, 503, closedPage(cfg.venue, ctx?.game.displayName ?? "This game", cfg.venue.playUrl));
     if (!route.target) return send(res, 502, simplePage(cfg.venue, "Misconfigured", "No upstream for this address."));
@@ -374,7 +383,7 @@ export function createGateway(d: GatewayDeps) {
       (req as PrefixedRequest).bgPrefix = route.path;
     }
     const decision = decide(req, cfg, route);
-    if (!decision.allowed || !pinOk(req, cfg, decision, route) || !onSiteOk(req, cfg, decision, route)) return void socket.destroy();
+    if (!decision.allowed || !pinOk(req, cfg, decision, route) || !onSiteOk(req, cfg, decision, route) || !hoursOk(req, cfg, route)) return void socket.destroy();
     prepare(req, decision, route);
     proxy.ws(req, socket, head, { target: route.target });
   }

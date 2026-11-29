@@ -122,6 +122,19 @@ export function onSitePage(venue: VenueInfo | undefined, appName: string): strin
   );
 }
 
+/** Box 0.35.0: an app that's only on during business hours, outside them. */
+export function hoursPage(venue: VenueInfo | undefined, appName: string, opensAt?: string): string {
+  let when = "";
+  if (opensAt) {
+    try {
+      when = new Intl.DateTimeFormat("en-US", { timeZone: venue?.timezone, weekday: "long", hour: "numeric", minute: "2-digit" }).format(new Date(opensAt));
+    } catch {
+      when = "";
+    }
+  }
+  return page(venue, `${appName}: closed`, `<h1>${esc(venue?.name ?? "We")} ${venue?.name ? "is" : "are"} closed</h1><p>${esc(appName)} works during business hours.${when ? ` We open ${esc(when)}.` : ""}</p>`);
+}
+
 export function simplePage(venue: VenueInfo | undefined, title: string, text: string): string {
   return page(venue, title, `<h1>${esc(title)}</h1><p>${esc(text)}</p>`);
 }

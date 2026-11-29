@@ -109,6 +109,25 @@ test("members and on-site apps (box 0.33.0): a member link once; the app hears t
     // The venue lifts it (core sends the route without onSite): open like everything else.
     delete (cfg.routes[0] as { onSite?: boolean }).onSite;
     assert.equal((await get("/checkin/kiosk", HOME)).status, 200);
+
+    // Box 0.35.0: an app only on during business hours, while the venue is closed.
+    const shutWeek = { sun: null, mon: null, tue: null, wed: null, thu: null, fri: null, sat: null };
+    Object.assign(cfg.venue, { timezone: "America/New_York", hours: shutWeek, hoursSupported: true });
+    (cfg.routes[0] as { openHoursOnly?: boolean }).openHoursOnly = true;
+    (cfg.hub.games.find((g) => g.id === "checkin") as { openHoursOnly?: boolean }).openHoursOnly = true;
+    const shut = await get("/checkin/kiosk", VENUE);
+    assert.equal(shut.status, 403);
+    assert.match(shut.body, /closed/);
+    assert.equal((await get("/checkin/admin", VENUE, { cookie: `bg_staff=${staff}` })).status, 200, "staff still get in");
+    assert.ok(!(await get("/", VENUE)).body.includes("Check-in"), "not listed while closed");
+    assert.equal((await get("/fantasy/", VENUE)).status, 200, "apps without it don't care");
+    // Open all day: back.
+    const allDay = { open: "00:00", close: "00:00" };
+    Object.assign(cfg.venue, { hours: { sun: allDay, mon: allDay, tue: allDay, wed: allDay, thu: allDay, fri: allDay, sat: allDay } });
+    assert.equal((await get("/checkin/kiosk", VENUE)).status, 200);
+    // No hours set: always on.
+    delete (cfg.venue as { hours?: unknown }).hours;
+    assert.equal((await get("/checkin/kiosk", VENUE)).status, 200);
   } finally {
     gw.close();
     upstream.close();

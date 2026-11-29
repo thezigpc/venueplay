@@ -193,6 +193,12 @@ export interface GameManifest {
    * kiosk declares it. The venue can lift it per app in the box admin.
    */
   onSite?: boolean;
+  /**
+   * SDK 0.24.0: only during the venue's business hours (Venue settings): the box answers
+   * "closed" outside them (staff and guest hosts still get in). No hours set: always open.
+   * The venue can lift it, or add it to any app, in the box admin.
+   */
+  openHoursOnly?: boolean;
   /** Static, non-secret environment. Keys starting with BG_ are reserved. */
   env: Record<string, string>;
   minBoxVersion?: string;
@@ -429,6 +435,12 @@ export function validateManifest(input: unknown): ManifestResult {
       if (mm.read === true || mm.manage === true) members = { read: true, ...(manage ? { manage: true } : {}) };
     }
   }
+  let openHoursOnly: boolean | undefined;
+  if (m.openHoursOnly !== undefined) {
+    if (typeof m.openHoursOnly !== "boolean") errors.push("openHoursOnly: true or false");
+    else if (m.openHoursOnly && integration) warnings.push("openHoursOnly: integrations have no pages; ignored");
+    else if (m.openHoursOnly) openHoursOnly = true;
+  }
   let onSite: boolean | undefined;
   if (m.onSite !== undefined) {
     if (typeof m.onSite !== "boolean") errors.push("onSite: true or false");
@@ -485,6 +497,7 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(results ? { results } : {}),
     ...(members ? { members } : {}),
     ...(onSite ? { onSite } : {}),
+    ...(openHoursOnly ? { openHoursOnly } : {}),
   };
   return { ok: true, manifest, warnings };
 }

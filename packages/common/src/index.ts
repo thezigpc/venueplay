@@ -273,6 +273,10 @@ export interface GatewayRoute {
    * one), even in open mode or with the PIN. Staff and guest hosts still get in.
    */
   onSite?: boolean;
+  /** Box 0.35.0: closed outside the venue's business hours (GatewayConfig.venue.hours). Staff and guest hosts still get in. */
+  openHoursOnly?: boolean;
+  /** Box 0.35.0: minutes this app opens early / stays on late (with openHoursOnly). */
+  hoursMargin?: { before?: number; after?: number };
 }
 
 export interface WhitelistEntry {
@@ -309,6 +313,9 @@ export interface HubGame {
   rooms?: HubRoom[];
   /** Box 0.33.0: listed only for visitors at the venue (see GatewayRoute.onSite). */
   onSite?: boolean;
+  /** Box 0.35.0: listed only during business hours (see GatewayRoute.openHoursOnly). */
+  openHoursOnly?: boolean;
+  hoursMargin?: { before?: number; after?: number };
 }
 
 /** A room on the games list. joinUrl is set only when the game gave a joinPath. */

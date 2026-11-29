@@ -21,6 +21,37 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.24.0 (box 0.35.0: business hours)
+
+- **The venue's business hours.** Staff set them in the box admin (Venue → Business hours):
+  open and close times for each weekday in the venue's time zone, "Closed" days, and a close
+  time earlier than the open time for a night that runs past midnight. **Special dates**
+  replace a day's usual hours (a holiday, a late night, an early close; "Tonight: close 2 h
+  later" buttons). They're in `ctx.venue.hours` and `ctx.venue.specialHours`; don't read them
+  yourself, ask:
+  - `venueOpen(ctx.venue, at?, margin?)` (from `@bargames/sdk`, browser-safe) or
+    `await bg.venueOpen(at?)` on the server. Both answer `{ known, open, opensAt?, closesAt?, why? }`.
+  - `known: false` means don't limit anything. `why` tells you the reason: `"not-set"` (this
+    box keeps hours, the venue hasn't set them), `"no-timezone"`, or `"unsupported"` (an older
+    box, or not on a box). `ctx.venue.hoursSupported` is true on boxes that keep hours.
+  - `margin: { before?, after? }` in minutes widens the hours for your own purposes.
+- **`"openHoursOnly": true` in bargames.json** (optional): the box itself closes your app
+  outside business hours. The app isn't listed and visitors see a "closed" page; staff and
+  guest hosts still get in. The venue can switch it on or off for any app, and give an app
+  an early start or a late finish (Games → the app's settings). **Prefer it to your own check**
+  if your whole app should close. Use `venueOpen()` only for a part of the app (a check-in
+  button, a happy-hour price).
+- **`bg.onSiteVia(req)`**: how the box knows the visitor is at the venue: `"local"` (the
+  venue LAN), `"venue-ip"` (the venue's public address: its Wi-Fi) or `"whitelist"` (an address
+  staff let in, so maybe not the venue). Undefined when `bg.onSite(req)` isn't true. If being
+  physically there matters (check-in, rewards), accept `"local"` and `"venue-ip"` only.
+- **`MemberPublic.lastVisitAt`**: the member's last check-in (ISO), for "checked in within
+  the last N hours". Absent when they never checked in.
+- **Mock box:** `/__bargames/dev/hours?state=open|closed|none` sets the pretend venue's hours
+  (an `openHoursOnly` app answers "closed"). `/__bargames/dev/off-site?via=local|venue-ip|whitelist`
+  picks how this browser is on site (default `venue-ip`).
+- Nothing else changed. A game that ignores all of this behaves exactly as before.
+
 ## What's new in SDK 0.23.1 (a fix for every game that uses `bg.onCreateRoom`)
 
 - **`bg.onCreateRoom` now passes `args.preset` and `args.match`.** It dropped both, so a

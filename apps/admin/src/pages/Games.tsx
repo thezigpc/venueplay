@@ -350,6 +350,10 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
   const [ownHost, setOwnHost] = useState(Boolean(game.ownHostname));
   // Box 0.33.0: only for people at the venue (the venue's choice, else what the app asks for).
   const [onSite, setOnSite] = useState(game.onSite ?? Boolean(game.manifest.onSite));
+  // Box 0.35.0: only during business hours, with an early/late margin (minutes).
+  const [hoursOnly, setHoursOnly] = useState(game.openHoursOnly ?? Boolean(game.manifest.openHoursOnly));
+  const [early, setEarly] = useState(game.hoursMargin?.before ?? 0);
+  const [late, setLate] = useState(game.hoursMargin?.after ?? 0);
   const pathCapable = Boolean(game.manifest.routing?.basePath);
   const onPath = Boolean(game.context.game.basePath);
   const label = (alias.trim().toLowerCase() || game.id);
@@ -434,12 +438,36 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
           {game.manifest.onSite ? " This app asks for it." : ""}
         </small>
       </label>
+      <label className="check">
+        <input type="checkbox" checked={hoursOnly} onChange={(e) => setHoursOnly(e.target.checked)} />
+        Only during business hours
+        <small className="muted">
+          Outside the hours on the Venue page (special dates included) it isn't listed and says the venue is closed. Staff and guest hosts still get in. No hours set: always on.
+          {game.manifest.openHoursOnly ? " This app asks for it." : ""}
+        </small>
+      </label>
+      {hoursOnly && (
+        <span className="inline">
+          On
+          <select value={early} onChange={(e) => setEarly(Number(e.target.value))}>
+            {MARGINS.map((m) => (
+              <option key={m} value={m}>{m ? marginLabel(m) + " before opening" : "from opening"}</option>
+            ))}
+          </select>
+          until
+          <select value={late} onChange={(e) => setLate(Number(e.target.value))}>
+            {MARGINS.map((m) => (
+              <option key={m} value={m}>{m ? marginLabel(m) + " after closing" : "closing"}</option>
+            ))}
+          </select>
+        </span>
+      )}
       <div className="buttons">
         <button
           className="primary"
           disabled={busy}
           onClick={() =>
-            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}), onSite: onSite === Boolean(game.manifest.onSite) ? null : onSite }))
+            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}), onSite: onSite === Boolean(game.manifest.onSite) ? null : onSite, openHoursOnly: hoursOnly === Boolean(game.manifest.openHoursOnly) ? null : hoursOnly, hoursMargin: early || late ? { before: early, after: late } : null }))
           }
         >
           Save
@@ -455,4 +483,10 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
       </div>
     </section>
   );
+}
+
+/** Box 0.35.0: early/late choices for "Only during business hours" (minutes). */
+const MARGINS = [0, 15, 30, 60, 90, 120, 180, 240];
+function marginLabel(m: number): string {
+  return m < 60 ? `${m} min` : `${m / 60} h`.replace(".5 h", "½ h");
 }
