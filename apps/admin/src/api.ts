@@ -608,6 +608,8 @@ export const api = {
   staffLink: (gameId: string, path?: string) =>
     call<{ url: string; staffAware: boolean }>("GET", `/staff-link?gameId=${encodeURIComponent(gameId)}${path ? `&path=${encodeURIComponent(path)}` : ""}`),
   /** Box 0.24.0: the players' page or a game's own start page on TVs (kiosks, host screens). */
+  /** Box 0.38.2: the Venuebox apps' latest downloads. */
+  venueboxDownloads: () => call<{ windows?: AppDownload; android?: AppDownload }>("GET", "/venuebox/downloads"),
   castPage: (body: { page: "players" | "game" | "view"; gameId?: string; view?: string; displayIds?: string[]; group?: string }) =>
     call<{ url: string; results: Record<string, ShowResult> }>("POST", "/cast/page", body),
   cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean; preset?: string }) =>
@@ -688,4 +690,11 @@ export interface Integration {
   reportAt?: string;
   connected: boolean;
   update?: UpdateInfo;
+}
+
+export interface AppDownload {
+  version: string;
+  url: string;
+  size: number;
+  file: string;
 }

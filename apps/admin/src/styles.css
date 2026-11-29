@@ -44,6 +44,8 @@ button {
   cursor: pointer;
 }
 button:disabled { opacity: 0.5; }
+/* Box 0.38.2: a link that looks like a button (downloads). */
+a.btn { display: inline-flex; align-items: center; font-weight: 600; color: var(--text); background: var(--surface-2); border: 1px solid #343d70; border-radius: 10px; padding: 10px 16px; min-height: 44px; text-decoration: none; }
 button.primary { background: var(--primary); color: #161616; border-color: transparent; }
 button.danger { color: var(--danger); }
 button.ghost { background: none; border: 0; color: var(--muted); }

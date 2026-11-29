@@ -647,6 +647,7 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
 /** Venuebox apps (desktop, Android, iOS…): pair by the code they show; rename; remove. */
 function VenueboxCard({ reload }: { reload: () => unknown }) {
   const view = useLoad(api.venuebox, 10_000);
+  const downloads = useLoad(api.venueboxDownloads);
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
   const [msg, setMsg] = useState("");
@@ -670,6 +671,26 @@ function VenueboxCard({ reload }: { reload: () => unknown }) {
       <p className="muted">
         PCs, Android TVs and iPads running the Venuebox app. They render games themselves (no encoding on the box). To pair one, open the app, point it at this box, and type the code it shows.
       </p>
+      {/* Box 0.38.2: get the app here (the latest releases). */}
+      {(downloads.data?.windows || downloads.data?.android) && (
+        <div className="buttons">
+          {downloads.data.windows && (
+            <a className="btn" href={downloads.data.windows.url} download>
+              ⬇ Windows app {downloads.data.windows.version} ({Math.round(downloads.data.windows.size / 1e6)} MB)
+            </a>
+          )}
+          {downloads.data.android && (
+            <a className="btn" href={downloads.data.android.url} download>
+              ⬇ Android app {downloads.data.android.version} ({Math.round(downloads.data.android.size / 1e6)} MB)
+            </a>
+          )}
+        </div>
+      )}
+      {downloads.data?.android && (
+        <p className="muted small-print">
+          Android: open the download on the device and allow installs from your browser or file manager. On an Android TV, use a file manager, or ask us to sideload it. The Windows app updates itself after that (Settings in the app).
+        </p>
+      )}
       <div className="inline">
         <input placeholder="6-digit code" inputMode="numeric" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} style={{ maxWidth: 140 }} />
         <input placeholder="Name (optional), e.g. Patio PC" value={name} onChange={(e) => setName(e.target.value)} />

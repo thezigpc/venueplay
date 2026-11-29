@@ -2626,6 +2626,37 @@ export function createApp(d: AppDeps) {
    * { page: "players" } the games list (play.<venue>); { page: "game", gameId } a game's own
    * start page (join, "Host on this screen"). No room is created; people pick on the screen.
    */
+  /**
+   * Box 0.38.2: where to download the Venuebox apps (TVs page → Venuebox apps): each app's
+   * latest GitHub release (public repos), looked up at most once an hour. { windows?, android? }.
+   */
+  let appDownloads: { at: number; body: Record<string, { version: string; url: string; size: number; file: string }> } | undefined;
+  app.get(
+    "/api/venuebox/downloads",
+    h(async (_req, res) => {
+      if (!appDownloads || Date.now() - appDownloads.at > 3600_000) {
+        const body: Record<string, { version: string; url: string; size: number; file: string }> = {};
+        const repos = [
+          { key: "windows", repo: "thezigpc/VenueboxDesktopClient", ext: /\.exe$/i },
+          { key: "android", repo: "thezigpc/VenueboxAndroidClient", ext: /\.apk$/i },
+        ];
+        await Promise.all(
+          repos.map(async (r) => {
+            try {
+              const rel = (await (await fetch(`https://api.github.com/repos/${r.repo}/releases/latest`, { headers: { accept: "application/vnd.github+json", "user-agent": "bargames-box" }, signal: AbortSignal.timeout(8000) })).json()) as { tag_name?: string; assets?: { name: string; size: number; browser_download_url: string }[] };
+              const a = rel.assets?.find((x) => r.ext.test(x.name));
+              if (a && /^https:\/\/github\.com\//.test(a.browser_download_url)) body[r.key] = { version: String(rel.tag_name ?? "").replace(/^v/, ""), url: a.browser_download_url, size: a.size, file: a.name };
+            } catch {
+              /* offline: no button for that app */
+            }
+          }),
+        );
+        appDownloads = { at: Object.keys(body).length ? Date.now() : Date.now() - 3300_000, body };
+      }
+      res.json(appDownloads.body);
+    }),
+  );
+
   app.post(
     "/api/cast/page",
     h(async (req, res) => {
