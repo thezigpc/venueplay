@@ -536,8 +536,26 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table && (isApp(g.manifest) || g.manifest.commands.includes("create_room")) && (!g.manifest.kiosk || d.touch));
   // Box 0.24.0: players' pages, for touch screens used as kiosks or host screens.
   const pages = games.filter((g) => g.enabled && !isApp(g.manifest) && g.manifest.routes.player);
-  if (!castable.length && !pages.length) return null;
+  // Box 0.38.0: apps' other screen pages (a staff counter screen…); touch-only ones for touch screens.
+  const views = games.filter((g) => g.enabled).flatMap((g) => (g.manifest.views ?? []).filter((v) => !v.touch || d.touch).map((v) => ({ g, v })));
+  if (!castable.length && !pages.length && !views.length) return null;
   const show = async () => {
+    if (pick.startsWith("view:")) {
+      const [, gameId, view] = pick.split(":");
+      setBusy(true);
+      setMsg("");
+      try {
+        const r = await api.castPage({ page: "view", gameId, view, displayIds: [d.id] });
+        const res = r.results[d.id];
+        setMsg(res && !res.ok ? (res.message ?? "The screen didn't start.") : "On the screen.");
+      } catch (e) {
+        setMsg((e as Error).message);
+      } finally {
+        setBusy(false);
+        void reload();
+      }
+      return;
+    }
     if (pick === "page:players" || pick.startsWith("page:game:")) {
       setBusy(true);
       setMsg("");
@@ -605,6 +623,16 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
                 </option>
               ))}
             </optgroup>
+            {views.length > 0 && (
+              <optgroup label="Other screens apps offer">
+                {views.map(({ g, v }) => (
+                  <option key={`${g.id}:${v.id}`} value={`view:${g.id}:${v.id}`}>
+                    {g.context.game.displayName}: {v.name}
+                    {v.staff ? " (for staff)" : ""}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
           <button className="primary" type="button" disabled={!pick || busy} onClick={() => void show()}>
             Show

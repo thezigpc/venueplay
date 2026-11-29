@@ -576,13 +576,13 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
       access: viaGateway ? (first(h[HEADERS.access]) as AccessReason | undefined) : undefined,
       staff: viaGateway && first(h[HEADERS.staff]) === "1",
       ...(viaGateway && guestOf(first(h[HEADERS.guest]), first(h[HEADERS.guestRole]), first(h[HEADERS.guestName]))),
-      ...(viaGateway && screenOf(first(h[HEADERS.screen]), first(h[HEADERS.screenName]), first(h[HEADERS.screenTouch]))),
+      ...(viaGateway && screenOf(first(h[HEADERS.screen]), first(h[HEADERS.screenName]), first(h[HEADERS.screenTouch]), first(h[HEADERS.screenView]))),
       ...(viaGateway && isMemberId(first(h[HEADERS.member])) ? { memberId: first(h[HEADERS.member]) } : {}),
       ...(viaGateway && first(h[HEADERS.onSite]) !== undefined ? { onSite: first(h[HEADERS.onSite]) === "1" } : {}),
     };
   }
 
-  function screenOf(id: string | undefined, name: string | undefined, touch: string | undefined): { screen?: ScreenInfo } {
+  function screenOf(id: string | undefined, name: string | undefined, touch: string | undefined, view?: string): { screen?: ScreenInfo } {
     if (!id) return {};
     let decoded = "";
     try {
@@ -590,7 +590,7 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     } catch {
       decoded = name ?? "";
     }
-    return { screen: { id, name: decoded || id, touch: touch === "1" } };
+    return { screen: { id, name: decoded || id, touch: touch === "1", ...(view && /^[a-z0-9][a-z0-9-]{0,31}$/.test(view) ? { view } : {}) } };
   }
 
   function guestOf(id: string | undefined, role: string | undefined, name: string | undefined): { guest?: GuestInfo } {

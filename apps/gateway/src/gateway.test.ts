@@ -568,7 +568,7 @@ test("box screens (box 0.31.0): a broker-signed cookie becomes x-bargames-screen
   const { screenKey, signScreen } = await import("@bargames/common");
   const seen: { screen?: string; name?: string; touch?: string; cookie?: string }[] = [];
   const upstream = createServer((req, res) => {
-    seen.push({ screen: req.headers["x-bargames-screen"] as string | undefined, name: req.headers["x-bargames-screen-name"] as string | undefined, touch: req.headers["x-bargames-screen-touch"] as string | undefined, cookie: req.headers.cookie });
+    seen.push({ screen: req.headers["x-bargames-screen"] as string | undefined, name: req.headers["x-bargames-screen-name"] as string | undefined, touch: req.headers["x-bargames-screen-touch"] as string | undefined, cookie: req.headers.cookie, ...(req.headers["x-bargames-screen-view"] ? { view: req.headers["x-bargames-screen-view"] as string } : {}) });
     res.end("ok");
   });
   await new Promise<void>((r) => upstream.listen(0, "127.0.0.1", r));
@@ -578,7 +578,10 @@ test("box screens (box 0.31.0): a broker-signed cookie becomes x-bargames-screen
     boxVersion: "0.31.0",
     domain: "example.com",
     venue: { name: "Kava", theme: DEFAULT_THEME },
-    routes: [{ host: "play.example.com", path: "/checkin", kind: "game", gameId: "checkin", target, enabled: true, injectTheme: false }],
+    routes: [
+      { host: "play.example.com", path: "/checkin", kind: "game", gameId: "checkin", target, enabled: true, injectTheme: false },
+      { host: "play.example.com", path: "/menu", kind: "game", gameId: "menu", target, enabled: true, injectTheme: false },
+    ],
     access: { pinEnabled: false, pin: "", whitelist: [], autoVenueIp: true, venueCidrs: [], adminRemote: false, open: true },
     contexts: {},
     hub: { games: [] },
@@ -608,6 +611,14 @@ test("box screens (box 0.31.0): a broker-signed cookie becomes x-bargames-screen
     assert.equal(seen.at(-1)!.screen, undefined, "another box's key");
     await get("/checkin/kiosk", { cookie: `bg_screen=${signScreen(key, { id: "local:HDMI-A-1", name: "x", touch: true }, Date.now() - 1000)}` });
     assert.equal(seen.at(-1)!.screen, undefined, "expired");
+    // Box 0.38.0: the view staff put on the screen goes to its own app only, and can't be forged.
+    const counter = signScreen(key, { id: "venuebox:abc:1", name: "Counter", touch: true, view: { app: "checkin", id: "counter" } }, exp);
+    await get("/checkin/counter", { cookie: `bg_screen=${counter}` });
+    assert.equal(seen.at(-1)!.view, "counter");
+    await get("/menu/", { cookie: `bg_screen=${counter}` });
+    assert.deepEqual([seen.at(-1)!.screen, seen.at(-1)!.view], ["venuebox:abc:1", undefined], "another app sees the screen, not the view");
+    await get("/checkin/counter", { cookie: `bg_screen=${good}`, "x-bargames-screen-view": "counter" });
+    assert.equal(seen.at(-1)!.view, undefined, "a forged view header is dropped");
     await get("/checkin/kiosk", { "x-bargames-screen": "local:HDMI-A-1", "x-bargames-screen-touch": "1" });
     assert.deepEqual(seen.at(-1), { screen: undefined, name: undefined, touch: undefined, cookie: undefined }, "a forged header is dropped");
     delete (cfg as { screenKey?: string }).screenKey;

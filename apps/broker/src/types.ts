@@ -58,6 +58,8 @@ export interface DisplayDevice {
    * takes no input at all, even with a touchscreen or keyboard plugged in.
    */
   touch?: boolean;
+  /** Box 0.38.0: set by the registry for one show: the app view being shown (for the screen cookie). Never stored. */
+  screenView?: { app: string; id: string };
   /**
    * Plugged-in screens (scaffolding): the HDMI-CEC adapter that controls this screen's
    * power and input, e.g. "/dev/ttyACM0" (Pulse-Eight USB-CEC). Not used yet.
@@ -88,7 +90,8 @@ export interface Capabilities {
 }
 
 export type DisplayContent =
-  | { kind: "url"; url: string; title?: string }
+  /** `view` (box 0.38.0): the app view this page is (manifest "views"); it goes in the signed screen cookie. */
+  | { kind: "url"; url: string; title?: string; view?: { app: string; id: string } }
   /** The venue's idle screen. `url` is the page core rendered for it (data: or http). */
   | { kind: "idle"; url?: string; title?: string }
   | { kind: "off" }

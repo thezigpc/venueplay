@@ -220,6 +220,8 @@ export function createGateway(d: GatewayDeps) {
       req.headers[HEADERS.screen] = screen.id;
       req.headers[HEADERS.screenName] = encodeURIComponent(screen.name);
       req.headers[HEADERS.screenTouch] = screen.touch ? "1" : "0";
+      // Box 0.38.0: the view staff put on this screen, told only to the app it belongs to.
+      if (screen.view && route.gameId === screen.view.app) req.headers[HEADERS.screenView] = screen.view.id;
     }
     // Box 0.33.0: the member whose browser this is: only the id. And whether they're at the venue.
     const member = verifyMember(d.coreToken, readCookie(req.headers.cookie, MEMBER_COOKIE));

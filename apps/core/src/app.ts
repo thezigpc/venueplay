@@ -2646,7 +2646,28 @@ export function createApp(d: AppDeps) {
         url = ctx.game.publicUrl ? joinUrl(ctx.game.publicUrl, game.manifest.routes.player ?? "/") : undefined;
         title = ctx.game.displayName;
         if (!url) throw new HttpError(400, "the game has no public address yet");
-      } else throw new HttpError(400, 'page: "players" or "game"');
+      } else if (page === "view") {
+        // Box 0.38.0: one of an app's manifest views (a counter screen…). The broker signs which one.
+        const game = d.games.get(String(gameId ?? ""));
+        if (!game) throw new HttpError(404, "no such app");
+        if (!game.enabled) throw new HttpError(400, "that app is turned off");
+        const v = game.manifest.views?.find((x) => x.id === String((req.body ?? {}).view ?? ""));
+        if (!v) throw new HttpError(404, "that app has no such screen page");
+        if (v.touch) {
+          const ids = "displayIds" in target ? target.displayIds : undefined;
+          if (!ids) throw new HttpError(400, `${v.name} only goes on touch screens: pick the screens one by one`);
+          const all = ((await brokerCall("GET", "/displays?all=1")) as { displays?: { id: string; touch?: boolean; name: string; label?: string }[] }).displays ?? [];
+          const notTouch = ids.map((id) => all.find((x) => x.id === id)).filter((x) => !x?.touch);
+          if (notTouch.length) throw new HttpError(400, `${v.name} only goes on touch screens (switch Touch on under the TV's Setup first)`);
+        }
+        const ctx = buildContext(d.state.venue.get(), game);
+        url = ctx.game.publicUrl ? joinUrl(ctx.game.publicUrl, v.path) : undefined;
+        title = `${ctx.game.displayName}: ${v.name}`;
+        if (!url) throw new HttpError(400, "the app has no public address yet");
+        const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title, view: { app: game.id, id: v.id } } })) as Record<string, { ok: boolean; message?: string }>;
+        d.log.info("cast", "app view shown", { app: game.id, view: v.id, displays: Object.keys(results).length });
+        return void res.json({ url, results });
+      } else throw new HttpError(400, 'page: "players", "game" or "view"');
       const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title } })) as Record<string, { ok: boolean; message?: string }>;
       d.log.info("cast", "page shown", { page, game: gameId, displays: Object.keys(results).length });
       res.json({ url, results });

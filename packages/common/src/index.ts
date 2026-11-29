@@ -112,6 +112,8 @@ export interface ScreenIdentity {
   id: string;
   name: string;
   touch: boolean;
+  /** Box 0.38.0: the app view staff put on this screen (manifest "views"): only that app hears it. */
+  view?: { app: string; id: string };
 }
 
 /**
@@ -124,7 +126,7 @@ export function screenKey(brokerToken: string): string {
 
 /** A screen cookie's value: a "screen" token whose nonce is the screen, as base64url JSON. */
 export function signScreen(key: string, screen: ScreenIdentity, expiresAt: number): string {
-  const nonce = Buffer.from(JSON.stringify({ id: screen.id, name: screen.name, touch: screen.touch })).toString("base64url");
+  const nonce = Buffer.from(JSON.stringify({ id: screen.id, name: screen.name, touch: screen.touch, ...(screen.view ? { view: screen.view } : {}) })).toString("base64url");
   return signToken(key, "screen", expiresAt, nonce);
 }
 
@@ -136,7 +138,8 @@ export function verifyScreen(key: string | undefined, token: string | undefined,
   try {
     const v = JSON.parse(Buffer.from(t.nonce, "base64url").toString("utf8")) as Partial<ScreenIdentity>;
     if (typeof v.id !== "string" || !v.id) return undefined;
-    return { id: v.id, name: typeof v.name === "string" && v.name ? v.name : v.id, touch: v.touch === true };
+    const view = v.view && typeof v.view.app === "string" && typeof v.view.id === "string" ? { app: v.view.app, id: v.view.id } : undefined;
+    return { id: v.id, name: typeof v.name === "string" && v.name ? v.name : v.id, touch: v.touch === true, ...(view ? { view } : {}) };
   } catch {
     return undefined;
   }

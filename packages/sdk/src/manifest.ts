@@ -87,6 +87,20 @@ export interface IntegrationSpec {
   settings: IntegrationSetting[];
 }
 
+/** SDK 0.27.0: a page staff can put on the box's screens (manifest "views"). */
+export interface ManifestView {
+  /** "counter": what bg.screen(req).view says. */
+  id: string;
+  /** "Counter (staff)": what the box admin shows. */
+  name: string;
+  /** Your path, like "/counter". */
+  path: string;
+  /** Only for touch screens. */
+  touch?: boolean;
+  /** For staff eyes (a counter screen): never shown to patrons. */
+  staff?: boolean;
+}
+
 export interface GameManifest {
   /** Unique slug; also the default hostname label (pool → pool.example.com). */
   id: string;
@@ -172,6 +186,14 @@ export interface GameManifest {
    * The box offers it only for touch screens and never as what idle TVs show.
    */
   kiosk?: boolean;
+  /**
+   * SDK 0.27.0: more pages staff can put on the box's screens, besides routes.table (at most 8).
+   * `touch`: only for touch screens. `staff`: a page for staff (a counter screen): never shown
+   * to patrons. Views never go on idle TVs. bg.screen(req).view tells you which one a screen shows.
+   */
+  views?: ManifestView[];
+  /** SDK 0.27.0: more links to your pages in the box admin's entry for you, besides routes.admin (at most 6). */
+  adminLinks?: { path: string; name: string }[];
   /** SDK 0.21.0: buttons for your own room commands on the box's Rooms page. */
   actions?: RoomAction[];
   /** SDK 0.21.0: setups staff can pick for a new room ("Chaos", "Family night"). Needs create_room. */
@@ -392,6 +414,33 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (m.kiosk) kiosk = true;
   }
 
+  // SDK 0.27.0: more screen pages, more admin links.
+  let views: ManifestView[] | undefined;
+  if (m.views !== undefined) {
+    if (!Array.isArray(m.views) || m.views.length > 8) errors.push("views: a list of at most 8 { id, name, path, touch?, staff? }");
+    else {
+      const out: ManifestView[] = [];
+      for (const v of m.views as unknown[]) {
+        const o = isObj(v) ? v : {};
+        if (typeof o.id !== "string" || !/^[a-z0-9][a-z0-9-]{0,31}$/.test(o.id)) { errors.push("views[].id: lower-case letters, digits and -, like \"counter\""); continue; }
+        if (out.some((x) => x.id === o.id)) { errors.push(`views: "${o.id}" twice`); continue; }
+        if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 60) { errors.push(`views.${o.id}.name: up to 60 characters`); continue; }
+        if (typeof o.path !== "string" || !o.path.startsWith("/") || o.path.startsWith("//")) { errors.push(`views.${o.id}.path: a path like "/counter"`); continue; }
+        out.push({ id: o.id, name: o.name.trim(), path: o.path, ...(o.touch === true ? { touch: true } : {}), ...(o.staff === true ? { staff: true } : {}) });
+      }
+      if (out.length) views = out;
+    }
+  }
+  let adminLinks: { path: string; name: string }[] | undefined;
+  if (m.adminLinks !== undefined) {
+    if (!Array.isArray(m.adminLinks) || m.adminLinks.length > 6) errors.push("adminLinks: a list of at most 6 { path, name }");
+    else {
+      const out = (m.adminLinks as unknown[]).filter((l): l is { path: string; name: string } => isObj(l) && typeof l.path === "string" && l.path.startsWith("/") && !l.path.startsWith("//") && typeof l.name === "string" && Boolean(l.name.trim()) && l.name.length <= 60).map((l) => ({ path: l.path, name: l.name.trim() }));
+      if (out.length !== m.adminLinks.length) errors.push('adminLinks[]: { "path": "/counter", "name": "Counter screen" }');
+      else if (out.length) adminLinks = out;
+    }
+  }
+
   // SDK 0.21.0: buttons for the game's own commands, and room presets.
   let actions: RoomAction[] | undefined;
   if (m.actions !== undefined) {
@@ -495,6 +544,8 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(tournaments ? { tournaments } : {}),
     ...(guests ? { guests } : {}),
     ...(kiosk ? { kiosk } : {}),
+    ...(views ? { views } : {}),
+    ...(adminLinks ? { adminLinks } : {}),
     ...(actions?.length ? { actions } : {}),
     ...(presets?.length ? { presets } : {}),
     ...(results ? { results } : {}),

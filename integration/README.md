@@ -21,6 +21,26 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.27.0 (box 0.38.0: more screen pages, more admin links)
+
+- **`"views"` in bargames.json:** more pages staff can put on the box's screens, besides
+  `routes.table`. At most 8:
+  `"views": [{ "id": "counter", "name": "Counter (staff)", "path": "/counter", "touch": true, "staff": true }]`.
+  - The TVs page offers them under "Other screens apps offer". `touch`: only for screens with
+    Touch on, including Venuebox app screens (box 0.36.0). `staff`: marked "for staff" in the
+    picker. Views never go on idle TVs.
+- **`bg.screen(req).view`:** which of your views staff put on that screen ("counter"). It's
+  signed by the box (inside the screen cookie the broker sets), and only your app hears your
+  own view; the header can't be forged.
+  - So a staff screen can get a narrow scope without a password on the device, for example
+    live check-ins and member edits, but no export or settings.
+  - Absent for routes.table, for a page opened by hand, and off a box.
+- **`"adminLinks"`:** more buttons for your app in the box admin, next to its Settings button.
+  At most 6: `[{ "path": "/counter", "name": "Counter screen" }]`. Each opens signed in as
+  staff, like routes.admin.
+- **Pretend box:** `/__bargames/dev/screen?touch=1&view=counter` acts as a screen showing that view.
+- Nothing else changed.
+
 ## What's new in SDK 0.26.0 (box 0.37.0: points)
 
 - **Any game or app can give members points.** Declare `"members": { "read": true, "points": true }`.

@@ -1500,3 +1500,24 @@ test("SDK 0.24.0: onSiteVia says how the visitor is on site; venueOpen on the se
   const off = createBarGames({ gameId: "g", coreUrl: "", token: "" });
   assert.deepEqual(await off.venueOpen(), { known: false, open: false }, "off a box");
 });
+
+test("SDK 0.27.0: manifest views and adminLinks; bg.screen(req).view", async () => {
+  const base = { id: "checkin", name: "Check-in", version: "1.0.0", kind: "app", image: "x", port: 3000, routes: { player: "/", table: "/kiosk", admin: "/admin" }, sdk: { level: 2, version: "0.27.0" } };
+  const ok = validateManifest({ ...base, views: [{ id: "counter", name: "Counter (staff)", path: "/counter", touch: true, staff: true }], adminLinks: [{ path: "/counter", name: "Counter screen" }] });
+  assert.equal(ok.ok, true, JSON.stringify(ok));
+  if (!ok.ok) return;
+  assert.deepEqual(ok.manifest.views, [{ id: "counter", name: "Counter (staff)", path: "/counter", touch: true, staff: true }]);
+  assert.deepEqual(ok.manifest.adminLinks, [{ path: "/counter", name: "Counter screen" }]);
+  const errs = (m: unknown) => {
+    const r = validateManifest(m);
+    return r.ok ? [] : r.errors;
+  };
+  assert.ok(errs({ ...base, views: [{ id: "Counter", name: "x", path: "/c" }] }).some((e) => e.includes("views[].id")));
+  assert.ok(errs({ ...base, views: [{ id: "c", name: "x", path: "//evil" }] }).some((e) => e.includes("views.c.path")));
+  assert.ok(errs({ ...base, adminLinks: [{ path: "counter", name: "x" }] }).some((e) => e.includes("adminLinks")));
+  const bg = createBarGames({ gameId: "checkin", coreUrl: "http://127.0.0.1:9", token: "t" });
+  const req = (h: Record<string, string>) => ({ headers: { "x-bargames-via": "1", "x-bargames-screen": "venuebox:abc:1", "x-bargames-screen-name": "Counter", "x-bargames-screen-touch": "1", ...h }, socket: {} }) as never;
+  assert.equal(bg.screen(req({ "x-bargames-screen-view": "counter" }))?.view, "counter");
+  assert.equal(bg.screen(req({}))?.view, undefined);
+  assert.equal(bg.screen(req({ "x-bargames-screen-view": "../x" }))?.view, undefined);
+});

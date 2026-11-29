@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.26.0";
+export const SDK_VERSION = "0.27.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -363,6 +363,12 @@ export interface ScreenInfo {
   name: string;
   /** The venue marked it as a touch screen. */
   touch: boolean;
+  /**
+   * SDK 0.27.0: which of your manifest "views" staff put on this screen (its id), signed by
+   * the box, so you can trust it (a counter screen without a staff password). Only your app
+   * hears its own view; absent for routes.table and anything else.
+   */
+  view?: string;
 }
 
 /** Who a guest request is from (bg.guest(req)). */
@@ -590,6 +596,8 @@ export const HEADERS = {
   screen: "x-bargames-screen",
   screenName: "x-bargames-screen-name",
   screenTouch: "x-bargames-screen-touch",
+  /** SDK 0.27.0: the id of your manifest view staff put on this screen (signed by the box). */
+  screenView: "x-bargames-screen-view",
   /**
    * SDK 0.22.0 (box 0.33.0): the member whose browser this is (they opened their member
    * link here). Only the member's id; ask the box who that is with bg.member(req).

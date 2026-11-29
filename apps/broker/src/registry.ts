@@ -402,7 +402,9 @@ export class DisplayRegistry {
           const drv = this.driverFor(d);
           const delivery = d.delivery ?? (await drv.capabilities(d)).delivery[0];
           if (!delivery) return void (results[d.id] = { ok: false, message: "no delivery method available" });
-          results[d.id] = await drv.show(d, playable(content), delivery);
+          // Box 0.38.0: an app view goes with the device into this show (its screen cookie says which).
+          const view = content.kind === "url" && content.view && typeof content.view.app === "string" && typeof content.view.id === "string" ? { app: content.view.app, id: content.view.id } : undefined;
+          results[d.id] = await drv.show(view ? { ...d, screenView: view } : d, playable(content), delivery);
           if (results[d.id].ok) await this.setContent(d.id, content);
         } catch (err) {
           results[d.id] = { ok: false, message: String(err) };

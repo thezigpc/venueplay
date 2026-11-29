@@ -23,7 +23,7 @@ export function screenCookieParams(key: string | undefined, device: DisplayDevic
   const expiresAt = now + ttlMs;
   return {
     name: SCREEN_COOKIE,
-    value: signScreen(key, { id: device.id, name: label || device.name, touch: device.touch === true }, expiresAt),
+    value: signScreen(key, { id: device.id, name: label || device.name, touch: device.touch === true, ...(device.screenView ? { view: device.screenView } : {}) }, expiresAt),
     url: u.origin,
     path: "/",
     httpOnly: true,

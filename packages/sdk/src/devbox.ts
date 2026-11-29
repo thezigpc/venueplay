@@ -47,6 +47,7 @@ export const MOCK_GUEST_COOKIE = "bg_guest_mock";
 /**
  * SDK 0.20.0: be one of the box's own screens (bg.screen). Open MOCK_SCREEN_PATH
  * (?name=Door&touch=1, ?off=1 to stop) and this browser's requests carry x-bargames-screen.
+ * SDK 0.27.0: &view=counter pretends staff put that manifest view on the screen (bg.screen(req).view).
  */
 export const MOCK_SCREEN_PATH = "/__bargames/dev/screen";
 export const MOCK_SCREEN_COOKIE = "bg_screen_mock";
@@ -950,10 +951,12 @@ export function mockBox(o: MockBoxOptions) {
     // SDK 0.20.0: a pretend box screen.
     const screen = cookies.find((c) => c.startsWith(`${MOCK_SCREEN_COOKIE}=`))?.slice(MOCK_SCREEN_COOKIE.length + 1);
     if (screen) {
-      const [name, touch] = decodeURIComponent(screen).split("|");
+      const [name, touch, view] = decodeURIComponent(screen).split("|");
       h[HEADERS.screen] = "local:MOCK-1";
       h[HEADERS.screenName] = encodeURIComponent(name || "Box screen");
       h[HEADERS.screenTouch] = touch === "1" ? "1" : "0";
+      // SDK 0.27.0: ?view=<one of your manifest views>, as if staff put that view on this screen.
+      if (view) h[HEADERS.screenView] = view;
     }
     // SDK 0.22.0: a pretend member, and whether the visitor is at the venue.
     const member = cookies.find((c) => c.startsWith(`${MOCK_MEMBER_COOKIE}=`))?.slice(MOCK_MEMBER_COOKIE.length + 1);
@@ -1026,7 +1029,8 @@ export function mockBox(o: MockBoxOptions) {
     if (staffPath === MOCK_SCREEN_PATH || (base && staffPath === base + MOCK_SCREEN_PATH)) {
       const q = new URL(req.url!, "http://x").searchParams;
       const off = q.get("off") === "1";
-      const value = encodeURIComponent(`${(q.get("name") || "Box screen").slice(0, 60)}|${q.get("touch") === "1" ? "1" : "0"}`);
+      const view = /^[a-z0-9][a-z0-9-]{0,31}$/.test(q.get("view") ?? "") ? (q.get("view") as string) : "";
+      const value = encodeURIComponent(`${(q.get("name") || "Box screen").slice(0, 60)}|${q.get("touch") === "1" ? "1" : "0"}|${view}`);
       const table = o.manifest?.routes.table;
       const landing = table && !table.includes("{") ? table : "/";
       res.writeHead(303, { location: `${base ?? ""}${landing}`, "set-cookie": `${MOCK_SCREEN_COOKIE}=${off ? "" : value}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${off ? 0 : 86400}` });
