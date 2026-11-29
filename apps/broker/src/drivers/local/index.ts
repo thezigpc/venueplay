@@ -170,6 +170,16 @@ export function kioskArgs(url: string, profileDir: string, debugPort: number, sc
   ];
 }
 
+/** Box 0.38.1: remote keys a plugged-in screen's page gets as key presses. */
+export const PAGE_KEYS: Record<string, { key: string; code: string; keyCode: number }> = {
+  Left: { key: "ArrowLeft", code: "ArrowLeft", keyCode: 37 },
+  Right: { key: "ArrowRight", code: "ArrowRight", keyCode: 39 },
+  Up: { key: "ArrowUp", code: "ArrowUp", keyCode: 38 },
+  Down: { key: "ArrowDown", code: "ArrowDown", keyCode: 40 },
+  Select: { key: "Enter", code: "Enter", keyCode: 13 },
+  Back: { key: "Escape", code: "Escape", keyCode: 27 },
+};
+
 export interface LocalOptions {
   runner?: ProcRunner;
   log?: Logger;
@@ -292,11 +302,18 @@ export class LocalScreenDriver implements DisplayDriver {
       /* no /proc here (tests) */
     }
     // Box 0.29.0: a small remote for the movie player (play/pause, skip, stop).
-    return { delivery: ["local" as DeliveryMethod], power: false, inputs: [], touch: { devices }, ...(this.o.video?.available && this.o.runner ? { remoteKeys: [...VIDEO_KEYS] } : {}) };
+    // Box 0.38.1: the remote's arrows, Select and Back also go to the page (a menu's slides).
+    return { delivery: ["local" as DeliveryMethod], power: false, inputs: [], touch: { devices }, ...(this.o.runner ? { remoteKeys: [...new Set([...Object.keys(PAGE_KEYS), ...(this.o.video?.available ? VIDEO_KEYS : [])])] } : {}) };
   }
 
   async keypress(_device: DisplayDevice, key: string): Promise<void> {
-    const action = this.o.video ? videoKeyAction(key, this.o.video.status()) : undefined;
+    const playing = this.o.video?.status();
+    const action = this.o.video && playing && playing.state !== "stopped" && playing.state !== "error" ? videoKeyAction(key, playing) : undefined;
+    // Box 0.38.1: no movie playing: arrows, Select and Back go to the page as key presses.
+    if (!action && PAGE_KEYS[key]) {
+      if (!(await this.pageKey(PAGE_KEYS[key]))) throw Object.assign(new Error("The screen's page didn't answer."), { status: 409 });
+      return;
+    }
     if (!action) throw Object.assign(new Error("Nothing is playing on this screen."), { status: 409 });
     const r = await this.o.video!.control(action);
     if (!r.ok) throw Object.assign(new Error(r.message ?? "The player couldn't do that."), { status: 409 });
@@ -649,6 +666,35 @@ export class LocalScreenDriver implements DisplayDriver {
       ws.onmessage = (ev) => {
         const msg = JSON.parse(String(ev.data)) as { id?: number; error?: unknown };
         if (msg.id === 1) done(!msg.error);
+      };
+    });
+  }
+
+  /** Box 0.38.1: one key press (down + up) in the page, through DevTools. */
+  private async pageKey(k: { key: string; code: string; keyCode: number }): Promise<boolean> {
+    const wsUrl = await this.pageWs();
+    if (!wsUrl) return false;
+    return new Promise<boolean>((resolve) => {
+      const ws = new WebSocket(wsUrl);
+      const done = (ok: boolean) => {
+        clearTimeout(t);
+        try {
+          ws.close();
+        } catch {
+          /* closed */
+        }
+        resolve(ok);
+      };
+      const t = setTimeout(() => done(false), 3000);
+      ws.onerror = () => done(false);
+      const base = { key: k.key, code: k.code, windowsVirtualKeyCode: k.keyCode, nativeVirtualKeyCode: k.keyCode };
+      ws.onopen = () => {
+        ws.send(JSON.stringify({ id: 1, method: "Input.dispatchKeyEvent", params: { type: "rawKeyDown", ...base } }));
+        ws.send(JSON.stringify({ id: 2, method: "Input.dispatchKeyEvent", params: { type: "keyUp", ...base } }));
+      };
+      ws.onmessage = (ev) => {
+        const msg = JSON.parse(String(ev.data)) as { id?: number; error?: unknown };
+        if (msg.id === 2) done(!msg.error);
       };
     });
   }
