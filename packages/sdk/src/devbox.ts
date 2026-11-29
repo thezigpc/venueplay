@@ -67,7 +67,7 @@ export const MOCK_ONSITE_VIA_COOKIE = "bg_onsite_via_mock";
 /**
  * SDK 0.24.0: the pretend venue's business hours, for the whole mock box: GET
  * MOCK_HOURS_PATH?state=open (open all day) | closed (closed every day) | none (not set: the
- * default). An "openHoursOnly" app answers "closed" while closed (staff still get in).
+ * default) | closes&in=<minutes> (SDK 0.24.1: opened an hour ago, closes in N minutes, default 30). An "openHoursOnly" app answers "closed" while closed (staff still get in).
  */
 export const MOCK_HOURS_PATH = "/__bargames/dev/hours";
 export const MOCK_MEMBERS: Member[] = [
@@ -97,7 +97,9 @@ export const MOCK_MATCHES_PATH = "/__bargames/dev/matches";
 export const MOCK_MATCH_GAME = { id: "fake-pool", name: "Pool (fake)", players: { min: 2, max: 2 } } as const;
 
 /** SDK 0.24.0: the pretend venue's hours (MOCK_HOURS_PATH). */
-let mockHours: "none" | "open" | "closed" = "none";
+let mockHours: "none" | "open" | "closed" | "closes" = "none";
+/** SDK 0.24.1: state=closes: the same day for every weekday, opened an hour ago, closing `in` minutes from when it was set. */
+let mockDay: { open: string; close: string } | null = null;
 
 export function mockContext(gameId: string, displayName: string, publicUrl: string, opts: { announcement?: string; announcementShow?: "everywhere" | "phones" | "tvs"; announcementPosition?: "top" | "bottom"; app?: boolean; /** @deprecated */ display?: boolean } = {}): VenueContext {
   const app = Boolean(opts.app ?? opts.display);
@@ -836,7 +838,7 @@ export function mockBox(o: MockBoxOptions) {
       }
       if (countdown && Date.parse(countdown.endsAt) > Date.now()) ctx.venue.countdown = countdown;
       if (mockHours !== "none") {
-        const day = mockHours === "open" ? { open: "00:00", close: "00:00" } : null;
+        const day = mockHours === "open" ? { open: "00:00", close: "00:00" } : mockHours === "closes" ? mockDay : null;
         ctx.venue.hours = { sun: day, mon: day, tue: day, wed: day, thu: day, fri: day, sat: day };
       }
       return json(200, ctx);
@@ -1045,10 +1047,15 @@ export function mockBox(o: MockBoxOptions) {
     }
     if (staffPath === MOCK_HOURS_PATH || (base && staffPath === base + MOCK_HOURS_PATH)) {
       const st = new URL(req.url!, "http://x").searchParams.get("state");
-      mockHours = st === "open" || st === "closed" ? st : "none";
+      mockHours = st === "open" || st === "closed" || st === "closes" ? st : "none";
+      if (mockHours === "closes") {
+        const mins = Math.min(Math.max(Number(new URL(req.url!, "http://x").searchParams.get("in")) || 30, 1), 600);
+        const hhmm = (t: number) => new Intl.DateTimeFormat("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(new Date(t));
+        mockDay = { open: hhmm(Date.now() - 3600e3), close: hhmm(Date.now() + mins * 60e3) };
+      }
       res.writeHead(200, { "content-type": "application/json" });
-      console.log(c.ok(`the pretend venue's hours: ${mockHours === "none" ? "not set" : mockHours === "open" ? "open all day" : "closed every day"} (apps see it after their venue cache)`));
-      return void res.end(JSON.stringify({ ok: true, hours: mockHours }));
+      console.log(c.ok(`the pretend venue's hours: ${mockHours === "none" ? "not set" : mockHours === "open" ? "open all day" : mockHours === "closes" ? `${mockDay!.open} to ${mockDay!.close} every day (closing soon)` : "closed every day"} (apps see it after their venue cache)`));
+      return void res.end(JSON.stringify({ ok: true, hours: mockHours, ...(mockHours === "closes" ? { day: mockDay } : {}) }));
     }
     if (staffPath === MOCK_OFFSITE_PATH || (base && staffPath === base + MOCK_OFFSITE_PATH)) {
       const q = new URL(req.url!, "http://x").searchParams;

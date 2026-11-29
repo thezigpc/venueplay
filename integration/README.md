@@ -21,6 +21,12 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.24.1 (mock box only)
+
+- `/__bargames/dev/hours?state=closes&in=<minutes>`: the pretend venue opened an hour ago and
+  closes in N minutes (default 30), so you can watch what your app does at closing time
+  (`closesAt` is set). Nothing else changed.
+
 ## What's new in SDK 0.24.0 (box 0.35.0: business hours)
 
 - **The venue's business hours.** Staff set them in the box admin (Venue → Business hours):
