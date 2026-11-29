@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.24.1";
+export const SDK_VERSION = "0.25.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -641,8 +641,13 @@ export interface GameResult {
   roomCode?: string;
   /** SDK 0.15.0: the bracket match this room was made for (create_room's args.match.id). */
   matchId?: string;
-  /** SDK 0.16.0: player.team true when the "player" is a team (trivia), so boards can keep teams apart. */
-  results: { player: { name: string; profileId?: string; team?: boolean }; place?: number; score?: number }[];
+  /**
+   * SDK 0.16.0: player.team true when the "player" is a team (trivia), so boards can keep teams apart.
+   * SDK 0.25.0: player.memberId: the venue member who played (from bg.member(req)), so a win
+   * counts for them. Kept only from apps whose bargames.json declares "members" (read or
+   * manage) and only for a member the box knows who isn't blocked; otherwise dropped.
+   */
+  results: { player: { name: string; profileId?: string; team?: boolean; memberId?: string }; place?: number; score?: number }[];
 }
 
 /** A game's board on the venue's games list and idle screen. */

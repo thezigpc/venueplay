@@ -19,7 +19,7 @@ import { openState } from "./state.js";
 
 const mod = (id: string, extra: Record<string, unknown>) => ({ id, name: id, version: "1.0.0", image: `ghcr.io/acme/${id}:1.0.0`, port: 3000, sdk: { version: "0.22.0", level: 1 }, routes: { player: "/" }, ...extra });
 const checkin = mod("checkin", { kind: "app", routes: { player: "/", table: "/kiosk" }, kiosk: true, onSite: true, members: { manage: true } });
-const fantasy = mod("fantasy", { kind: "app", members: { read: true } });
+const fantasy = mod("fantasy", { kind: "app", members: { read: true }, results: { read: true } });
 const bingo = mod("bingo", {});
 const clover = mod("clover", { kind: "integration", integration: { permissions: ["members"] }, network: { internet: true } });
 
@@ -107,6 +107,14 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     assert.ok(typeof pub.lastVisitAt === "string" && !Number.isNaN(Date.parse(pub.lastVisitAt)), "SDK 0.24.0: the last check-in");
     assert.deepEqual({ ...pub, lastVisitAt: undefined }, { memberId: id, displayName: "Big Sam", handle: "sammy", avatar: { color: "#ff8800", icon: "🎱" }, checkedInRecently: true, lastVisitAt: undefined });
     assert.equal(((await call("GET", `/internal/members/public?id=${riley.id}`, undefined, as("fantasy"))).body as unknown as MemberPublic).checkedInRecently, false);
+
+    // SDK 0.25.0: a result names the member who played, from an app that declares members only.
+    const ghost = "0123456789abcdef";
+    await call("POST", "/internal/results", { results: [{ player: { name: "Big Sam", memberId: id }, place: 1 }, { player: { name: "Ghost", memberId: ghost }, place: 2 }] }, as("fantasy"));
+    await call("POST", "/internal/results", { results: [{ player: { name: "Sam", memberId: id }, place: 1 }] }, as("bingo"));
+    const reported = (await call("GET", "/internal/results", undefined, as("fantasy"))).body as unknown as { results: { gameId: string; results: { player: { name: string; memberId?: string } }[] }[] };
+    const players = (reported.results ?? (reported as unknown as { gameId: string; results: { player: { name: string; memberId?: string } }[] }[])).flatMap((r) => r.results.map((e) => [r.gameId, e.player.name, e.player.memberId ?? null]));
+    assert.deepEqual(players, [["fantasy", "Big Sam", id], ["fantasy", "Ghost", null], ["bingo", "Sam", null]], "unknown members and apps without members lose the id");
     assert.equal((await call("GET", `/internal/members/public?id=${id}`, undefined, as("bingo"))).status, 403, "a module that didn't ask");
     assert.equal((await call("PATCH", `/internal/members/${riley.id}`, { handle: "SAMMY" }, as("checkin"))).status, 409, "handles are unique, any case");
 

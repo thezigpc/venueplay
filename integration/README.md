@@ -21,6 +21,20 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.25.0 (box 0.35.1: a win counts for the member)
+
+- **`results[].player.memberId`** in `bg.reportResults(...)`: when a player is a venue member
+  (`await bg.member(req)` gave you their `memberId`), send it with the result. Leaderboards and
+  rewards apps then know the win was theirs, even when two players share a name.
+  - The box keeps it only if your bargames.json declares `"members": { "read": true }` (or
+    `manage`), and only for a member it knows who isn't blocked. Otherwise it's dropped
+    quietly and the result still counts by name.
+  - Apps reading results (`results.read`, "game_result") see it as sent.
+- **Who's playing, over socket.io:** the gateway puts its identity headers on the WebSocket
+  upgrade too, so `await bg.member(socket.request)` works in a connection handler. Each
+  reconnect is a new handshake with fresh headers.
+- Nothing else changed.
+
 ## What's new in SDK 0.24.1 (mock box only)
 
 - `/__bargames/dev/hours?state=closes&in=<minutes>`: the pretend venue opened an hour ago and

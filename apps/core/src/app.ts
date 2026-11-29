@@ -1073,6 +1073,12 @@ export function createApp(d: AppDeps) {
       const game = gameAuth(req);
       const r = cleanResult(req.body);
       if (typeof r === "string") throw new HttpError(400, r);
+      // SDK 0.25.0: a member id only from an app that declares members, for a member in good standing.
+      const mayName = Boolean(game.manifest.members?.read || game.manifest.members?.manage);
+      for (const e of r.results) {
+        const id = e.player.memberId;
+        if (id && (!mayName || !members.book.get(id) || members.book.get(id)!.blocked)) delete e.player.memberId;
+      }
       await leaderboards.record(game.id, r);
       // Box 0.18.0: a bracket match's result goes back to its tournament.
       await matches.resultReported(game, r).catch((err: Error) => d.log.warn("matches", "result handling failed", { err: err.message }));
