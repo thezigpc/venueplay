@@ -55,6 +55,7 @@ import { checkStartupRule, StartupRunner, type StartupRule } from "./startup.js"
 import { fetchManifest } from "./manifestSource.js";
 import { RoomCache } from "./roomCache.js";
 import { TvWatch } from "./tvWatch.js";
+import { VideoWatch, type VideoDisplay } from "./videoWatch.js";
 import type { GameRuntime } from "./runtime/types.js";
 import type { AccessSettings, CastSettings, InstalledGame, State, VenueSettings } from "./state.js";
 import { allHosts, buildContext, buildGatewayConfig, gameHost, gameTarget, liveAnnouncement, venueInfo } from "./venue.js";
@@ -371,6 +372,15 @@ export function createApp(d: AppDeps) {
     roomOf,
     status: gameStatusOf,
     displays: async () => (await brokerCall("GET", "/displays")) as BrokerDisplay[],
+    show: (displayIds, content) => brokerCall("POST", "/show", { displayIds, content }),
+    idle: idleContent,
+    log: d.log,
+  });
+  // Box 0.33.1: a video left paused or stopped for two hours ends, and the TV goes to idle.
+  const videoWatch = new VideoWatch({
+    displays: async () => (await brokerCall("GET", "/displays")) as VideoDisplay[],
+    status: async (id) => (await brokerCall("GET", "/displays/" + encodeURIComponent(id) + "/video")) as { state: string; position?: number },
+    stop: (id) => brokerCall("POST", "/displays/" + encodeURIComponent(id) + "/video/control", { action: "stop" }),
     show: (displayIds, content) => brokerCall("POST", "/show", { displayIds, content }),
     idle: idleContent,
     log: d.log,
@@ -2869,6 +2879,7 @@ export function createApp(d: AppDeps) {
   });
 
   app.locals.tvWatch = tvWatch;
+  app.locals.videoWatch = videoWatch;
   app.locals.roomCache = roomCache;
   return app;
 }
