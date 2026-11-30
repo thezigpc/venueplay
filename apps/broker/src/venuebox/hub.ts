@@ -49,6 +49,8 @@ export interface HubDeps {
   /** The displays changed (device paired, screens plugged/unplugged, revoked): merge them. */
   /** Box 0.38.4: `devicePrefix`: also drop any other display of that device it no longer reports. */
   displaysChanged: (devices: DisplayDevice[], removedIds: string[], devicePrefix?: string) => Promise<void>;
+  /** Box 0.38.5: every display id with this prefix, remembered (absent) ones included. */
+  knownDisplays?: (prefix: string) => string[];
   /** A device (re)connected: put back what its screens were showing. */
   reconnected: (displayIds: string[]) => void;
   /** Box 0.36.0: the key for screen cookies (screenKey(brokerToken)); absent: no cookies. */
@@ -256,7 +258,8 @@ export class VenueboxHub implements DisplayDriver {
       s.ws.close(CLOSE.revoked, "revoked");
       this.sessions.delete(id);
     }
-    await this.d.displaysChanged([], device.screens.map((x) => displayId(id, x.id)));
+    // Removed from the box: every screen it ever reported goes, the remembered ones too.
+    await this.d.displaysChanged([], this.d.knownDisplays?.(displayId(id, "")) ?? device.screens.map((x) => displayId(id, x.id)));
     this.d.log.info("venuebox", "device revoked", { device: device.name });
     return true;
   }

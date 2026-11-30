@@ -15,6 +15,11 @@ export interface DisplayRecord extends DisplayDevice {
    * games' or integrations' TV lists. Its name, room, pairings and settings are kept.
    */
   ignored?: boolean;
+  /**
+   * Box 0.38.5, Venuebox screens: the device stopped reporting it (unplugged, TV off). Kept
+   * with all its settings but out of every list and target until the device reports it again.
+   */
+  absent?: boolean;
 }
 
 export interface DisplayView extends DisplayRecord {
@@ -52,7 +57,8 @@ export class DisplayRegistry {
 
   list(): DisplayRecord[] {
     // Box 0.30.1: a hidden driver's TVs (the virtual test TV while it's off) don't exist for anyone.
-    return this.store.get().displays.filter((d) => !this.drivers.get(d.driver)?.hidden?.());
+    // Box 0.38.5: and a Venuebox screen its device stopped reporting is remembered, not listed.
+    return this.store.get().displays.filter((d) => !d.absent && !this.drivers.get(d.driver)?.hidden?.());
   }
 
   get(id: string): DisplayRecord | undefined {
@@ -114,6 +120,7 @@ export class DisplayRegistry {
         const i = s.displays.findIndex((d) => d.id === dev.id);
         if (i >= 0) {
           s.displays[i] = { ...s.displays[i], ...dev, lastSeen: now };
+          delete s.displays[i].absent;
           continue;
         }
         const host = hostOf(dev.address);
@@ -315,25 +322,39 @@ export class DisplayRegistry {
 
   /** Drops displays that no longer exist (a revoked Venuebox device, unplugged screens). */
   /**
-   * Box 0.38.4: a Venuebox device's screens changed. One screen gone and one new = the same
-   * screen under a new id (Windows renumbers monitors after sleep or a dock change): the new
-   * one keeps the venue's name, group, touch and what it showed. Then the gone ones go, and
-   * with `devicePrefix` any other display of that device it no longer reports (0.38.3's leftovers).
+   * Box 0.38.4/0.38.5: a Venuebox device reported its screens (`devicePrefix` = its display ids'
+   * prefix). A screen it no longer reports is kept but `absent`: out of every list and target,
+   * with its name, group, touch, settings and content, until the device reports it again.
+   * Numeric ids (desktop app before 0.6.1: Windows' monitor numbers, which change) never come
+   * back, so they're dropped instead, and when exactly one screen is new, the most recently seen
+   * of them passes it its settings. Without a prefix (device removed): the ids are forgotten.
    */
   async syncScreens(found: DisplayDevice[], removedIds: string[], devicePrefix?: string): Promise<void> {
-    const removed = [...new Set([...removedIds, ...(devicePrefix ? this.list().filter((d) => d.id.startsWith(devicePrefix) && !found.some((f) => f.id === d.id)).map((d) => d.id) : [])])];
-    const fresh = found.filter((f) => !this.get(f.id));
-    const old = removed.length === 1 && fresh.length === 1 ? this.get(removed[0]) : undefined;
-    await this.merge(found);
-    if (old) {
-      const id = fresh[0].id;
-      await this.store.update((s) => {
-        s.displays = s.displays.map((d) =>
-          d.id === id ? { ...d, label: old.label, group: old.group, delivery: old.delivery, ...(old.touch ? { touch: true } : {}), ...(old.streamSettings ? { streamSettings: old.streamSettings } : {}), ...(old.content ? { content: old.content } : {}) } : d,
-        );
-      });
+    if (!devicePrefix) {
+      await this.merge(found);
+      return this.removeMany(removedIds);
     }
-    await this.removeMany(removed);
+    const all = this.store.get().displays.filter((d) => d.id.startsWith(devicePrefix));
+    const fresh = found.filter((f) => !all.some((d) => d.id === f.id));
+    const gone = all.filter((d) => !found.some((f) => f.id === d.id));
+    const numeric = (d: DisplayRecord) => /^\d+$/.test(d.id.slice(devicePrefix.length));
+    const drop = gone.filter(numeric);
+    const hide = gone.filter((d) => !numeric(d) && !d.absent);
+    const old = fresh.length === 1 ? [...drop].sort((a, b) => String(b.lastSeen ?? "").localeCompare(String(a.lastSeen ?? "")))[0] : undefined;
+    await this.merge(found);
+    await this.store.update((s) => {
+      s.displays = s.displays.map((d) => {
+        if (old && d.id === fresh[0].id) return { ...d, label: old.label, group: old.group, delivery: old.delivery, ...(old.touch ? { touch: true } : {}), ...(old.streamSettings ? { streamSettings: old.streamSettings } : {}), ...(old.content ? { content: old.content } : {}) };
+        if (hide.some((h) => h.id === d.id)) return { ...d, absent: true };
+        return d;
+      });
+    });
+    await this.removeMany(drop.map((d) => d.id));
+  }
+
+  /** Box 0.38.5: ids with this prefix, remembered (absent) screens included. */
+  knownIds(prefix: string): string[] {
+    return this.store.get().displays.filter((d) => d.id.startsWith(prefix)).map((d) => d.id);
   }
 
   async removeMany(ids: string[]): Promise<void> {

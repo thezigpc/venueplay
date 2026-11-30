@@ -361,6 +361,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     boxName: () => "Test box",
     screenKey: "screen-key",
     displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
+    knownDisplays: (prefix) => registry.knownIds(prefix),
     reconnected: (ids) => {
       for (const id of ids) {
         const d = registry.get(id);
@@ -462,7 +463,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     ws.send(JSON.stringify({ type: "screens", screens }));
     await next("welcome");
     assert.equal(registry.get(`venuebox:${paired.id}:2`), undefined, "the unplugged screen is gone");
-    assert.equal(registry.get(`venuebox:${paired.id}:stale`), undefined, "the leftover is gone");
+    assert.equal(registry.get(`venuebox:${paired.id}:stale`), undefined, "the leftover is out of the list");
     // Windows gave the same monitor a new id: one display, still named, touch and showing.
     assert.equal((await admin("PATCH", `/displays/${encodeURIComponent(displayId)}`, { label: "Counter" })).status, 200);
     const again = next("show");
@@ -473,6 +474,24 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     assert.deepEqual([moved?.label, moved?.touch, moved?.content?.kind], ["Counter", true, "url"]);
     assert.deepEqual([((await again) as { screen?: string }).screen, (await again as { touch?: boolean }).touch], ["77", true], "the page comes back on it");
 
+    // Box 0.38.5: a screen with a stable id (desktop 0.6.1+) that goes away (TV off, unplugged)
+    // is remembered, not listed, and comes back with its name.
+    const tv = { id: "x-1a2b3c4d", name: "TCL", w: 1920, h: 1080 };
+    const tvId = `venuebox:${paired.id}:${tv.id}`;
+    ws.send(JSON.stringify({ type: "screens", screens: [{ ...screens[0], id: "77" }, tv] }));
+    await next("welcome");
+    assert.equal((await admin("PATCH", `/displays/${encodeURIComponent(tvId)}`, { label: "Patio TV" })).status, 200);
+    ws.send(JSON.stringify({ type: "screens", screens: [{ ...screens[0], id: "77" }] }));
+    await next("welcome");
+    assert.equal(registry.get(tvId), undefined, "off: not a TV anyone sees");
+    assert.ok(!((await (await admin("GET", "/displays?all=1")).json()) as { id: string }[]).some((d) => d.id === tvId));
+    assert.ok(registry.knownIds(`venuebox:${paired.id}:`).includes(tvId), "but remembered");
+    ws.send(JSON.stringify({ type: "screens", screens: [{ ...screens[0], id: "77" }, tv] }));
+    await next("welcome");
+    assert.equal(registry.get(tvId)?.label, "Patio TV", "back on: same name");
+    ws.send(JSON.stringify({ type: "screens", screens: [{ ...screens[0], id: "77" }] }));
+    await next("welcome");
+
     // Revoked: told, disconnected, its displays gone, and its token no longer works.
     const closed = new Promise<number>((r) => ws.on("close", (code) => r(code)));
     assert.equal((await admin("DELETE", `/venuebox/devices/${paired.id}`)).status, 200);
@@ -480,6 +499,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     assert.equal(registry.get(displayId), undefined);
     assert.equal(registry.get(`venuebox:${paired.id}:2`), undefined);
     assert.equal(registry.get(`venuebox:${paired.id}:77`), undefined);
+    assert.deepEqual(registry.knownIds(`venuebox:${paired.id}:`), [], "removing the device forgets its remembered screens too");
   } finally {
     hub.close();
     server.close();

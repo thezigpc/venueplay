@@ -91,8 +91,13 @@ Client → box:
 - `hello { token, platform, model, appVersion, screens: [{ id, name, w, h, hz }], deliveries: [...] }`
   (one screen for TVs and phones; one per output on a desktop client)
 - `screens [...]`: a monitor/TV was plugged in or unplugged, or a screen's mode changed (any
-  client; keep the same screen id for a mode change); the box adds the new displays, marks
-  missing ones offline and answers with a fresh `welcome`. `w`/`h` are the panel's physical
+  client; keep the same screen id for a mode change); the box adds the new displays and
+  answers with a fresh `welcome`. Box 0.38.5: a screen missing from the list is remembered,
+  not listed (no TV on the TVs page, no casting) with its name, room, touch and content until
+  the device reports the same id again, so **screen ids must be stable** (desktop 0.6.1:
+  `main`, `internal`, `x-<hash of the monitor's EDID name>`). Purely numeric ids (older
+  desktop apps: Windows' monitor numbers) are dropped instead, and their settings move to the
+  one new screen. A device that's offline (asleep, off) keeps its screens, shown offline. `w`/`h` are the panel's physical
   pixels (a label on the TVs page only; pages stay 1920x1080 CSS)
 - `state { screen, showing, playing | buffering | error, detail }` (feeds the TVs page and
   the startup rules' "online" check)

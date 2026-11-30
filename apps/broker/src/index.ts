@@ -127,6 +127,7 @@ const venuebox = process.env.VENUEBOX !== "off"
       log,
       boxName: () => boxName.get(),
       displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
+      knownDisplays: (prefix) => registry.knownIds(prefix),
       screenKey: screenKey(token),
       reconnected: (ids) => {
         for (const id of ids) {
