@@ -716,6 +716,20 @@ function VenueboxCard({ reload }: { reload: () => unknown }) {
             </small>
           </div>
           <div className="buttons">
+            {/* Box 0.39.0: Wake-on-LAN (the PC needs it switched on in its network adapter and BIOS). */}
+            {!dv.online && (dv.wake ?? 0) > 0 && (
+              <button
+                title="Sends a Wake-on-LAN packet to every network adapter it reported. Works on PCs plugged in by cable, with Wake on LAN switched on."
+                onClick={() =>
+                  void api.wakeVenuebox(dv.id).then(
+                    () => setMsg(`Wake sent to ${dv.name}. It shows up as online within a minute if it woke.`),
+                    (e: unknown) => setMsg(String((e as Error).message ?? e)),
+                  )
+                }
+              >
+                Wake
+              </button>
+            )}
             <button
               onClick={() => {
                 const n = window.prompt("Name for this device", dv.name);

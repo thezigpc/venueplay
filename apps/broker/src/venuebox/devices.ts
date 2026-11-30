@@ -15,6 +15,8 @@ export interface Device {
   screens: Screen[];
   pairedAt: string;
   lastSeen?: string;
+  /** Box 0.39.0: Wake-on-LAN MACs from its last hello. */
+  wake?: { macs: string[] };
 }
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -48,7 +50,7 @@ export class DeviceStore {
     return { device, token };
   }
 
-  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen">>): Promise<Device | undefined> {
+  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen" | "wake">>): Promise<Device | undefined> {
     let out: Device | undefined;
     await this.store.update((s) => {
       s.devices = s.devices.map((d) => (d.id === id ? (out = { ...d, ...patch }) : d));

@@ -88,6 +88,13 @@ export interface HelloMsg {
   /** Box 0.28.0: present when the client plays video links itself. */
   video?: VideoCaps;
   /**
+   * Box 0.39.0: Wake-on-LAN. The MACs of the device's physical adapters (wired and Wi-Fi, not
+   * virtual), lower-case "aa:bb:cc:dd:ee:ff", at most 8; remembered across runs so an Ethernet
+   * port that's unplugged today is still listed. The box keeps the last list and sends the
+   * magic packet to all of them when staff press Wake. Leave it out on devices that can't wake.
+   */
+  wake?: { macs: string[] };
+  /**
    * Box 0.29.0: remote keys the client takes as "key" messages (the admin's remote for this
    * screen), from: Up Down Left Right Select Back Home Play Rev Fwd VolumeUp VolumeDown
    * VolumeMute. Play, Rev, Fwd and Back need no declaring while a video plays: the box turns

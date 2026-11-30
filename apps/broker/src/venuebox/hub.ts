@@ -8,6 +8,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DisplayContent, type DisplayDevice, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../types.js";
 import { type Device, type DeviceStore, type Pairings } from "./devices.js";
 import { screenCookieParams } from "../screenCookie.js";
+import { checkWakeMacs, sendWake } from "./wake.js";
 import { checkKeys, checkRemoteAsk, checkScreens, checkVideoCaps, CLIENT_PROTOCOL, CLOSE, type BoxMsg, type ClientMsg, type Delivery, type Screen, type ScreenCookie, type VideoCaps, type VideoMsg, type VideoReplyMsg, type VideoState } from "./protocol.js";
 
 /** Box 0.28.0: how long a client gets to accept a video op (play: until its player is loading). */
@@ -49,6 +50,8 @@ export interface HubDeps {
   /** The displays changed (device paired, screens plugged/unplugged, revoked): merge them. */
   /** Box 0.38.4: `devicePrefix`: also drop any other display of that device it no longer reports. */
   displaysChanged: (devices: DisplayDevice[], removedIds: string[], devicePrefix?: string) => Promise<void>;
+  /** Box 0.39.0: tests replace the UDP sender. */
+  sendWake?: (macs: string[]) => Promise<number>;
   /** Box 0.38.5: every display id with this prefix, remembered (absent) ones included. */
   knownDisplays?: (prefix: string) => string[];
   /** A device (re)connected: put back what its screens were showing. */
@@ -174,7 +177,8 @@ export class VenueboxHub implements DisplayDriver {
     if (old) old.ws.close(CLOSE.replaced, "connected again elsewhere");
     this.sessions.set(s.device.id, s);
     const prev = s.device.screens;
-    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion })) ?? s.device;
+    const macs = checkWakeMacs(hello.wake);
+    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion, ...(macs ? { wake: macs.length ? { macs } : undefined } : {}) })) ?? s.device;
     s.device = device;
     this.welcome(s);
     this.d.log.info("venuebox", "device connected", { device: device.name, platform: hello.platform, screens: s.screens.length, from: req.socket.remoteAddress });
@@ -274,9 +278,23 @@ export class VenueboxHub implements DisplayDriver {
     return d;
   }
 
+  /**
+   * Box 0.39.0: Wake-on-LAN: the magic packet to every MAC the device reported, broadcast on
+   * the box's LANs. Undefined: no such device; 0 macs: it never reported any.
+   */
+  async wake(id: string): Promise<{ macs: number; sent: number } | undefined> {
+    const device = this.d.devices.get(id);
+    if (!device) return undefined;
+    const macs = device.wake?.macs ?? [];
+    const sent = macs.length ? await (this.d.sendWake ?? sendWake)(macs) : 0;
+    this.d.log.info("venuebox", "wake sent", { device: device.name, macs: macs.length, packets: sent });
+    return { macs: macs.length, sent };
+  }
+
   devicesView() {
     return {
-      devices: this.d.devices.list().map(({ tokenHash: _t, ...d }) => ({ ...d, online: this.sessions.has(d.id) })),
+      // Box 0.39.0: `wake` is how many MACs it can be woken on (the MACs stay in the broker).
+      devices: this.d.devices.list().map(({ tokenHash: _t, wake, ...d }) => ({ ...d, online: this.sessions.has(d.id), wake: wake?.macs.length ?? 0 })),
       pending: this.d.pairings.list(),
     };
   }

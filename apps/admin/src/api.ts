@@ -171,6 +171,8 @@ export interface VenueboxDevice {
   pairedAt: string;
   lastSeen?: string;
   online: boolean;
+  /** Box 0.39.0: how many network adapters it can be woken on (Wake-on-LAN). */
+  wake?: number;
 }
 export interface MediaItem {
   id: string;
@@ -462,6 +464,7 @@ export const api = {
   pairVenuebox: (code: string, name?: string) => call<VenueboxDevice>("POST", "/broker/venuebox/pair", { code, name: name || undefined }),
   renameVenuebox: (id: string, name: string) => call<VenueboxDevice>("PATCH", `/broker/venuebox/devices/${encodeURIComponent(id)}`, { name }),
   revokeVenuebox: (id: string) => call("DELETE", `/broker/venuebox/devices/${encodeURIComponent(id)}`),
+  wakeVenuebox: (id: string) => call<{ ok: true; macs: number; sent: number }>("POST", `/broker/venuebox/devices/${encodeURIComponent(id)}/wake`),
   identify: (displayId: string) => call("POST", `/broker/displays/${encodeURIComponent(displayId)}/identify`),
   /** Stub: Tailscale from the venue's side (planned). */
   tailscale: () => call<{ built: boolean }>("GET", "/tailscale"),

@@ -354,6 +354,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
   const dir = mkdtempSync(path.join(tmpdir(), "bg-vb-"));
   const drivers = new Map();
   const registry = new DisplayRegistry(new JsonStore<{ displays: DisplayRecord[] }>(path.join(dir, "displays.json"), { displays: [] }), drivers);
+  const woke: string[] = [];
   const hub = new VenueboxHub({
     devices: new DeviceStore(new JsonStore(path.join(dir, "devices.json"), { devices: [] })),
     pairings: new Pairings(),
@@ -362,6 +363,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     screenKey: "screen-key",
     displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
     knownDisplays: (prefix) => registry.knownIds(prefix),
+    sendWake: async (macs) => (woke.push(...macs), macs.length),
     reconnected: (ids) => {
       for (const id of ids) {
         const d = registry.get(id);
@@ -416,8 +418,13 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
         ws.on("message", on);
       });
     await new Promise((r) => ws.on("open", r));
-    ws.send(JSON.stringify({ type: "hello", v: 1, token: approved.token, platform: "windows", appVersion: "0.1.0", screens, deliveries: ["native-url"] }));
+    ws.send(JSON.stringify({ type: "hello", v: 1, token: approved.token, platform: "windows", appVersion: "0.1.0", screens, deliveries: ["native-url"], wake: { macs: ["AA-BB-CC-DD-EE-01", "00:00:00:00:00:00", "aa:bb:cc:dd:ee:02", "nope"] } }));
     const welcome = await next("welcome");
+    // Box 0.39.0: Wake-on-LAN: the MACs are kept (cleaned); the admin sees only how many.
+    assert.equal(((await (await admin("GET", "/venuebox")).json()) as { devices: { wake: number }[] }).devices[0].wake, 2);
+    assert.deepEqual(await (await admin("POST", `/venuebox/devices/${paired.id}/wake`)).json(), { ok: true, macs: 2, sent: 2 });
+    assert.deepEqual(woke, ["aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02"]);
+    assert.equal((await admin("POST", "/venuebox/devices/nope/wake")).status, 404);
     assert.equal(welcome.name, "Patio PC");
     assert.equal(((await hub.health(registry.get(displayId)!)) as { online: boolean }).online, true);
 
@@ -659,4 +666,22 @@ test("ignored TVs (box 0.15.2): left out, never contacted, refused for casting; 
   assert.ok(registry.list().every((d) => !d.content));
   await registry.resume();
   assert.equal(mock.shown.size, 0);
+});
+
+test("box 0.39.0: Wake-on-LAN packet, MAC cleanup and broadcast targets", async () => {
+  const { magicPacket, checkWakeMacs, broadcastTargets } = await import("./venuebox/wake.js");
+  const pkt = magicPacket("aa:bb:cc:dd:ee:ff");
+  assert.equal(pkt.length, 102);
+  assert.deepEqual([...pkt.subarray(0, 6)], [255, 255, 255, 255, 255, 255]);
+  assert.deepEqual([...pkt.subarray(96)], [0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff]);
+  assert.equal(checkWakeMacs(undefined), undefined);
+  assert.deepEqual(checkWakeMacs({ macs: ["01:00:5e:00:00:01", "FF:FF:FF:FF:FF:FF", "a4:bb:6d:12:34:56", "A4:BB:6D:12:34:56"] }), ["a4:bb:6d:12:34:56"], "multicast, broadcast and repeats left out");
+  assert.equal(checkWakeMacs({ macs: Array.from({ length: 12 }, (_, i) => `02:00:00:00:00:${String(i).padStart(2, "0")}`) })!.length, 8);
+  const ifaces = {
+    lo: [{ address: "127.0.0.1", netmask: "255.0.0.0", family: "IPv4", internal: true }],
+    wlo1: [{ address: "192.168.50.127", netmask: "255.255.255.0", family: "IPv4", internal: false }],
+    docker0: [{ address: "172.17.0.1", netmask: "255.255.0.0", family: "IPv4", internal: false }],
+    eno2: [{ address: "10.1.2.3", netmask: "255.255.252.0", family: "IPv4", internal: false }],
+  } as never;
+  assert.deepEqual(broadcastTargets(ifaces), ["255.255.255.255", "192.168.50.255", "10.1.3.255"]);
 });

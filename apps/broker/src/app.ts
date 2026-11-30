@@ -255,6 +255,16 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       res.json(dev);
     }),
   );
+  /** Box 0.39.0: Wake-on-LAN to every MAC the device reported. */
+  app.post(
+    "/venuebox/devices/:id/wake",
+    h(async (req, res) => {
+      const r = await hub().wake(req.params.id);
+      if (!r) return void res.status(404).json({ error: "no such device" });
+      if (!r.macs) return void res.status(400).json({ error: "This device hasn't told the box how to wake it: connect it once with a Venuebox desktop app that supports waking." });
+      res.json({ ok: true, ...r });
+    }),
+  );
   app.delete(
     "/venuebox/devices/:id",
     h(async (req, res) => {

@@ -90,6 +90,14 @@ Box → client:
 Client → box:
 - `hello { token, platform, model, appVersion, screens: [{ id, name, w, h, hz }], deliveries: [...] }`
   (one screen for TVs and phones; one per output on a desktop client)
+  - Box 0.39.0, `wake?: { macs: string[] }` (PCs and laptops): Wake-on-LAN. Every physical
+    adapter's MAC (wired and Wi-Fi, not virtual ones: Hyper-V, VMware, VirtualBox, VPNs; not
+    all-zero), lower-case `aa:bb:cc:dd:ee:ff`, at most 8, remembered across runs (an Ethernet
+    port unplugged today still counts). The box keeps the last list per device; the TVs page's
+    **Wake** button (offline devices) sends the magic packet to all of them on every LAN the
+    box is on (255.255.255.255 and each subnet broadcast, ports 9 and 7, three times). Older
+    boxes ignore the field. The PC needs Wake on Magic Packet in its adapter and BIOS (and
+    Windows Fast startup off to wake from shut down); over Wi-Fi it rarely works.
 - `screens [...]`: a monitor/TV was plugged in or unplugged, or a screen's mode changed (any
   client; keep the same screen id for a mode change); the box adds the new displays and
   answers with a fresh `welcome`. Box 0.38.5: a screen missing from the list is remembered,
