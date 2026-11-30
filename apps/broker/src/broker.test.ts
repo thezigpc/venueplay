@@ -360,10 +360,7 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     log: createLogger("test", "error"),
     boxName: () => "Test box",
     screenKey: "screen-key",
-    displaysChanged: async (found, removed) => {
-      await registry.merge(found);
-      await registry.removeMany(removed);
-    },
+    displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
     reconnected: (ids) => {
       for (const id of ids) {
         const d = registry.get(id);
@@ -459,12 +456,30 @@ test("venuebox: pair by code, connect, get shows per screen, hotplug, preview, r
     assert.ok(registry.get(`venuebox:${paired.id}:2`), "the new screen is a display");
     assert.equal(((await (await admin("GET", "/venuebox")).json()) as { devices: { online: boolean; screens: unknown[] }[] }).devices[0].screens.length, 2);
 
+    // Box 0.38.4: unplugged again: that display goes (0.38.3 kept it forever), and so does a
+    // leftover from 0.38.3 the device no longer reports.
+    await registry.merge([{ ...registry.get(displayId)!, id: `venuebox:${paired.id}:stale` }]);
+    ws.send(JSON.stringify({ type: "screens", screens }));
+    await next("welcome");
+    assert.equal(registry.get(`venuebox:${paired.id}:2`), undefined, "the unplugged screen is gone");
+    assert.equal(registry.get(`venuebox:${paired.id}:stale`), undefined, "the leftover is gone");
+    // Windows gave the same monitor a new id: one display, still named, touch and showing.
+    assert.equal((await admin("PATCH", `/displays/${encodeURIComponent(displayId)}`, { label: "Counter" })).status, 200);
+    const again = next("show");
+    ws.send(JSON.stringify({ type: "screens", screens: [{ ...screens[0], id: "77" }] }));
+    await next("welcome");
+    const moved = registry.get(`venuebox:${paired.id}:77`);
+    assert.equal(registry.get(displayId), undefined, "no second copy of the laptop");
+    assert.deepEqual([moved?.label, moved?.touch, moved?.content?.kind], ["Counter", true, "url"]);
+    assert.deepEqual([((await again) as { screen?: string }).screen, (await again as { touch?: boolean }).touch], ["77", true], "the page comes back on it");
+
     // Revoked: told, disconnected, its displays gone, and its token no longer works.
     const closed = new Promise<number>((r) => ws.on("close", (code) => r(code)));
     assert.equal((await admin("DELETE", `/venuebox/devices/${paired.id}`)).status, 200);
     assert.equal(await closed, 4403);
     assert.equal(registry.get(displayId), undefined);
     assert.equal(registry.get(`venuebox:${paired.id}:2`), undefined);
+    assert.equal(registry.get(`venuebox:${paired.id}:77`), undefined);
   } finally {
     hub.close();
     server.close();

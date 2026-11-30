@@ -47,7 +47,8 @@ export interface HubDeps {
   log: Logger;
   boxName: () => string;
   /** The displays changed (device paired, screens plugged/unplugged, revoked): merge them. */
-  displaysChanged: (devices: DisplayDevice[], removedIds: string[]) => Promise<void>;
+  /** Box 0.38.4: `devicePrefix`: also drop any other display of that device it no longer reports. */
+  displaysChanged: (devices: DisplayDevice[], removedIds: string[], devicePrefix?: string) => Promise<void>;
   /** A device (re)connected: put back what its screens were showing. */
   reconnected: (displayIds: string[]) => void;
   /** Box 0.36.0: the key for screen cookies (screenKey(brokerToken)); absent: no cookies. */
@@ -170,11 +171,12 @@ export class VenueboxHub implements DisplayDriver {
     const old = this.sessions.get(s.device.id);
     if (old) old.ws.close(CLOSE.replaced, "connected again elsewhere");
     this.sessions.set(s.device.id, s);
+    const prev = s.device.screens;
     const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion })) ?? s.device;
     s.device = device;
     this.welcome(s);
     this.d.log.info("venuebox", "device connected", { device: device.name, platform: hello.platform, screens: s.screens.length, from: req.socket.remoteAddress });
-    await this.syncDisplays(device, s.screens);
+    await this.syncDisplays(device, s.screens, prev);
     this.d.reconnected(s.screens.map((x) => displayId(device.id, x.id)));
   }
 
@@ -188,12 +190,13 @@ export class VenueboxHub implements DisplayDriver {
     } else if (msg.type === "screens") {
       const screens = checkScreens(msg.screens);
       if (!screens) return;
-      const before = new Set(s.screens.map((x) => x.id));
+      const prev = s.screens;
+      const before = new Set(prev.map((x) => x.id));
       s.screens = screens;
       void this.d.devices.update(s.device.id, { screens }).then(async (d) => {
         if (d) s.device = d;
         this.welcome(s);
-        await this.syncDisplays(s.device, screens);
+        await this.syncDisplays(s.device, screens, prev);
         // New screens: put back what they showed before (if they were ever paired).
         this.d.reconnected(screens.filter((x) => !before.has(x.id)).map((x) => displayId(s.device.id, x.id)));
       });
@@ -287,11 +290,16 @@ export class VenueboxHub implements DisplayDriver {
     return d.screens.length > 1 || screen.name !== screen.id ? `${d.name} · ${screen.name}` : d.name;
   }
 
-  private async syncDisplays(device: Device, screens: Screen[]) {
-    const all = this.d.devices.get(device.id)?.screens ?? screens;
+  /**
+   * Box 0.38.4: `prev` is what the device reported before (0.38.3 and older compared with the
+   * list already saved, so a screen the device stopped reporting was never dropped and a
+   * Windows monitor that got a new id showed up as a second screen).
+   */
+  private async syncDisplays(device: Device, screens: Screen[], prev: Screen[] = []) {
     await this.d.displaysChanged(
       screens.map((x) => this.toDisplay(device, x)),
-      all.filter((x) => !screens.some((y) => y.id === x.id)).map((x) => displayId(device.id, x.id)),
+      prev.filter((x) => !screens.some((y) => y.id === x.id)).map((x) => displayId(device.id, x.id)),
+      displayId(device.id, ""),
     );
   }
 

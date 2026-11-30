@@ -126,10 +126,7 @@ const venuebox = process.env.VENUEBOX !== "off"
       pairings: new Pairings(),
       log,
       boxName: () => boxName.get(),
-      displaysChanged: async (found, removed) => {
-        await registry.merge(found);
-        await registry.removeMany(removed);
-      },
+      displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
       screenKey: screenKey(token),
       reconnected: (ids) => {
         for (const id of ids) {

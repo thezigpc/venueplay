@@ -314,6 +314,28 @@ export class DisplayRegistry {
   }
 
   /** Drops displays that no longer exist (a revoked Venuebox device, unplugged screens). */
+  /**
+   * Box 0.38.4: a Venuebox device's screens changed. One screen gone and one new = the same
+   * screen under a new id (Windows renumbers monitors after sleep or a dock change): the new
+   * one keeps the venue's name, group, touch and what it showed. Then the gone ones go, and
+   * with `devicePrefix` any other display of that device it no longer reports (0.38.3's leftovers).
+   */
+  async syncScreens(found: DisplayDevice[], removedIds: string[], devicePrefix?: string): Promise<void> {
+    const removed = [...new Set([...removedIds, ...(devicePrefix ? this.list().filter((d) => d.id.startsWith(devicePrefix) && !found.some((f) => f.id === d.id)).map((d) => d.id) : [])])];
+    const fresh = found.filter((f) => !this.get(f.id));
+    const old = removed.length === 1 && fresh.length === 1 ? this.get(removed[0]) : undefined;
+    await this.merge(found);
+    if (old) {
+      const id = fresh[0].id;
+      await this.store.update((s) => {
+        s.displays = s.displays.map((d) =>
+          d.id === id ? { ...d, label: old.label, group: old.group, delivery: old.delivery, ...(old.touch ? { touch: true } : {}), ...(old.streamSettings ? { streamSettings: old.streamSettings } : {}), ...(old.content ? { content: old.content } : {}) } : d,
+        );
+      });
+    }
+    await this.removeMany(removed);
+  }
+
   async removeMany(ids: string[]): Promise<void> {
     if (!ids.length) return;
     const gone = new Set(ids);
