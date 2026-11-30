@@ -2687,7 +2687,9 @@ export function createApp(d: AppDeps) {
         if (v.touch) {
           const ids = "displayIds" in target ? target.displayIds : undefined;
           if (!ids) throw new HttpError(400, `${v.name} only goes on touch screens: pick the screens one by one`);
-          const all = ((await brokerCall("GET", "/displays?all=1")) as { displays?: { id: string; touch?: boolean; name: string; label?: string }[] }).displays ?? [];
+          // Box 0.38.3: the broker answers a plain list (0.38.0 read `.displays`, so every screen looked non-touch).
+          const got = (await brokerCall("GET", "/displays?all=1")) as { id: string; touch?: boolean }[] | { displays?: { id: string; touch?: boolean }[] };
+          const all = (Array.isArray(got) ? got : got.displays) ?? [];
           const notTouch = ids.map((id) => all.find((x) => x.id === id)).filter((x) => !x?.touch);
           if (notTouch.length) throw new HttpError(400, `${v.name} only goes on touch screens (switch Touch on under the TV's Setup first)`);
         }

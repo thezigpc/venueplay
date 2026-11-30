@@ -1072,3 +1072,25 @@ test("0.17.0 video links: video.play apps only; forwarded to the broker; the lin
     b.close();
   }
 });
+
+test("box 0.38.3: a touch-only app view goes on a screen whose Touch is on", async () => {
+  const list = [
+    { id: "kiosk1", name: "Counter", touch: true },
+    { id: "tv9", name: "Bar" },
+  ];
+  const b = await boot((url) => (url === "http://broker/displays?all=1" ? reply(list) : undefined));
+  try {
+    const checkin = { ...bingo, id: "checkin", name: "Check-in", kind: "app", image: "ghcr.io/acme/checkin:1.0.0", sdk: { version: "0.27.0", level: 2 }, routes: { player: "/" }, views: [{ id: "counter", name: "Counter (staff)", path: "/counter", touch: true, staff: true }] };
+    const inst = await b.json("POST", "/api/games/install", { manifest: checkin, devTarget: "http://checkin" }, b.authed);
+    assert.equal(inst.status, 200, await inst.clone().text());
+    await b.json("PATCH", "/api/games/checkin", { enabled: true }, b.authed);
+    const no = await b.json("POST", "/api/cast/page", { page: "view", gameId: "checkin", view: "counter", displayIds: ["tv9"] }, b.authed);
+    assert.equal(no.status, 400);
+    assert.match(((await no.json()) as { error: string }).error, /touch screens/);
+    const yes = await b.json("POST", "/api/cast/page", { page: "view", gameId: "checkin", view: "counter", displayIds: ["kiosk1"] }, b.authed);
+    const body = (await yes.json()) as { error?: string };
+    assert.doesNotMatch(String(body.error ?? ""), /touch/, "Touch on: not refused as a non-touch screen");
+  } finally {
+    b.close();
+  }
+});
