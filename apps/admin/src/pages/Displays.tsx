@@ -409,6 +409,8 @@ function TvPanel({
         <div className="tv-panel-body">
           <p className={now.warn ? "warn" : "muted"}>
             On now: <b>{now.text}</b>
+            {/* Box 0.39.2: the app's status line (a Venuebox PC's "Volume 40%"). */}
+            {stream?.detail ? <span> · {stream.detail}</span> : null}
           </p>
           <Remote d={d} keys={d.capabilities!.remoteKeys!} embedded />
         </div>
