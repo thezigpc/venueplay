@@ -262,7 +262,7 @@ const PANEL_TABS = [
   { id: "setup", label: "Setup" },
 ] as const;
 
-/** Everything for one TV, in tabs: control (what it shows, its buttons, its remote), its apps, its setup.
+/** Everything for one TV, in tabs: control (what it shows, its buttons), its remote, its apps, its setup.
  *  Beside a compact TV list in landscape; a sheet over the TV wall in portrait. */
 function TvPanel({
   d,
@@ -303,7 +303,7 @@ function TvPanel({
   const hasRemote = (d.capabilities?.remoteKeys?.length ?? 0) > 0;
   const hasApps = Boolean(d.capabilities?.apps);
   const phone = usePhone();
-  const tabs = PANEL_TABS.filter((t) => (t.id === "apps" ? hasApps : t.id === "remote" ? phone && hasRemote : true));
+  const tabs = PANEL_TABS.filter((t) => (t.id === "apps" ? hasApps : t.id === "remote" ? hasRemote : true));
   const active = tabs.find((t) => t.id === tab)?.id ?? "control";
   const keepTab = active === "control" ? undefined : active;
   const now = describeTv(d, media);
@@ -401,15 +401,11 @@ function TvPanel({
             </p>
           )}
         </div>
-        {hasRemote && !phone && (
-          <div className="tv-panel-body tv-control-remote">
-            <Remote d={d} keys={d.capabilities!.remoteKeys!} embedded />
-          </div>
-        )}
         </div>
       )}
 
-      {active === "remote" && phone && hasRemote && (
+      {/* Box 0.39.1: the remote is its own tab everywhere (it was under the controls on wide screens). */}
+      {active === "remote" && hasRemote && (
         <div className="tv-panel-body">
           <p className={now.warn ? "warn" : "muted"}>
             On now: <b>{now.text}</b>
