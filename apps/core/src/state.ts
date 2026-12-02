@@ -89,6 +89,10 @@ export interface InstalledGame {
   membersApproved?: boolean;
   /** Box 0.37.0: the venue lets this app award points (its manifest asks: members.points). */
   pointsApproved?: boolean;
+  /** Box 0.40.0: the venue lets this app hear the box's microphone input (its manifest asks: audio.listen). */
+  listenApproved?: boolean;
+  /** Box 0.40.0: the venue lets this app show captions on the TVs (its manifest asks: captions.show). */
+  captionsApproved?: boolean;
   /**
    * Box 0.33.0: the venue's choice for "only at the venue". Absent: what the manifest says
    * (onSite). false lifts a manifest's onSite; true adds it to an app that didn't ask.

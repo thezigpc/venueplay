@@ -1,3 +1,4 @@
+import type { CaptionFrame } from "@bargames/sdk";
 // The broker side of Venuebox clients: the pairing HTTP endpoints, the WebSocket control
 // channel, and a DisplayDriver ("venuebox") so each paired screen is a display like a Roku.
 
@@ -38,6 +39,8 @@ interface Session {
   videoState: Map<string, VideoSeen>;
   /** Box 0.29.0: remote keys it takes, and what was asked on the device for the app to do. */
   keys: string[];
+  /** Box 0.40.0: it draws "caption" messages (hello.captions). */
+  captions: boolean;
   remote: Map<string, VideoRemote[]>;
   replies: Map<string, (r: VideoReplyMsg | undefined) => void>;
 }
@@ -154,7 +157,7 @@ export class VenueboxHub implements DisplayDriver {
         if (!device) return fail(CLOSE.badToken, { type: "error", code: "bad-token", message: "not paired with this box (or revoked): pair again" });
         const screens = checkScreens(msg.screens) ?? device.screens;
         const deliveries = (Array.isArray(msg.deliveries) ? msg.deliveries : ["native-url"]).filter((x): x is Delivery => x === "native-url" || x === "hls");
-        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map() };
+        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true };
         void this.connected(session, msg, req);
         return;
       }
@@ -537,6 +540,15 @@ export class VenueboxHub implements DisplayDriver {
       s.remote.delete(screen.id);
     }
     return out;
+  }
+
+  /** Box 0.40.0: sends a caption frame to the screen's app, which draws it (hello.captions). */
+  async caption(device: DisplayDevice, frame: CaptionFrame): Promise<string | undefined> {
+    const { s, screen } = this.find(device);
+    if (!s || !screen) return "offline";
+    if (!s.captions) return "client too old";
+    this.post(s, { type: "caption", screen: screen.id, lines: frame.lines, ...(frame.partial ? { partial: frame.partial } : {}), ...(frame.clear ? { clear: true } : {}) });
+    return undefined;
   }
 
   /** Asks the device for a JPEG of the screen (3 s timeout). */

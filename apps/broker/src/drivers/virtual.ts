@@ -159,6 +159,15 @@ export class VirtualScreenDriver implements DisplayDriver {
     return this.active() ? { online: true, powerMode: "PowerOn" } : { online: false, detail: "The virtual TV is off." };
   }
 
+  /** Box 0.40.0: captions on the virtual TV's page (not over its pretend video). */
+  async caption(_device: DisplayDevice, _frame: unknown, script: string): Promise<string | undefined> {
+    const p = this.pages.get("tv");
+    if (!this.active() || !p || !this.shown || this.shown.kind === "off") return "off";
+    if (this.video) return "video playing";
+    const ok = await this.send("Runtime.evaluate", { expression: script }, p.sessionId).then(() => true, () => false);
+    return ok ? undefined : "page not ready";
+  }
+
   async preview(): Promise<Buffer | undefined> {
     return this.pages.has("tv") ? this.screenshot("tv") : undefined;
   }

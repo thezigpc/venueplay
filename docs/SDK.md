@@ -59,6 +59,16 @@ its own audio on the box's speakers. These are the box's jack or HDMI, Bluetooth
 and AirPlay TVs, which the venue sets up under Settings → Connected devices. Use
 `bg.audio` (or `@bargames/sdk/audio`) and `bg.fromBox(req)`. Guide: [AUDIO.md](AUDIO.md).
 
+**Microphone and captions (SDK 0.28.0, box 0.40.0):** `"audio": { "listen": true }` lets an
+app hear the box's microphone input (a USB audio card or mic the venue plugs in) through
+`bg.audio.inputs()` / `bg.audio.listen()`: raw 16-bit PCM, never recorded by the box.
+`"captions": { "show": true }` lets it put live captions on the venue's TVs with
+`bg.captions.show({ text, final, tvs? })`; the box draws a caption bar over its TVs.
+The venue allows both per app under Settings → Connected devices. Games that place
+captions themselves declare `"captions": { "place": true }` and call `watchCaptions(fn)`
+(client) on their TV page; the box then leaves its bar off that page. Guide:
+[AUDIO.md](AUDIO.md) "Microphone input and captions".
+
 **Video on TVs (SDK 0.17.0, box 0.27.0):** `"video": { "play": true }` lets an app hand a
 venue TV a video link that the TV plays itself, streaming straight from the link's server
 (a media server such as Jellyfin). The box never carries the video:

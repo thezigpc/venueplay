@@ -9,6 +9,7 @@ import type { VizioDriver } from "./drivers/vizio/index.js";
 import type { AppleTvDriver } from "./drivers/appletv/index.js";
 import type { VenueboxHub } from "./venuebox/hub.js";
 import { mountAudio, type BoxAudio } from "./audio/index.js";
+import { BoxCaptions } from "./captions.js";
 import type { DisplayRegistry } from "./registry.js";
 import { checkStreamSettings, checkVideo, checkVideoAction, type DeliveryMethod, type DisplayContent, type StreamSettings } from "./types.js";
 
@@ -22,7 +23,7 @@ const BACKUP_FILE = /^[a-z0-9-]+\.json$/;
 const httpErr = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Broker API. Only core calls it (bearer token); it never faces players. */
-export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; audio?: BoxAudio; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
+export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; audio?: BoxAudio; captions?: BoxCaptions; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
   const app = express();
   app.disable("x-powered-by");
   // Settings restores (box 0.16.0) carry every TV pairing file; everything else is small.
@@ -525,6 +526,28 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
 
   // Sound outputs, Bluetooth speakers and playback (Settings → Connected devices; apps' bg.audio).
   mountAudio(app, d.audio);
+
+  // Box 0.40.0: live captions (core: apps' bg.captions). The text is never logged.
+  const captions = d.captions ?? new BoxCaptions((frame, script, tvs) => d.registry.caption(frame, script, tvs));
+  const tvList = (v: unknown): string[] | undefined | false => (v === undefined ? undefined : Array.isArray(v) && v.length <= 100 && v.every((t) => typeof t === "string") ? (v as string[]) : false);
+  app.post(
+    "/captions",
+    h(async (req, res) => {
+      const b = req.body ?? {};
+      const tvs = tvList(b.tvs);
+      if (tvs === false) return void res.status(400).json({ error: "tvs: a list of TV ids" });
+      if (typeof b.text !== "string" || typeof b.final !== "boolean") return void res.status(400).json({ error: "text (string) and final (true/false)" });
+      res.json(await captions.show(b.text, b.final, tvs));
+    }),
+  );
+  app.post(
+    "/captions/clear",
+    h(async (req, res) => {
+      const tvs = tvList(req.body?.tvs);
+      if (tvs === false) return void res.status(400).json({ error: "tvs: a list of TV ids" });
+      res.json(await captions.clear(tvs));
+    }),
+  );
 
   app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
     const status = err.status ?? 500;

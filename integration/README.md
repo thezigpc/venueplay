@@ -21,6 +21,51 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.28.0 (box 0.40.0: microphone input and live captions)
+
+- **The box's microphone input:** declare `"audio": { "listen": true }` (with `play` or on its
+  own). The venue plugs a USB audio card or mic into the box, names it and sets its gain
+  under Settings → Connected devices, and allows your app there ("Hear the microphone").
+  - `await bg.audio.inputs()` lists `[{ id, name, kind: "usb", available, default, busy? }]`.
+    It answers before the venue allows you, so staff can pick the input first.
+  - `const mic = await bg.audio.listen({ input?, sampleRate: 16000, channels: 1 })` starts
+    capturing. Then read the audio: `for await (const pcm of mic.stream) model.feed(pcm)`.
+    Chunks are raw s16le (signed 16-bit little-endian), about 20 ms each.
+  - `await mic.ended` resolves with `{ reason, message }`. The reason is `stopped` (you or
+    staff), `replaced`, `disconnected` (unplugged, or the box restarted) or `error`. Show staff
+    the message. `await mic.stop()` ends it with `stopped`.
+  - One listener per input. Another app's input answers 409 unless you pass `replace: true`.
+  - Errors are AudioError with `.status`: 403 (not declared, or not allowed yet), 404 (no
+    such input), 409 (another app is using it), 503 (the box's sound service isn't answering).
+  - The box never records or stores the sound. Don't you either, unless the venue asked.
+- **Captions on the TVs:** declare `"captions": { "show": true }`; the venue allows it under
+  Settings → Connected devices ("Show captions on the TVs").
+  - `await bg.captions.show({ text, final, tvs? })` → `{ shown, skipped: [{ tv, reason }] }`.
+    A partial (`final: false`) replaces the line in progress; `final: true` commits it. About
+    5 updates a second is plenty. Leave `tvs` out for every TV the box is showing a page on.
+  - `await bg.captions.clear(tvs?)` clears them.
+  - The box draws a caption bar over the bottom of what its TVs show: the last 2 lines,
+    large and high contrast, fading 8 s after the last update. It sets
+    `--bargames-caption-bottom` on `<html>` (its height) like a bottom announcement.
+  - Skipped TVs say why: `off`, `video playing` (a movie the TV plays itself), `client too
+    old` (a Venuebox app without captions), `no such TV`.
+  - One app shows captions at a time (409 for a second one). The box sends `captions_on` and
+    `captions_off` itself (no text): off after `clear()`, when your listen stream ends, or
+    after 60 s without an update.
+  - The box never logs or stores caption text.
+- **Games that place captions themselves:** declare `"captions": { "place": true }` and call
+  `watchCaptions(fn)` from `@bargames/sdk/client` on your TV page. While it watches, the box
+  doesn't draw its bar over that page, and `fn` gets `{ lines, partial?, clear?, at }` for each
+  update, so you can put the words where they don't cover the board. Off a box, and on
+  phones, nothing ever arrives.
+- **Pretend box:** `npx bargames mock-box . --mic-file caller.wav` plays the WAV as the
+  microphone, looping, in real time (any rate or channels; resampled to what you ask for).
+  `POST /__bargames/dev/listen/end?reason=disconnected` on the gateway port ends the session.
+  `bg.captions.show` is printed; the fake TVs are `fake-bar` and `fake-patio`. To try
+  `watchCaptions` in a browser, dispatch the event yourself:
+  `dispatchEvent(new CustomEvent("bargames:caption", { detail: { lines: ["B 12"], at: Date.now() } }))`.
+- Nothing else changed.
+
 ## What's new in SDK 0.27.0 (box 0.38.0: more screen pages, more admin links)
 
 - **`"views"` in bargames.json:** more pages staff can put on the box's screens, besides

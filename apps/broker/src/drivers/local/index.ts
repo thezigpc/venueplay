@@ -24,6 +24,7 @@ import type { Capabilities, DeliveryMethod, DisplayContent, DisplayDevice, Displ
 import { localFormats, waylandSocket, type LocalVideo } from "./video.js";
 import { NotBuiltYet } from "../../types.js";
 import { screenCookieParams } from "../../screenCookie.js";
+import { cdpEvaluate } from "../../captions.js";
 
 export interface Connector {
   /** e.g. "HDMI-A-1", "DP-2" */
@@ -755,6 +756,14 @@ export class LocalScreenDriver implements DisplayDriver {
   async health(device: DisplayDevice): Promise<Health> {
     const c = readConnectors(this.drmDir).find((x) => `local:${x.name}` === device.id);
     return c?.connected ? { online: true } : { online: false, detail: "unplugged or switched off" };
+  }
+
+  /** Box 0.40.0: captions on the page this screen shows (not over a video playing on it). */
+  async caption(device: DisplayDevice, _frame: unknown, script: string): Promise<string | undefined> {
+    if (!this.session || `local:${this.session.connector}` !== device.id) return "off";
+    const v = await this.videoStatus().catch(() => undefined);
+    if (v && (v.state === "playing" || v.state === "paused")) return "video playing";
+    return (await cdpEvaluate(this.debugPort, script)) ? undefined : "page not ready";
   }
 
   async preview(device: DisplayDevice): Promise<Buffer | undefined> {

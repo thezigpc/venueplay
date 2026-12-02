@@ -142,3 +142,60 @@ AirPlay TV. When you play:
   - Don't change the volume except while you're playing there.
 - **Licensing is the venue's.** Playing music in public needs the right licences. Don't claim
   your app takes care of them.
+
+## 6. Microphone input and captions (SDK 0.28.0, box 0.40.0)
+
+For live captions of a host's mic, and anything else that listens. The **box** captures (a
+USB audio card on the PA's aux send, or a USB mic) and hands your app raw PCM; it never
+records it.
+
+```json
+"audio": { "listen": true },
+"captions": { "show": true }
+```
+
+The venue allows each one per app under Settings → Connected devices ("Apps that listen or
+show captions"). Taking the approval away, or turning the app off, stops it at once.
+
+```ts
+const inputs = await bg.audio.inputs();              // works before approval (staff pick one)
+const mic = await bg.audio.listen({ input: inputs[0]?.id, sampleRate: 16000, channels: 1 });
+void mic.ended.then(({ reason, message }) => showStaff(reason, message));
+for await (const pcm of mic.stream) model.feed(pcm); // s16le, ~20 ms chunks
+// ...
+await mic.stop();
+
+await bg.captions.show({ text: "B 12", final: false });       // the line in progress
+await bg.captions.show({ text: "B 12, B 12", final: true });  // finished
+await bg.captions.clear();
+```
+
+- **Read the stream promptly.** The box drops audio a slow reader doesn't take (it never
+  buffers more than about 2 s).
+- **Ends:** `stopped` (you or staff), `replaced` (another listener took the input),
+  `disconnected` (unplugged, or the box restarted), `error`. The message is for staff.
+- **One listener per input**; one app shows captions at a time.
+- **Where captions show:** the box's plugged-in screens, TVs it casts to (Apple TVs, Rokus,
+  over AirPlay), the virtual test TV, and Venuebox apps that support captions. Not over a
+  movie a TV plays itself, nor over a TV's own apps.
+- **The bar:** the last 2 lines (or the last line and the line in progress), bottom of the
+  screen above a bottom announcement, fading 8 s after the last update.
+  `--bargames-caption-bottom` holds its height.
+- **Games that place captions:** `"captions": { "place": true }` and
+  `watchCaptions((f) => render(f.lines, f.partial))` on the TV page. No bar over that page.
+- **Events:** the box sends `captions_on` / `captions_off` (never the text).
+- **Privacy:** never log or store what's heard or captioned. Mask swearing yourself when
+  `ctx.venue.contentLevel` is family.
+- **Pretend box:** `--mic-file caller.wav` (any WAV; looped, real time);
+  `POST /__bargames/dev/listen/end?reason=disconnected` ends the session.
+
+### On the box (platform notes)
+
+- The broker captures with `arecord` from `plughw:CARD=<id>,DEV=<n>`; inputs are named by
+  the card's ALSA id, so a replugged card keeps its name and gain (`data/broker/inputs.json`).
+  The box's onboard codec is left out when a USB input is there.
+- Gain is applied in software (-20 to +30 dB). "Check level" takes a 1-second sample.
+- Core passes the PCM through `/internal/audio/listen/:id/stream`; the admin's broker
+  pass-through refuses to open microphone sessions (staff can only list and stop them).
+- Captions: core → broker `POST /captions`; the broker runs a script in each Chromium it
+  drives (DevTools) and sends Venuebox clients a `caption` message (NATIVE-CLIENTS.md).

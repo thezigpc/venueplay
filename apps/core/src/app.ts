@@ -51,6 +51,7 @@ import { idleScreenUrl } from "./idleScreen.js";
 import { imageState, UpdateChecker } from "./updates.js";
 import { IntegrationHub, type HubDisplay } from "./integrations.js";
 import { AppAudio } from "./audio.js";
+import { AppListen } from "./listen.js";
 import { checkStartupRule, StartupRunner, type StartupRule } from "./startup.js";
 import { fetchManifest } from "./manifestSource.js";
 import { RoomCache } from "./roomCache.js";
@@ -177,6 +178,21 @@ export function createApp(d: AppDeps) {
     fetch: doFetch,
     log: d.log,
   }).mount(app, (req) => {
+    const game = d.games.byToken(bearer(req.headers.authorization));
+    if (!game) throw new HttpError(401, "bad game token");
+    return game;
+  });
+
+  // ---- box 0.40.0 (SDK 0.28.0): the microphone input and live captions (see listen.ts)
+  const listen = new AppListen({
+    games: d.games,
+    brokerCall: (method, sub, body) => brokerCall(method, sub, body),
+    broker: { url: d.config.brokerUrl, token: d.config.brokerToken },
+    fetch: doFetch,
+    publish: (evt) => d.bus.publish(evt),
+    log: d.log,
+  });
+  listen.mount(app, (req) => {
     const game = d.games.byToken(bearer(req.headers.authorization));
     if (!game) throw new HttpError(401, "bad game token");
     return game;
@@ -2249,6 +2265,8 @@ export function createApp(d: AppDeps) {
       const before = d.games.get(req.params.id);
       if (before && isIntegration(before.manifest) && req.body?.enabled !== undefined) throw new HttpError(400, "turn integrations on and off under Settings → Smart home");
       const game = await d.games.patch(req.params.id, req.body ?? {});
+      // Box 0.40.0: the microphone or captions taken away: stop them now.
+      if (req.body?.enabled === false || req.body?.listenApproved === false || req.body?.captionsApproved === false) await listen.appGone(game.id).catch(() => undefined);
       if (req.body?.enabled === true) await d.runtime.ensureRunning(game);
       if (req.body?.enabled === false) {
         await tvWatch.gameGone(game.id).catch(() => undefined);
@@ -2910,6 +2928,8 @@ export function createApp(d: AppDeps) {
     "/api/broker/*",
     h(async (req, res) => {
       const sub = req.originalUrl.replace(/^\/api\/broker/, "");
+      // Box 0.40.0: microphone sessions are for apps (through /internal/audio/listen); staff stop them.
+      if (/^\/audio\/listen(\/|\?|$)/.test(sub) && !(req.method === "GET" && /^\/audio\/listen(\?|$)/.test(sub)) && !(req.method === "POST" && /^\/audio\/listen\/[^/]+\/stop$/.test(sub))) throw new HttpError(403, "Only apps open microphone sessions; staff can list and stop them.");
       const r = await doFetch(`${d.config.brokerUrl}${sub}`, {
         method: req.method,
         headers: { authorization: `Bearer ${d.config.brokerToken}`, "content-type": "application/json" },

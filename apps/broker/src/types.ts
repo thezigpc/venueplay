@@ -1,3 +1,5 @@
+import type { CaptionFrame } from "@bargames/sdk";
+
 // The display driver contract. Every TV platform (Roku, Google TV/Cast, Apple TV,
 // Samsung, …) implements DisplayDriver; the rest of the box only sees displays,
 // groups and content.
@@ -161,6 +163,13 @@ export interface DisplayDriver {
   typeText?(device: DisplayDevice, text: string): Promise<void>;
   /** A small JPEG of what the box is rendering for this TV, if it's casting. */
   preview?(device: DisplayDevice): Promise<Buffer | undefined>;
+  /**
+   * Box 0.40.0: live captions. Draws one frame on what this TV shows: `script` (captions.ts)
+   * for pages the box's own Chromium renders, `frame` for clients that draw it themselves.
+   * Resolves undefined when shown, or a short reason ("video playing", "client too old").
+   * Never log the text.
+   */
+  caption?(device: DisplayDevice, frame: CaptionFrame, script: string): Promise<string | undefined>;
   /** TV apps this driver can start (media providers), e.g. ["youtube"]. */
   launchableApps?(device: DisplayDevice): string[];
   /** Starts a TV app. Returns once the TV accepted the request. */
@@ -356,6 +365,8 @@ export interface StreamService {
   stopFor(deviceId: string): Promise<void>;
   /** A small JPEG of the page this TV's channel renders; undefined when it isn't casting. */
   preview?(deviceId: string): Promise<Buffer | undefined>;
+  /** Box 0.40.0: runs a caption script (captions.ts) in the page this TV's channel renders; undefined: drawn, else why not. */
+  caption?(deviceId: string, script: string): Promise<string | undefined>;
 }
 
 export class NotBuiltYet extends Error {}

@@ -144,6 +144,9 @@ export interface Game {
   /** Box 0.35.0 */
   openHoursOnly?: boolean;
   hoursMargin?: { before?: number; after?: number };
+  /** Box 0.40.0: the venue lets it hear the microphone input / show captions on the TVs. */
+  listenApproved?: boolean;
+  captionsApproved?: boolean;
   host: string;
   context: VenueContext;
   state: string;
@@ -524,7 +527,7 @@ export const api = {
   checkUpdates: () => call<Updates>("POST", "/games/updates/check"),
   updateGame: (id: string, force = false) => call<{ game: Game; from: string; warnings: string[] }>("POST", `/games/${encodeURIComponent(id)}/update`, force ? { force: true } : undefined),
   install: (url: string, hostnameAlias?: string) => call<{ game: Game; upgraded: boolean; warnings: string[] }>("POST", "/games/install", { url, hostnameAlias: hostnameAlias || undefined }),
-  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean; onSite?: boolean | null; openHoursOnly?: boolean | null; hoursMargin?: { before?: number; after?: number } | null }) => call<Game>("PATCH", `/games/${id}`, patch),
+  patchGame: (id: string, patch: { enabled?: boolean; branding?: GameBranding; hostnameAlias?: string | null; ownHostname?: boolean; onSite?: boolean | null; openHoursOnly?: boolean | null; hoursMargin?: { before?: number; after?: number } | null; listenApproved?: boolean; captionsApproved?: boolean }) => call<Game>("PATCH", `/games/${id}`, patch),
   removeGame: (id: string) => call("DELETE", `/games/${id}`),
   events: () => call<BarGamesEvent[]>("GET", "/events/recent?limit=30"),
   displays: () => call<Display[]>("GET", "/broker/displays?health=1"),
@@ -602,6 +605,11 @@ export const api = {
   audioTest: (id: string) => call<AudioSessionView>("POST", `/broker/audio/outputs/${encodeURIComponent(id)}/test`, {}),
   audioStop: (sessionId: string) => call<AudioSessionView>("POST", `/broker/audio/sessions/${encodeURIComponent(sessionId)}/stop`, { by: "admin" }),
   bluetooth: () => call<{ status: BluetoothStatus; devices: BluetoothDevice[] }>("GET", "/broker/audio/bluetooth"),
+  /** Box 0.40.0: microphone inputs (USB audio cards and mics). */
+  audioInput: (id: string, patch: { label?: string | null; gain?: number; default?: true }) => call<AudioInputView>("PATCH", `/broker/audio/inputs/${encodeURIComponent(id)}`, patch),
+  audioInputForget: (id: string) => call<{ ok: boolean }>("DELETE", `/broker/audio/inputs/${encodeURIComponent(id)}`),
+  audioInputLevel: (id: string) => call<{ level: number; live: boolean }>("GET", `/broker/audio/inputs/${encodeURIComponent(id)}/level`),
+  audioListenStop: (sessionId: string) => call<unknown>("POST", `/broker/audio/listen/${encodeURIComponent(sessionId)}/stop`, { by: "admin" }),
   bluetoothScan: () => call<{ ok: boolean; seconds: number }>("POST", "/broker/audio/bluetooth/scan", { seconds: 20 }),
   bluetoothAction: (address: string, action: "pair" | "connect" | "disconnect") => call<{ ok: boolean }>("POST", `/broker/audio/bluetooth/${encodeURIComponent(address)}/${action}`, {}),
   bluetoothForget: (address: string) => call<{ ok: boolean }>("DELETE", `/broker/audio/bluetooth/${encodeURIComponent(address)}`),
@@ -673,6 +681,20 @@ export interface AudioState {
   outputs: AudioOutputView[];
   sessions: AudioSessionView[];
   bluetooth: BluetoothStatus | null;
+  /** Box 0.40.0 */
+  inputs?: AudioInputView[];
+}
+/** Box 0.40.0: a microphone input (apps/broker/src/audio/inputs.ts InputView). */
+export interface AudioInputView {
+  id: string;
+  name: string;
+  hardware: string;
+  label?: string;
+  available: boolean;
+  default: boolean;
+  /** Software gain in dB. */
+  gain: number;
+  session?: { id: string; owner: string; state: string; startedAt: string };
 }
 
 export interface Integration {

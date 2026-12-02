@@ -273,6 +273,27 @@ into the box. Everything below is optional, and an older app keeps working as be
     offers for tablets.
   - Staff need a way out, such as a long press in a corner plus a PIN typed on the device.
 
+## Live captions (box 0.40.0, still protocol v1)
+
+The box can put live captions (a host's mic, transcribed by an app such as Venuebox Captions)
+over what a screen shows. A client that draws them says so in `hello`: `"captions": true`.
+Without it the app showing captions is told the screen's client is too old.
+
+- **Message:** `{ "type": "caption", "screen": "<id>", "lines": ["B 12", "O 71"], "partial"?: "N 4", "clear"?: true }`.
+  Each message is the whole state: replace what's drawn.
+- **Draw** a bar over the bottom of the page, the page still visible above it: the last 2
+  `lines`, or the last line and `partial` (the line in progress, a little dimmer). Large
+  (about 3.3% of the screen width), white on near-black, centred, one line each (ellipsis).
+  Not over a video the client is playing full screen.
+- **Remove** it on `clear`, on a message with no lines and no partial, on `off`, and 8 s
+  after the last caption message.
+- **Pages that place captions themselves** mark `<html data-bargames-captions="place">`
+  (SDK `watchCaptions`). For those, draw nothing and run in the page
+  `dispatchEvent(new CustomEvent("bargames:caption", { detail: { lines, partial, clear, at: Date.now() } }))`.
+  A web-view client can simply do that for every page and also draw the bar when the
+  attribute is absent; it's what the box's own Chromium does.
+- **Never log or store the text.**
+
 ## Box side (when building starts)
 
 1. Core: pairing endpoints and the device registry (data/core/devices.json), LAN-only.

@@ -14,6 +14,7 @@
 
 import type { Logger } from "@bargames/common";
 import type { DisplayDevice, ShowResult, StreamService, StreamSettings, StreamState } from "./types.js";
+import { cdpEvaluate, cdpForget } from "./captions.js";
 import { NotBuiltYet, PIXEL_SCALE, RESOLUTIONS } from "./types.js";
 
 /** A child process the streamer started. */
@@ -118,6 +119,8 @@ interface Channel {
   targets: Map<string, Target>;
   /** Last preview, reused for a couple of seconds. */
   shot?: { at: number; jpeg: Promise<Buffer> };
+  /** Box 0.40.0: the last caption script run here (TVs sharing the channel get it once). */
+  caption?: string;
 }
 
 interface Profile {
@@ -268,6 +271,16 @@ export class AirplayStreams implements StreamService {
     return ch.shot.jpeg;
   }
 
+  /** Box 0.40.0: draws a caption frame in this TV's channel page (once per channel per frame). */
+  async caption(deviceId: string, script: string): Promise<string | undefined> {
+    const key = this.member.get(deviceId);
+    const ch = key ? this.channels.get(key) : undefined;
+    if (!ch) return "not casting";
+    if (ch.caption === script) return undefined;
+    ch.caption = script;
+    return (await cdpEvaluate(ch.debugPort, script)) ? undefined : "page not ready";
+  }
+
   /** The TV's settings, or the box default. */
   private profileFor(s?: StreamSettings): Profile {
     const [width, height] = s ? RESOLUTIONS[s.resolution] : [this.o.width, this.o.height];
@@ -354,6 +367,7 @@ export class AirplayStreams implements StreamService {
     for (const p of [ch.procs.daemon, ch.procs.chrome, ch.procs.xvfb]) p.kill();
     for (const id of ch.targets.keys()) this.member.delete(id);
     this.channels.delete(ch.key);
+    cdpForget(ch.debugPort);
     this.o.log.info("airplay", "channel closed", { url: logUrl(ch.url) });
   }
 

@@ -6,10 +6,10 @@
 //   command / status: call the game the way the box's iPad does.
 //   check:    automated conformance checks.
 
-import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders } from "node:http";
+import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
-import { AUDIO_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioOutput, type AudioPlayOptions, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
+import { AUDIO_PATHS, CAPTION_PATHS, LISTEN_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioInput, type AudioOutput, type AudioPlayOptions, type ListenSession, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
 import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView, visitTime, type Member } from "./members.js";
@@ -183,6 +183,8 @@ export interface MockBoxOptions {
   playUrl?: string;
   /** SDK 0.14.0: act like a box without short room links (venue.roomLinks off). */
   noRoomLinks?: boolean;
+  /** SDK 0.28.0: a WAV file the pretend microphone plays, looping, in real time (bg.audio.listen). */
+  micFile?: string;
 }
 
 /** The mock box's pretend venue TVs. */
@@ -217,6 +219,168 @@ export const MOCK_OUTPUTS: readonly AudioOutput[] = [
   { id: "bt:00:11:22:33:44:55", name: "Patio speaker (fake Bluetooth)", kind: "bluetooth", available: true, default: false, volume: 60 },
   { id: "tv:fake-bar", name: "Bar (fake TV, AirPlay)", kind: "tv", available: true, default: false, volume: 60, detail: "Over AirPlay. Stops anything the box is casting to this TV while it plays" },
 ];
+
+/** SDK 0.28.0: the mock box's pretend input (the --mic-file WAV; silence without one). */
+export const MOCK_INPUT: AudioInput = { id: "usb:mock", name: "USB audio (fake)", kind: "usb", available: true, default: true };
+
+/** A WAV file as float channels (-1..1) at its own rate. PCM 8/16/24/32-bit and 32-bit float. */
+export function readWav(buf: Buffer): { rate: number; channels: number; samples: Float32Array[] } {
+  if (buf.toString("ascii", 0, 4) !== "RIFF" || buf.toString("ascii", 8, 12) !== "WAVE") throw new Error("not a WAV file");
+  let off = 12;
+  let fmt: { format: number; channels: number; rate: number; bits: number } | undefined;
+  while (off + 8 <= buf.length) {
+    const id = buf.toString("ascii", off, off + 4);
+    const size = buf.readUInt32LE(off + 4);
+    const body = off + 8;
+    if (id === "fmt ") {
+      let format = buf.readUInt16LE(body);
+      if (format === 0xfffe && size >= 26) format = buf.readUInt16LE(body + 24);
+      fmt = { format, channels: buf.readUInt16LE(body + 2), rate: buf.readUInt32LE(body + 4), bits: buf.readUInt16LE(body + 14) };
+    } else if (id === "data") {
+      if (!fmt) throw new Error("WAV: data before fmt");
+      const { format, channels, rate, bits } = fmt;
+      if (!((format === 1 && [8, 16, 24, 32].includes(bits)) || (format === 3 && bits === 32))) throw new Error(`WAV: only PCM or 32-bit float (this one is format ${format}, ${bits}-bit)`);
+      const bytes = bits / 8;
+      const end = Math.min(buf.length, body + size);
+      const frames = Math.floor((end - body) / (bytes * channels));
+      const samples = Array.from({ length: channels }, () => new Float32Array(frames));
+      for (let i = 0; i < frames; i++) {
+        for (let ch = 0; ch < channels; ch++) {
+          const at = body + (i * channels + ch) * bytes;
+          samples[ch][i] =
+            format === 3 ? buf.readFloatLE(at) : bits === 8 ? (buf[at] - 128) / 128 : bits === 16 ? buf.readInt16LE(at) / 32768 : bits === 24 ? buf.readIntLE(at, 3) / 8388608 : buf.readInt32LE(at) / 2147483648;
+        }
+      }
+      return { rate, channels, samples };
+    }
+    off = body + size + (size & 1);
+  }
+  throw new Error("WAV: no data");
+}
+
+/** Resamples (linear) and mixes to the asked rate and channels; returns interleaved s16le. */
+export function toPcm(wav: { rate: number; samples: Float32Array[] }, rate: number, channels: number): Buffer {
+  const src = wav.samples;
+  const n = src[0]?.length ?? 0;
+  const frames = Math.floor((n * rate) / wav.rate);
+  const out = Buffer.alloc(frames * channels * 2);
+  const pick = (ch: number, i: number) => (channels === 1 ? src.reduce((a, x) => a + x[i], 0) / src.length : src[Math.min(ch, src.length - 1)][i]);
+  for (let f = 0; f < frames; f++) {
+    const pos = (f * wav.rate) / rate;
+    const i = Math.floor(pos);
+    const t = pos - i;
+    for (let ch = 0; ch < channels; ch++) {
+      const a = pick(ch, Math.min(i, n - 1));
+      const b = pick(ch, Math.min(i + 1, n - 1));
+      const v = Math.max(-1, Math.min(1, a + (b - a) * t));
+      out.writeInt16LE(Math.round(v * 32767), (f * channels + ch) * 2);
+    }
+  }
+  return out;
+}
+
+/** SDK 0.28.0: POST here to end the pretend listen session (?reason=disconnected|error|replaced|stopped). */
+export const MOCK_LISTEN_END_PATH = "/__bargames/dev/listen/end";
+
+type MockListen = ListenSession & { pcm: Buffer; pos: number; consumer?: (b: Buffer | null) => void };
+
+/** The pretend microphone: one listener at a time, PCM in real time in 20 ms chunks. */
+class MockMic {
+  private wav?: { rate: number; channels: number; samples: Float32Array[] };
+  private session?: MockListen;
+  private ended = new Map<string, ListenSession>();
+  constructor(private readonly file?: string) {
+    if (file) this.wav = readWav(readFileSync(file));
+  }
+  inputs(): AudioInput[] {
+    return [{ ...MOCK_INPUT, name: this.file ? `USB audio (fake: ${path.basename(this.file)})` : "USB audio (fake, silent: start mock-box with --mic-file a.wav)", ...(this.session ? { busy: true } : {}) }];
+  }
+  private view(s: MockListen): ListenSession {
+    const { pcm: _p, pos: _q, consumer: _c, ...v } = s;
+    return v;
+  }
+  private end(reason: NonNullable<ListenSession["endReason"]>, message: string) {
+    const s = this.session;
+    if (!s) return;
+    this.session = undefined;
+    this.ended.set(s.id, { ...this.view(s), state: "ended", endedAt: new Date().toISOString(), endReason: reason, message });
+    s.consumer?.(null);
+    console.log(`${c.ok("listen")} ${s.id} ended: ${reason}`);
+  }
+  async handle(req: IncomingMessage, res: ServerResponse, json: (status: number, body: unknown) => void) {
+    const url = req.url?.split("?")[0] ?? "";
+    if (url === LISTEN_PATHS.inputs && req.method === "GET") return json(200, this.inputs());
+    if (url === LISTEN_PATHS.listen && req.method === "POST") {
+      const b = JSON.parse((await readBody(req)) || "{}") as Record<string, unknown>;
+      if (b.input !== undefined && b.input !== MOCK_INPUT.id) return json(404, { error: "That input isn't there." });
+      const rate = b.sampleRate === undefined ? 16000 : Number(b.sampleRate);
+      const channels = b.channels === undefined ? 1 : Number(b.channels);
+      if (!Number.isInteger(rate) || rate < 8000 || rate > 48000) return json(400, { error: "sampleRate: 8000-48000" });
+      if (channels !== 1 && channels !== 2) return json(400, { error: "channels: 1 or 2" });
+      if (b.format !== undefined && b.format !== "s16le") return json(400, { error: 'format: "s16le"' });
+      this.end("replaced", "Another listener took over this input.");
+      const pcm = this.wav ? toPcm(this.wav, rate, channels) : Buffer.alloc(rate * channels * 2);
+      const s: MockListen = { id: `listen-${Date.now().toString(36)}`, input: MOCK_INPUT.id, sampleRate: rate, channels, format: "s16le", state: "listening", startedAt: new Date().toISOString(), pcm, pos: 0 };
+      this.session = s;
+      console.log(`${c.ok("listen")} ${s.id}: ${this.file ? path.basename(this.file) : "silence"} at ${rate} Hz, ${channels} ch (POST ${MOCK_LISTEN_END_PATH}?reason=disconnected on the gateway port ends it)`);
+      return json(200, this.view(s));
+    }
+    const m = /^\/internal\/audio\/listen\/([^/]+)(\/stream|\/stop)?$/.exec(url);
+    if (!m) return json(404, { error: "no such audio call" });
+    const id = decodeURIComponent(m[1]);
+    const live = this.session?.id === id ? this.session : undefined;
+    if (!m[2] && req.method === "GET") {
+      if (live) return json(200, this.view(live));
+      const e = this.ended.get(id);
+      return e ? json(200, e) : json(404, { error: "no such session" });
+    }
+    if (m[2] === "/stop" && req.method === "POST") {
+      if (live) this.end("stopped", "Stopped.");
+      const e = this.ended.get(id);
+      return e ? json(200, e) : json(404, { error: "no such session" });
+    }
+    if (m[2] === "/stream" && req.method === "GET") {
+      if (!live) return json(404, { error: "no such session (it ended)" });
+      if (live.consumer) return json(409, { error: "this session's stream is already open" });
+      res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+      const chunk = Math.round(live.sampleRate * 0.02) * live.channels * 2;
+      const started = Date.now();
+      let sent = 0;
+      const timer = setInterval(() => {
+        // Real time: send what the clock says is due (catches up after a slow tick).
+        const due = Math.floor((Date.now() - started) / 20);
+        while (sent < due && this.session === live) {
+          let piece = live.pcm.subarray(live.pos, live.pos + chunk);
+          live.pos += chunk;
+          if (piece.length < chunk) {
+            live.pos = chunk - piece.length;
+            piece = Buffer.concat([piece, live.pcm.subarray(0, live.pos)]);
+          }
+          res.write(piece);
+          sent++;
+        }
+      }, 20);
+      live.consumer = (b) => {
+        if (b === null) {
+          clearInterval(timer);
+          res.end();
+        }
+      };
+      req.on("close", () => {
+        clearInterval(timer);
+        if (this.session === live) live.consumer = undefined;
+      });
+      return;
+    }
+    return json(404, { error: "no such audio call" });
+  }
+  endAs(reason: "replaced" | "disconnected" | "error" | "stopped"): ListenSession | undefined {
+    const id = this.session?.id;
+    if (!id) return undefined;
+    this.end(reason, reason === "disconnected" ? "The input was unplugged (mock)." : reason === "error" ? "The input stopped working (mock)." : reason === "replaced" ? "Another listener took over this input." : "Stopped.");
+    return this.ended.get(id);
+  }
+}
 
 /** Pretend playback with the real box's rules: one session per output, the app's file fetched with its token. */
 class MockAudio {
@@ -412,6 +576,9 @@ export function mockBox(o: MockBoxOptions) {
   const pinReset = setInterval(() => (pinFailures = 0), 60_000);
   pinReset.unref();
   const mockAudio = new MockAudio(o.gameUrl);
+  const mockMic = new MockMic(o.micFile);
+  let captionsOnAt = 0;
+  let captionsTimer: NodeJS.Timeout | undefined;
   // SDK 0.16.0: pretend guest links (the venue's "guest hosts can add a co-host" is on here).
   const mockGuests = new Map<string, GuestLinkInfo & { revoked?: boolean }>();
   let guestSeq = 0;
@@ -692,6 +859,46 @@ export function mockBox(o: MockBoxOptions) {
         return json(200, { ok: true });
       }
       return json(404, { error: "no such video call" });
+    }
+    // SDK 0.28.0: the microphone. Everything the manifest asks for counts as approved here.
+    if (req.url?.startsWith("/internal/audio/inputs") || req.url?.startsWith("/internal/audio/listen")) {
+      if (!o.manifest?.audio?.listen) {
+        console.log(c.bad(`✗ ${req.method} ${req.url}: add "audio": { "listen": true } to bargames.json`));
+        return json(403, { error: 'This app didn\'t ask for the microphone: add "audio": { "listen": true } to bargames.json.' });
+      }
+      return mockMic.handle(req, res, json);
+    }
+    // SDK 0.28.0: captions. Printed here; a real box draws them on its TVs.
+    if (req.url === CAPTION_PATHS.show || req.url === CAPTION_PATHS.clear) {
+      if (req.method !== "POST") return json(405, { error: "POST" });
+      if (!o.manifest?.captions?.show) {
+        console.log(c.bad(`✗ ${req.method} ${req.url}: add "captions": { "show": true } to bargames.json`));
+        return json(403, { error: 'This app didn\'t ask to show captions: add "captions": { "show": true } to bargames.json.' });
+      }
+      const b = JSON.parse((await readBody(req)) || "{}") as { text?: unknown; final?: unknown; tvs?: unknown };
+      const known = FAKE_TVS.filter((t) => !t.unpaired).map((t) => t.id);
+      if (b.tvs !== undefined && !(Array.isArray(b.tvs) && b.tvs.every((t) => typeof t === "string"))) return json(400, { error: "tvs: a list of TV ids" });
+      const asked = (b.tvs as string[] | undefined) ?? known;
+      const result = { shown: asked.filter((t) => known.includes(t)), skipped: asked.filter((t) => !known.includes(t)).map((tv) => ({ tv, reason: FAKE_TVS.some((x) => x.id === tv) ? "off" : "no such TV" })) };
+      const off = () => {
+        captionsOnAt = 0;
+        clearTimeout(captionsTimer);
+        console.log(`${c.ok("event")} captions_off (sent by the box)`);
+      };
+      if (req.url === CAPTION_PATHS.clear) {
+        if (captionsOnAt) off();
+        return json(200, result);
+      }
+      if (typeof b.text !== "string" || typeof b.final !== "boolean") return json(400, { error: "text (string) and final (true/false)" });
+      const text = b.text.replace(/\s+/g, " ").trim().slice(0, 300);
+      if (!text) return json(200, result);
+      if (!captionsOnAt) console.log(`${c.ok("event")} captions_on (sent by the box)`);
+      captionsOnAt = Date.now();
+      clearTimeout(captionsTimer);
+      captionsTimer = setTimeout(off, 60_000);
+      captionsTimer.unref();
+      if (b.final) console.log(`${c.ok("caption")} ${text} ${c.dim(`→ ${result.shown.join(", ") || "no TVs"}`)}`);
+      return json(200, result);
     }
     // SDK 0.13.0: audio. Pretend outputs; "playing" runs in real time (durationMs, else 30 s).
     if (req.url?.startsWith("/internal/audio/")) {
@@ -1145,6 +1352,14 @@ export function mockBox(o: MockBoxOptions) {
         }
         res.writeHead(200).end(JSON.stringify(mockMatches.get(rec.matchId)));
       });
+    }
+    // SDK 0.28.0: POST /__bargames/dev/listen/end?reason=disconnected|error|replaced|stopped
+    if (req.url?.split("?")[0] === MOCK_LISTEN_END_PATH && req.method === "POST") {
+      const reason = new URL(req.url, "http://x").searchParams.get("reason") ?? "";
+      res.setHeader("content-type", "application/json");
+      if (!["replaced", "disconnected", "error", "stopped"].includes(reason)) return void res.writeHead(400).end(JSON.stringify({ error: "reason: replaced, disconnected, error or stopped" }));
+      const s = mockMic.endAs(reason as "replaced");
+      return void (s ? res.writeHead(200).end(JSON.stringify(s)) : res.writeHead(404).end(JSON.stringify({ error: "nobody is listening" })));
     }
     // SDK 0.13.2: POST /__bargames/dev/audio/end?reason=replaced|disconnected|error|stopped[&session=<id>]
     if (req.url?.split("?")[0] === MOCK_AUDIO_END_PATH && req.method === "POST") {

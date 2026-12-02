@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.27.0";
+export const SDK_VERSION = "0.28.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -187,6 +187,9 @@ export const STANDARD_EVENTS = [
    * never their phone or name. Tonight and Home Assistant count arrivals from it.
    */
   "checked_in",
+  /** SDK 0.28.0: the box sends these itself when an app's live captions start and stop. Never any text. */
+  "captions_on",
+  "captions_off",
 ] as const;
 export type StandardEventType = (typeof STANDARD_EVENTS)[number];
 
@@ -798,6 +801,113 @@ export const AUDIO_PATHS = {
   /** PUT { volume }: while you play on that output. */
   volume: (outputId: string) => `/internal/audio/outputs/${encodeURIComponent(outputId)}/volume`,
 } as const;
+
+// SDK 0.28.0 (box 0.40.0): microphone input. The box captures, the app gets 16-bit PCM.
+
+/** A place the box can hear: a USB audio card's line input, or a USB mic. */
+export interface AudioInput {
+  id: string;
+  /** The venue's name for it. */
+  name: string;
+  /** "usb": a USB audio card or mic. "phone" comes later (a phone's mic over the LAN). */
+  kind: "usb" | "phone";
+  /** False when it isn't plugged in now. */
+  available: boolean;
+  /** The venue's default input (used when listen() names none). */
+  default: boolean;
+  /** Another app is listening to it now. */
+  busy?: boolean;
+}
+
+export interface ListenOptions {
+  /** An input id from inputs(); absent: the venue's default. */
+  input?: string;
+  /** 8000-48000; default 16000 (what speech models want). */
+  sampleRate?: number;
+  /** 1 or 2; default 1. */
+  channels?: 1 | 2;
+  /** Only "s16le" (signed 16-bit little-endian, interleaved) for now. */
+  format?: "s16le";
+}
+
+/**
+ * Why a listen session ended. "stopped": you (or staff) stopped it; "replaced": another
+ * listen on that input took over; "disconnected": the input was unplugged or the box
+ * restarted; "error": it couldn't capture.
+ */
+export type ListenEndReason = "stopped" | "replaced" | "disconnected" | "error";
+
+/** A listen session as the box reports it. */
+export interface ListenSession {
+  id: string;
+  input: string;
+  sampleRate: number;
+  channels: number;
+  format: "s16le";
+  state: "listening" | "ended";
+  startedAt: string;
+  endedAt?: string;
+  endReason?: ListenEndReason;
+  /** Plain words for staff when it ended early. */
+  message?: string;
+}
+
+/** The box's microphone API for apps (manifest audio.listen; the venue approves it). */
+export const LISTEN_PATHS = {
+  /** GET: AudioInput[] (works before the venue approves, so staff can pick one). */
+  inputs: "/internal/audio/inputs",
+  /** POST ListenOptions → ListenSession. */
+  listen: "/internal/audio/listen",
+  /** GET: the session (state, endReason). */
+  session: (id: string) => `/internal/audio/listen/${encodeURIComponent(id)}`,
+  /** GET: the raw PCM, as a chunked response, until the session ends. */
+  stream: (id: string) => `/internal/audio/listen/${encodeURIComponent(id)}/stream`,
+  /** POST: stop it. */
+  stop: (id: string) => `/internal/audio/listen/${encodeURIComponent(id)}/stop`,
+} as const;
+
+// SDK 0.28.0 (box 0.40.0): live captions on the venue's TVs (manifest captions.show).
+
+export interface CaptionShowOptions {
+  /** The words. A partial (final false) replaces the line in progress; final commits it. */
+  text: string;
+  final: boolean;
+  /** Display ids (bg.tvs()); absent: every TV the box is showing a page on. */
+  tvs?: string[];
+}
+
+/** What the box did with a caption. */
+export interface CaptionResult {
+  shown: string[];
+  /** TVs it couldn't draw on, e.g. "video playing", "client too old", "off". */
+  skipped: { tv: string; reason: string }[];
+}
+
+/**
+ * What a page gets from watchCaptions (client): the bar's state after each update.
+ * `lines`: the last finished lines (at most 2), `partial`: the line in progress.
+ */
+export interface CaptionFrame {
+  lines: string[];
+  partial?: string;
+  /** True when captions were cleared (staff stopped them, or 8 s of silence). */
+  clear?: boolean;
+  at: number;
+}
+
+export const CAPTION_PATHS = {
+  /** POST CaptionShowOptions → CaptionResult. */
+  show: "/internal/captions/show",
+  /** POST { tvs? } → CaptionResult. */
+  clear: "/internal/captions/clear",
+} as const;
+
+/** The window event a box TV page gets for each caption update (detail: CaptionFrame). */
+export const CAPTION_EVENT = "bargames:caption";
+/** On <html>: "place" while the page shows captions itself (watchCaptions); the box's bar stays off it. */
+export const CAPTION_PLACE_ATTR = "data-bargames-captions";
+/** The CSS variable on <html> holding the box's caption bar height ("0px" when none). */
+export const CAPTION_BOTTOM_VAR = "--bargames-caption-bottom";
 
 // Media providers (apps such as YouTube that put their own content on TVs).
 

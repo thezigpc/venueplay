@@ -186,6 +186,7 @@ for (const host of listen.hosts) {
 process.on("SIGTERM", () => {
   stopAdvertising?.();
   audio?.engine.shutdown();
+  audio?.inputs?.shutdown();
   atvHelper?.stop();
   void (airplay?.shutdown() ?? Promise.resolve()).finally(() => process.exit(0));
 });

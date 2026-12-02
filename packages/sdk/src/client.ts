@@ -1,7 +1,7 @@
 // @bargames/sdk/client: browser helpers. No framework dependency; see docs/SDK.md
 // for a 10-line React hook built on these.
 
-import { PATHS, type VenueContext } from "./protocol.js";
+import { CAPTION_EVENT, CAPTION_PLACE_ATTR, PATHS, type CaptionFrame, type VenueContext } from "./protocol.js";
 import { themeCssVars } from "./theme.js";
 import { basePath, bgUrl, joinUrl as joinAt, shortAddress } from "./base.js";
 import { activeAnnouncement, activeCountdown, ANNOUNCEMENT_BOTTOM_VAR, ANNOUNCEMENT_TOP_VAR, formatCountdown, GAMES_LINK_CSS, gamesLinkHtml, type GamesLinkOptions } from "./links.js";
@@ -472,3 +472,38 @@ export async function venueProfile(): Promise<null> {
   return null;
 }
 export type { VenueContext } from "./protocol.js";
+
+let captionWatchers = 0;
+
+/**
+ * SDK 0.28.0: live captions for a page that places them itself (manifest "captions":
+ * { "place": true }; Bingo puts them where they don't cover the board). While a watcher is
+ * on, the box doesn't draw its caption bar over this page, and `fn` gets each update:
+ * `lines` (finished, at most 2), `partial` (the line in progress), or `clear: true`.
+ * Captions reach the pages the box shows on its TVs and screens; anywhere else (phones,
+ * off a box) nothing ever arrives. Returns a function that stops watching.
+ */
+export function watchCaptions(fn: (frame: CaptionFrame) => void, opts: { doc?: Document } = {}): () => void {
+  const doc = opts.doc ?? (typeof document !== "undefined" ? document : undefined);
+  const win = doc?.defaultView;
+  if (!doc || !win) return () => undefined;
+  const on = (e: Event) => {
+    const f = (e as CustomEvent<CaptionFrame>).detail;
+    if (f && Array.isArray(f.lines)) fn(f);
+  };
+  win.addEventListener(CAPTION_EVENT, on);
+  captionWatchers++;
+  doc.documentElement.setAttribute(CAPTION_PLACE_ATTR, "place");
+  let off = false;
+  return () => {
+    if (off) return;
+    off = true;
+    win.removeEventListener(CAPTION_EVENT, on);
+    if (--captionWatchers <= 0) {
+      captionWatchers = 0;
+      doc.documentElement.removeAttribute(CAPTION_PLACE_ATTR);
+    }
+  };
+}
+export { CAPTION_BOTTOM_VAR, CAPTION_EVENT, CAPTION_PLACE_ATTR } from "./protocol.js";
+export type { CaptionFrame } from "./protocol.js";

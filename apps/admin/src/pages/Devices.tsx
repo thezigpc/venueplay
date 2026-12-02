@@ -1,9 +1,10 @@
 // Settings → Connected devices (box 0.15.0): where the box's sound goes. The box's own jack
 // and HDMI, Bluetooth speakers paired here, and TVs over AirPlay. Apps that play sound
 // (music requests, game sounds) use these outputs; the venue picks the default and volumes.
+// Box 0.40.0: microphone inputs (USB audio cards), and which apps may hear them or show captions.
 
 import { useEffect, useRef, useState } from "react";
-import { api, type AudioOutputView, type AudioSessionView, type BluetoothDevice, type Game } from "../api";
+import { api, type AudioInputView, type AudioOutputView, type AudioSessionView, type BluetoothDevice, type Game } from "../api";
 import { useLoad } from "../useLoad";
 
 const KIND: Record<AudioOutputView["kind"], string> = { box: "Box", bluetooth: "Bluetooth", tv: "TV · AirPlay" };
@@ -14,6 +15,7 @@ export function DevicesPage() {
   const a = audio.data;
   const appName = (owner: string) => (owner === "admin" ? "Test sound" : (games.data?.find((g) => `app:${g.id}` === owner)?.context.game.displayName ?? owner.replace(/^app:/, "")));
   const soundApps = (games.data ?? []).filter((g) => g.manifest.audio?.play);
+  const listenApps = (games.data ?? []).filter((g) => g.manifest.audio?.listen || g.manifest.captions?.show);
 
   return (
     <div className="stack-gap">
@@ -32,6 +34,19 @@ export function DevicesPage() {
       )}
 
       {a?.bluetooth && <BluetoothCard reload={audio.reload} />}
+
+      {a && (a.inputs?.length || listenApps.length) ? (
+        <section className="card stack-gap">
+          <h2>Microphone inputs</h2>
+          <p className="muted">Sound coming into the box, such as the host's mic from the PA's aux send through a USB audio card. Apps you allow below, such as live captions, can hear it. The box never records it.</p>
+          {!a.inputs?.length && <p className="muted">None plugged in. Plug a USB audio card or USB mic into the box.</p>}
+          {(a.inputs ?? []).map((i) => (
+            <InputRow key={i.id} i={i} appName={appName} reload={audio.reload} />
+          ))}
+        </section>
+      ) : null}
+
+      {listenApps.length > 0 && <ListenApps apps={listenApps} reload={games.reload} />}
 
       <section className="card stack-gap">
         <h2>Apps that play sound</h2>
@@ -250,3 +265,140 @@ function jobText(d: BluetoothDevice): string {
 }
 
 const signal = (rssi: number) => (rssi >= -60 ? "strong" : rssi >= -75 ? "good" : "weak");
+
+/** Box 0.40.0: one microphone input: name, gain, default, a level check, who's listening. */
+function InputRow({ i, appName, reload }: { i: AudioInputView; appName: (owner: string) => string; reload: () => Promise<void> }) {
+  const [gain, setGain] = useState(i.gain);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [level, setLevel] = useState<number>();
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  useEffect(() => setGain(i.gain), [i.gain]);
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true);
+    setMsg("");
+    try {
+      await fn();
+      await reload();
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changeGain = (v: number) => {
+    setGain(v);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void api.audioInput(i.id, { gain: v }).catch((e: Error) => setMsg(e.message)), 300);
+  };
+  const check = async () => {
+    setBusy(true);
+    setMsg("");
+    try {
+      const r = await api.audioInputLevel(i.id);
+      setLevel(r.level);
+      setMsg(r.level <= -60 ? "Silent. Is the PA's aux send up, and the cable in the card's input?" : r.level >= -1 ? "Too loud (clipping): turn the aux send or the gain down." : r.level < -30 ? "Quiet. Speak into the mic while checking; raise the gain if it stays low." : "Good level.");
+    } catch (e) {
+      setMsg((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const rename = () => {
+    const name = window.prompt(`Name for ${i.hardware} (empty: back to "${i.hardware}")`, i.label ?? i.hardware);
+    if (name !== null) void act(() => api.audioInput(i.id, { label: name.trim() && name.trim() !== i.hardware ? name.trim() : null }));
+  };
+  const s = i.session && i.session.state === "listening" ? i.session : undefined;
+  const pct = level === undefined ? 0 : Math.max(0, Math.min(100, ((level + 60) / 60) * 100));
+  return (
+    <div className={`output-row${i.available ? "" : " off"}`}>
+      <div className="game-row">
+        <div className="game-main">
+          <b>{i.name}</b> <span className="pill">USB</span> {i.default && <span className="pill ok">Default</span>} {!i.available && <span className="pill">Unplugged</span>}
+          <div className="muted game-sub">{i.label ? i.hardware : "A USB audio card or mic"}</div>
+          {s && (
+            <div className="game-sub">
+              <span className="dot on" /> Microphone in use by {appName(s.owner)}
+            </div>
+          )}
+        </div>
+      </div>
+      <div className="inline">
+        <label className="volume">
+          <span className="muted">Gain</span>
+          <input type="range" min={-20} max={30} step={1} value={gain} disabled={!i.available} onChange={(e) => changeGain(Number(e.target.value))} aria-label={`Gain for ${i.name}`} />
+          <span className="volume-value">{gain > 0 ? `+${gain}` : gain} dB</span>
+        </label>
+      </div>
+      {level !== undefined && (
+        <div className="level-meter" role="meter" aria-valuemin={-60} aria-valuemax={0} aria-valuenow={level} aria-label="Input level">
+          <span style={{ width: `${pct}%`, background: level >= -1 ? "var(--danger, #c62828)" : level < -30 ? "var(--warn, #f9a825)" : "var(--ok, #2e7d32)" }} />
+        </div>
+      )}
+      <div className="buttons">
+        <button type="button" disabled={busy || !i.available} onClick={() => void check()}>
+          Check level
+        </button>
+        {s && (
+          <button type="button" disabled={busy} onClick={() => void act(() => api.audioListenStop(s.id))}>
+            Stop listening
+          </button>
+        )}
+        {!i.default && i.available && (
+          <button type="button" disabled={busy} onClick={() => void act(() => api.audioInput(i.id, { default: true }))}>
+            Make default
+          </button>
+        )}
+        <button type="button" disabled={busy} onClick={rename}>
+          Rename
+        </button>
+        {!i.available && (
+          <button type="button" disabled={busy} onClick={() => void act(() => api.audioInputForget(i.id))}>
+            Forget
+          </button>
+        )}
+      </div>
+      {msg && <p className="muted">{msg}</p>}
+    </div>
+  );
+}
+
+/** Box 0.40.0: which apps may hear the microphone and show captions on the TVs. */
+function ListenApps({ apps, reload }: { apps: Game[]; reload: () => Promise<void> }) {
+  const [msg, setMsg] = useState("");
+  const set = async (id: string, patch: { listenApproved?: boolean; captionsApproved?: boolean }) => {
+    setMsg("");
+    try {
+      await api.patchGame(id, patch);
+      await reload();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  return (
+    <section className="card stack-gap">
+      <h2>Apps that listen or show captions</h2>
+      <p className="muted">An app can hear the microphone, or put captions on the TVs, only once you allow it here. Turning it off stops it at once.</p>
+      <ul className="plain-list">
+        {apps.map((g) => (
+          <li key={g.id} className="stack-gap">
+            <b>{g.context.game.displayName}</b> <span className="muted">{g.enabled ? "on" : "off"}</span>
+            <div className="inline">
+              {g.manifest.audio?.listen && (
+                <label className="inline">
+                  <input type="checkbox" checked={Boolean(g.listenApproved)} onChange={(e) => void set(g.id, { listenApproved: e.target.checked })} /> Hear the microphone
+                </label>
+              )}
+              {g.manifest.captions?.show && (
+                <label className="inline">
+                  <input type="checkbox" checked={Boolean(g.captionsApproved)} onChange={(e) => void set(g.id, { captionsApproved: e.target.checked })} /> Show captions on the TVs
+                </label>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      {msg && <p className="error">{msg}</p>}
+    </section>
+  );
+}

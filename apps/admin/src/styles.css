@@ -452,3 +452,16 @@ button.tv-tile.selected { border-color: var(--primary); }
 .tv-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; border: 1px solid #343c6e; cursor: pointer; }
 .tv-chip input { width: auto; margin: 0; }
 .tv-chip.on { background: #2a3470; border-color: #5b6bd6; }
+
+/* Box 0.40.0: a microphone input's level check */
+.level-meter {
+  height: 8px;
+  border-radius: 4px;
+  background: var(--border, rgba(127, 127, 127, 0.3));
+  overflow: hidden;
+}
+.level-meter > span {
+  display: block;
+  height: 100%;
+  transition: width 0.2s;
+}

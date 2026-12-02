@@ -101,6 +101,11 @@ export interface HelloMsg {
    * them into video ops itself.
    */
   keys?: string[];
+  /**
+   * Box 0.40.0: true when the client draws live captions ("caption" messages). Without it
+   * the box reports the screen as "client too old" to the app showing captions.
+   */
+  captions?: boolean;
 }
 /** A screen was plugged in or unplugged (desktop): the full current list. */
 export interface ScreensMsg {
@@ -225,6 +230,16 @@ export type BoxMsg =
   /** Box 0.36.0: a fresh screen cookie for what's showing (set it; don't reload the page). */
   | { type: "cookie"; screen: string; cookie: ScreenCookie }
   | { type: "off"; screen: string }
+  /**
+   * Box 0.40.0: live captions for this screen (only to clients whose hello said captions).
+   * Draw a bar over the bottom of the page: `lines` are finished (show the last 2, or the
+   * last 1 plus `partial`, the line in progress, slightly dimmer); `clear` (or no lines and
+   * no partial) removes it. Fade it 8 s after the last message. Large, high contrast, the
+   * page still visible above it. Never log or store the text. Pages that place captions
+   * themselves (<html data-bargames-captions="place">) get a window event
+   * "bargames:caption" with { lines, partial?, clear?, at } instead of the bar.
+   */
+  | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }
   | { type: "preview"; screen: string; requestId: string }

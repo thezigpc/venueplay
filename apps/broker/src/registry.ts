@@ -1,3 +1,4 @@
+import type { CaptionFrame } from "@bargames/sdk";
 import type { JsonStore } from "@bargames/common";
 import type { Capabilities, DeliveryMethod, DisplayContent, DisplayDevice, DisplayDriver, Health, ShowResult, StreamSettings, StreamState, VideoAction, VideoInfo, VideoRequest, VideoResult, VideoStatus } from "./types.js";
 
@@ -314,6 +315,32 @@ export class DisplayRegistry {
   }
 
   /** A small JPEG of what this TV is being sent, or undefined when it isn't casting. */
+  /**
+   * Box 0.40.0: draws a caption frame on TVs (the listed ones, or every TV showing something).
+   * Never log the frame's text.
+   */
+  async caption(frame: CaptionFrame, script: string, tvs?: string[]): Promise<{ shown: string[]; skipped: { tv: string; reason: string }[] }> {
+    const all = this.list().filter((d) => !d.ignored);
+    const ids = tvs ?? all.filter((d) => d.content && d.content.kind !== "off").map((d) => d.id);
+    const shown: string[] = [];
+    const skipped: { tv: string; reason: string }[] = [];
+    await Promise.all(
+      ids.map(async (id) => {
+        const d = all.find((x) => x.id === id);
+        const why = !d
+          ? "no such TV"
+          : !d.content || d.content.kind === "off"
+            ? "off"
+            : d.content.kind === "external"
+              ? "video playing"
+              : await (this.drivers.get(d.driver)?.caption?.(d, frame, script) ?? Promise.resolve("can't draw captions")).catch(() => "error");
+        if (why) skipped.push({ tv: id, reason: why });
+        else shown.push(id);
+      }),
+    );
+    return { shown, skipped };
+  }
+
   async preview(id: string): Promise<Buffer | undefined> {
     const d = this.get(id);
     if (!d) throw Object.assign(new Error(`no display ${id}`), { status: 404 });

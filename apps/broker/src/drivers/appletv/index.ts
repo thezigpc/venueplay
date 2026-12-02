@@ -269,6 +269,11 @@ export class AppleTvDriver implements DisplayDriver {
     return this.streams.preview?.(device.id) ?? Promise.resolve(undefined);
   }
 
+  /** Box 0.40.0: captions on the page the box casts to this TV (not over the TV's own apps or movies). */
+  caption(device: DisplayDevice, _frame: unknown, script: string): Promise<string | undefined> {
+    return this.streams.caption ? this.streams.caption(device.id, script) : Promise.resolve("can't draw captions");
+  }
+
   async health(device: DisplayDevice): Promise<Health> {
     const online = await (this.o.reachable ?? airplayReachable)(new URL(device.address).hostname);
     if (!online) return { online, detail: "not answering (unplugged, or off the network)" };

@@ -58,7 +58,7 @@ import {
 import { themeToCss } from "./theme.js";
 import { venueOpen, type VenueOpenState } from "./hours.js";
 import { isMemberId, MemberError, type MemberPatch, type MemberPublic, type MemberQuery, type MemberView } from "./members.js";
-import { AudioError, createAudio, type Audio } from "./audio.js";
+import { AudioError, createAudio, createCaptions, type Audio, type Captions } from "./audio.js";
 
 export type CommandHandler = (req: CommandRequest) => CommandResult | Promise<CommandResult>;
 type Next = (err?: unknown) => void;
@@ -250,6 +250,8 @@ export interface BarGames {
   playSound(sound: string, opts?: { outputId?: string }): Promise<{ ok: boolean; reason?: string; message?: string; sessionId?: string }>;
   /** SDK 0.13.0: play, pause and follow audio on the box's outputs (see "@bargames/sdk/audio"). */
   audio: Audio;
+  /** SDK 0.28.0: live captions on the venue's TVs (manifest captions.show; see "@bargames/sdk/audio"). */
+  captions: Captions;
   /**
    * SDK 0.15.0: tournaments (apps with "tournaments": true in bargames.json). Start a bracket
    * match in a compatible game and hear its result. Off a box: games() is [], the rest throws.
@@ -371,6 +373,7 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
 
   const auth = { authorization: `Bearer ${token}` };
   const audio = createAudio({ coreUrl, token, fetch: doFetch });
+  const captions = createCaptions({ coreUrl, token, fetch: doFetch });
   const basePath = basePathFromEnv();
   const rawBase = process.env[ENV.basePath] || process.env.BASE_PATH;
   // Git Bash turns "/bingo" into "C:/Program Files/Git/bingo"; say so instead of running at the root.
@@ -720,6 +723,7 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     },
     profile: async () => undefined,
     audio,
+    captions,
     matches: {
       async games() {
         if (!connected) return [];
@@ -901,8 +905,8 @@ export type {
 } from "./protocol.js";
 
 // SDK 0.13.0: audio on the box's outputs.
-export { AudioError, AudioUnavailable, createAudio, type Audio } from "./audio.js";
-export type { AudioEndReason, AudioPlayOptions, AudioSession, AudioSessionState } from "./protocol.js";
+export { AudioError, AudioUnavailable, createAudio, createCaptions, type Audio, type Captions, type Listen, type ListenEnd } from "./audio.js";
+export type { AudioEndReason, AudioInput, AudioPlayOptions, AudioSession, AudioSessionState, CaptionFrame, CaptionResult, CaptionShowOptions, ListenEndReason, ListenOptions, ListenSession } from "./protocol.js";
 
 // SDK 0.10.0: running under a path prefix (see base.ts).
 export { BASE_META, basePathFromEnv, injectBasePath, joinUrl, normalizeBasePath, shortAddress } from "./base.js";

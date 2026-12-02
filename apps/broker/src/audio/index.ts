@@ -11,11 +11,14 @@ import { hostOf } from "../registry.js";
 import { Bluetooth, isBtAddress } from "./bluetooth.js";
 import { boxOutputs } from "./boxOutputs.js";
 import { AudioEngine, type Spawn } from "./engine.js";
+import { AudioInputs, type InputSettings, type InputSpawn, type InputTarget } from "./inputs.js";
 import type { AudioSettings, OutputTarget } from "./types.js";
 
 export interface BoxAudio {
   engine: AudioEngine;
   bluetooth?: Bluetooth;
+  /** Box 0.40.0: microphone inputs (absent: no arecord). */
+  inputs?: AudioInputs;
 }
 
 export function createBoxAudio(o: {
@@ -28,6 +31,8 @@ export function createBoxAudio(o: {
   /** Overrides for tests and development. */
   boxTargets?: () => OutputTarget[];
   spawn?: Spawn;
+  /** Box 0.40.0: inputs (false: none). */
+  inputs?: false | { targets?: () => InputTarget[]; spawn?: InputSpawn };
 }): BoxAudio {
   const bluetooth = o.bluetooth;
   const targets = async (): Promise<OutputTarget[]> => {
@@ -70,7 +75,11 @@ export function createBoxAudio(o: {
     spawn: o.spawn,
     airplay: o.airplay,
   });
-  return { engine, bluetooth };
+  const inputs =
+    o.inputs === false
+      ? undefined
+      : new AudioInputs({ settings: new JsonStore<InputSettings>(path.join(o.dataDir, "inputs.json"), { labels: {}, gains: {}, known: {} }), targets: o.inputs?.targets, spawn: o.inputs?.spawn, log: o.log });
+  return { engine, bluetooth, ...(inputs ? { inputs } : {}) };
 }
 
 /** The real thing in the broker image; nothing (no outputs) on a dev machine without the tools. */
@@ -80,7 +89,7 @@ export function audioFromEnv(registry: DisplayRegistry, dataDir: string, log: Lo
   const airplay = existsSync(atv.python) && existsSync(streamScript) ? { python: atv.python, script: streamScript } : undefined;
   const bluetooth = existsSync("/usr/bin/bluetoothctl") ? new Bluetooth() : undefined;
   if (bluetooth) void bluetooth.powerOn().catch(() => undefined);
-  return createBoxAudio({ registry, dataDir, log, airplay, bluetooth });
+  return createBoxAudio({ registry, dataDir, log, airplay, bluetooth, inputs: existsSync("/usr/bin/arecord") ? {} : false });
 }
 
 const h =
@@ -109,7 +118,7 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
     h(async (_req, res) => {
       if (!audio) return void res.json({ available: false, outputs: [], sessions: [], bluetooth: null });
       const [outputs, bluetooth] = await Promise.all([a().engine.outputs(), audio.bluetooth ? audio.bluetooth.status() : Promise.resolve(null)]);
-      res.json({ available: true, outputs, sessions: a().engine.list(), bluetooth });
+      res.json({ available: true, outputs, sessions: a().engine.list(), bluetooth, inputs: audio.inputs?.list() ?? [] });
     }),
   );
 
@@ -157,6 +166,79 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
       res.json(req.params.action === "pause" ? e.pause(id) : req.params.action === "resume" ? e.resume(id) : e.stop(id, req.body?.by === "admin" ? "Stopped by staff." : "Stopped."));
     }),
   );
+
+  // ---- Box 0.40.0: microphone inputs and listen sessions (core: apps' bg.audio.listen; admin: Connected devices)
+  const inp = () => {
+    if (!audio?.inputs) throw Object.assign(new Error("This box can't take sound in."), { status: 503 });
+    return audio.inputs;
+  };
+  app.get("/audio/inputs", (_req, res) => res.json(audio?.inputs ? audio.inputs.list() : []));
+  /** { label?, gain? (dB), default?: true } */
+  app.patch(
+    "/audio/inputs/:id",
+    h(async (req, res) => {
+      const b = req.body ?? {};
+      const i = inp();
+      if (b.label !== undefined) await i.setLabel(req.params.id, b.label === null ? null : String(b.label));
+      if (b.gain !== undefined) await i.setGain(req.params.id, Number(b.gain));
+      if (b.default === true) await i.setDefault(req.params.id);
+      res.json(i.list().find((x) => x.id === req.params.id) ?? { ok: true });
+    }),
+  );
+  app.delete(
+    "/audio/inputs/:id",
+    h(async (req, res) => {
+      await inp().forget(req.params.id);
+      res.json({ ok: true });
+    }),
+  );
+  /** The level meter: { level: dBFS peak, live } (a one-second sample when nobody listens). */
+  app.get("/audio/inputs/:id/level", h(async (req, res) => res.json(await inp().sample(req.params.id))));
+  app.get("/audio/listen", (req, res) => res.json(audio?.inputs ? audio.inputs.sessionsOf(str(req.query.owner)) : []));
+  /** { owner, input?, sampleRate?, channels? } */
+  app.post(
+    "/audio/listen",
+    h((req, res) => {
+      const b = req.body ?? {};
+      const owner = str(b.owner);
+      if (!owner || !/^(admin|app:[a-z][a-z0-9-]{1,31})$/.test(owner)) return void res.status(400).json({ error: "owner: admin or app:<id>" });
+      res.json(inp().start({ owner, input: str(b.input), sampleRate: num(b.sampleRate), channels: num(b.channels) }));
+    }),
+  );
+  app.get("/audio/listen/:id", (req, res) => {
+    const s = audio?.inputs?.get(req.params.id);
+    if (!s) return void res.status(404).json({ error: "no such session" });
+    res.json(s);
+  });
+  /** The raw PCM (s16le), chunked, until the session ends. One reader at a time. */
+  app.get(
+    "/audio/listen/:id/stream",
+    h((req, res) => {
+      let detach: (() => void) | undefined;
+      let opened = false;
+      detach = inp().attach(req.params.id, (chunk) => {
+        if (!opened) {
+          opened = true;
+          res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+          res.flushHeaders();
+        }
+        if (chunk === null) return void res.end();
+        // A reader that can't keep up loses audio rather than the box buffering it.
+        if (res.writableLength < 512 * 1024) res.write(chunk);
+      });
+      if (!opened) {
+        opened = true;
+        res.writeHead(200, { "content-type": "application/octet-stream", "cache-control": "no-store" });
+        res.flushHeaders();
+      }
+      req.on("close", () => detach?.());
+    }),
+  );
+  app.post("/audio/listen/:id/stop", (req, res) => {
+    const s = audio?.inputs?.stop(req.params.id, req.body?.by === "admin" ? "Stopped by staff." : "Stopped.");
+    if (!s) return void res.status(404).json({ error: "no such session" });
+    res.json(s);
+  });
 
   // ---- Bluetooth
   app.get(

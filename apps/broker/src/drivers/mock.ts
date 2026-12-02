@@ -1,3 +1,4 @@
+import type { CaptionFrame } from "@bargames/sdk";
 import type { Capabilities, DisplayContent, DisplayDevice, DisplayDriver, Health, ShowResult } from "../types.js";
 
 /** Virtual TVs for development and the admin UI (MOCK_DISPLAYS=3). */
@@ -5,6 +6,8 @@ export class MockDriver implements DisplayDriver {
   readonly id = "mock";
   readonly shown = new Map<string, DisplayContent>();
   readonly powered = new Map<string, boolean>();
+  /** Box 0.40.0: the last caption frame each TV got. */
+  readonly captions = new Map<string, CaptionFrame>();
 
   constructor(private readonly count: number) {}
 
@@ -36,6 +39,11 @@ export class MockDriver implements DisplayDriver {
 
   async stop(d: DisplayDevice) {
     this.shown.delete(d.id);
+  }
+
+  async caption(d: DisplayDevice, frame: CaptionFrame): Promise<string | undefined> {
+    this.captions.set(d.id, frame);
+    return undefined;
   }
 
   async health(d: DisplayDevice): Promise<Health> {

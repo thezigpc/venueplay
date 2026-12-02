@@ -161,7 +161,13 @@ export interface GameManifest {
    * SDK 0.13.0: plays its own audio on the box's sound outputs (the box's jack/HDMI,
    * Bluetooth speakers, AirPlay TVs) through bg.audio. Apps and games; not integrations.
    */
-  audio?: { play: boolean };
+  audio?: { play?: boolean; listen?: boolean };
+  /**
+   * SDK 0.28.0: live captions. `show`: put caption text on the venue's TVs
+   * (bg.captions.show; the venue approves it per app). `place`: this app's pages show
+   * captions themselves (client watchCaptions), so the box doesn't draw its bar over them.
+   */
+  captions?: { show?: boolean; place?: boolean };
   /**
    * SDK 0.17.0: hands venue TVs video links they play themselves (bg.playVideo): the Apple
    * TV over AirPlay, Rokus with their built-in player. The TV streams straight from the
@@ -359,12 +365,21 @@ export function validateManifest(input: unknown): ManifestResult {
     if (level < 3) warnings.push("media: media providers need sdk.level 3 (media_list / media_play / media_stop commands and a status provider)");
   }
 
-  let audio: { play: boolean } | undefined;
+  // SDK 0.28.0: "listen" (the box's microphone input) beside "play".
+  let audio: { play?: boolean; listen?: boolean } | undefined;
   if (m.audio !== undefined) {
-    const play = isObj(m.audio) ? m.audio.play : undefined;
-    if (typeof play !== "boolean") errors.push('audio: { "play": true }');
-    else if (integration) warnings.push("audio: integrations can't play sound (yet); ignored");
-    else audio = { play };
+    const a = isObj(m.audio) ? m.audio : undefined;
+    if (!a || (a.play !== undefined && typeof a.play !== "boolean") || (a.listen !== undefined && typeof a.listen !== "boolean") || (a.play === undefined && a.listen === undefined)) errors.push('audio: { "play"?: true, "listen"?: true }');
+    else if (integration) warnings.push("audio: integrations can't play or hear sound (yet); ignored");
+    else if (a.play === true || a.listen === true) audio = { ...(a.play === true ? { play: true } : {}), ...(a.listen === true ? { listen: true } : {}) };
+  }
+
+  let captions: { show?: boolean; place?: boolean } | undefined;
+  if (m.captions !== undefined) {
+    const c = isObj(m.captions) ? m.captions : undefined;
+    if (!c || (c.show !== undefined && typeof c.show !== "boolean") || (c.place !== undefined && typeof c.place !== "boolean")) errors.push('captions: { "show"?: true, "place"?: true }');
+    else if (integration) warnings.push("captions: integrations can't show captions; ignored");
+    else if (c.show === true || c.place === true) captions = { ...(c.show === true ? { show: true } : {}), ...(c.place === true ? { place: true } : {}) };
   }
 
   let video: { play: boolean } | undefined;
@@ -538,7 +553,8 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(media ? { media } : {}),
     ...(routing ? { routing } : {}),
     ...(spec ? { integration: spec } : {}),
-    ...(audio?.play ? { audio } : {}),
+    ...(audio ? { audio } : {}),
+    ...(captions ? { captions } : {}),
     ...(video?.play ? { video } : {}),
     ...(matches ? { matches } : {}),
     ...(tournaments ? { tournaments } : {}),

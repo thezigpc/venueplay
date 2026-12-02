@@ -1521,3 +1521,103 @@ test("SDK 0.27.0: manifest views and adminLinks; bg.screen(req).view", async () 
   assert.equal(bg.screen(req({}))?.view, undefined);
   assert.equal(bg.screen(req({ "x-bargames-screen-view": "../x" }))?.view, undefined);
 });
+
+test("SDK 0.28.0: manifest audio.listen and captions", () => {
+  const base = { id: "cc", name: "Captions", kind: "app", version: "0.1.0", image: "x/cc:0.1.0", port: 3000, sdk: { version: "0.28.0", level: 1 }, routes: { player: "/" } };
+  const ok = validateManifest({ ...base, audio: { listen: true }, captions: { show: true, place: true } });
+  assert.ok(ok.ok);
+  assert.deepEqual([ok.manifest.audio, ok.manifest.captions], [{ listen: true }, { show: true, place: true }]);
+  const both = validateManifest({ ...base, audio: { play: true, listen: false } });
+  assert.ok(both.ok && JSON.stringify(both.manifest.audio) === '{"play":true}');
+  assert.equal(validateManifest({ ...base, audio: {} }).ok, false);
+  assert.equal(validateManifest({ ...base, captions: { show: "yes" } }).ok, false);
+  const off = validateManifest({ ...base, captions: { show: false } });
+  assert.ok(off.ok && off.manifest.captions === undefined);
+});
+
+test("SDK 0.28.0: readWav and toPcm resample and mix to s16le", async () => {
+  const { readWav, toPcm } = await import("./devbox.js");
+  // 48 kHz stereo 16-bit, 4800 frames: left +0.5, right -0.5.
+  const frames = 4800;
+  const data = Buffer.alloc(frames * 4);
+  for (let i = 0; i < frames; i++) {
+    data.writeInt16LE(16384, i * 4);
+    data.writeInt16LE(-16384, i * 4 + 2);
+  }
+  const head = Buffer.alloc(44);
+  head.write("RIFF", 0, "ascii");
+  head.writeUInt32LE(36 + data.length, 4);
+  head.write("WAVEfmt ", 8, "ascii");
+  head.writeUInt32LE(16, 16);
+  head.writeUInt16LE(1, 20);
+  head.writeUInt16LE(2, 22);
+  head.writeUInt32LE(48000, 24);
+  head.writeUInt32LE(48000 * 4, 28);
+  head.writeUInt16LE(4, 32);
+  head.writeUInt16LE(16, 34);
+  head.write("data", 36, "ascii");
+  head.writeUInt32LE(data.length, 40);
+  const wav = readWav(Buffer.concat([head, data]));
+  assert.deepEqual([wav.rate, wav.channels, wav.samples[0].length], [48000, 2, frames]);
+  const mono = toPcm(wav, 16000, 1);
+  assert.equal(mono.length, 1600 * 2);
+  assert.equal(mono.readInt16LE(100), 0, "left and right cancel out in mono");
+  const st = toPcm(wav, 16000, 2);
+  assert.equal(st.readInt16LE(0), 16384);
+  assert.ok(Math.abs(st.readInt16LE(2) + 16384) <= 1);
+  assert.throws(() => readWav(Buffer.from("nope")), /not a WAV/);
+});
+
+test("SDK 0.28.0: listen and captions on the mock box", async () => {
+  const { mockBox, DEV_TOKEN } = await import("./devbox.js");
+  const { createAudio, createCaptions } = await import("./audio.js");
+  const game = createServer((_q, r) => r.end("ok")).listen(0);
+  await new Promise((r) => game.once("listening", r));
+  const m = validateManifest({ id: "cc", name: "Captions", kind: "app", version: "0.1.0", image: "x/cc:0.1.0", port: 3000, sdk: { version: "0.28.0", level: 1 }, routes: { player: "/" }, audio: { listen: true }, captions: { show: true } });
+  assert.ok(m.ok);
+  const box = mockBox({ gameId: "cc", displayName: "Captions (mock)", gameUrl: `http://127.0.0.1:${(game.address() as AddressInfo).port}`, corePort: 0, gatewayPort: 0, manifest: m.manifest });
+  await new Promise((r) => box.core.once("listening", r));
+  const log = console.log;
+  console.log = () => undefined;
+  try {
+    const coreUrl = `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`;
+    const audio = createAudio({ coreUrl, token: DEV_TOKEN });
+    const inputs = await audio.inputs();
+    assert.equal(inputs[0].default, true);
+    await assert.rejects(audio.listen({ input: "usb:nope" }), (e: Error & { status?: number }) => e.status === 404);
+    const mic = await audio.listen({ sampleRate: 16000 });
+    assert.deepEqual([mic.sampleRate, mic.channels], [16000, 1]);
+    let bytes = 0;
+    for await (const pcm of mic.stream) {
+      bytes += pcm.length;
+      if (bytes >= 16000 * 2 * 0.1) break; // 100 ms
+    }
+    assert.ok(bytes >= 3200);
+    await mic.stop();
+    assert.deepEqual(await mic.ended, { reason: "stopped", message: "Stopped." });
+
+    // Ended by the box: the stream ends and `ended` says why.
+    const mic2 = await audio.listen();
+    const gw = `http://127.0.0.1:${(box.gateway.address() as AddressInfo).port}`;
+    const read = (async () => {
+      for await (const _ of mic2.stream) {
+        /* drain */
+      }
+    })();
+    await new Promise((r) => setTimeout(r, 60));
+    assert.equal((await fetch(`${gw}/__bargames/dev/listen/end?reason=disconnected`, { method: "POST" })).status, 200);
+    await read;
+    assert.equal((await mic2.ended).reason, "disconnected");
+
+    const cc = createCaptions({ coreUrl, token: DEV_TOKEN });
+    const r = await cc.show({ text: "B 12", final: true, tvs: ["fake-bar", "nope"] });
+    assert.deepEqual(r.shown, ["fake-bar"]);
+    assert.deepEqual(r.skipped, [{ tv: "nope", reason: "no such TV" }]);
+    assert.ok((await cc.clear()).shown.length >= 1);
+  } finally {
+    console.log = log;
+    box.core.close();
+    box.gateway.close();
+    game.close();
+  }
+});
