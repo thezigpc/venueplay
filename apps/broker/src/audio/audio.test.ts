@@ -119,7 +119,7 @@ test("bluetooth pairing: pair, trust, connect in the background; failures explai
   const bt = new Bluetooth(run);
   bt.pair("11:22:33:44:55:66");
   await until(() => calls.includes("connect 11:22:33:44:55:66"));
-  assert.deepEqual(calls.slice(0, 3), ["--agent NoInputNoOutput pair 11:22:33:44:55:66", "trust 11:22:33:44:55:66", "connect 11:22:33:44:55:66"]);
+  assert.deepEqual(calls.slice(0, 4), ["info 11:22:33:44:55:66", "--agent NoInputNoOutput pair 11:22:33:44:55:66", "trust 11:22:33:44:55:66", "connect 11:22:33:44:55:66"]);
   await tick();
   assert.equal((await bt.devices())[0].job?.state, "done");
 
@@ -308,4 +308,29 @@ test("engine: venue settings (default, label, volume) show on the outputs", asyn
   );
   await assert.rejects(engine.setVolume("box:0-0", 101), /0-100/);
   await assert.rejects(engine.setDefault("nope"), /no such output/);
+});
+
+test("box 0.41.1: a device that lost its pairing (trusted, connected, not paired) is disconnected before pairing again", async () => {
+  const calls: string[] = [];
+  const lostInfo = [
+    "Device 50:C2:75:CC:C5:DB (public)",
+    "\tName: Headset",
+    "\tPaired: no",
+    "\tBonded: no",
+    "\tTrusted: yes",
+    "\tConnected: yes",
+    "\tUUID: Handsfree (0000111e-0000-1000-8000-00805f9b34fb)",
+  ].join("\n");
+  const run: CtlRunner = async (args) => {
+    calls.push(args.join(" "));
+    if (args.includes("pair")) return { code: 0, out: "Pairing successful" };
+    if (args[0] === "info") return { code: 0, out: lostInfo };
+    return { code: 0, out: "" };
+  };
+  const d = parseInfo("50:C2:75:CC:C5:DB", lostInfo)!;
+  assert.deepEqual([d.paired, d.trusted, d.connected, d.mic], [false, true, true, true]);
+  const bt = new Bluetooth(run);
+  bt.pair("50:C2:75:CC:C5:DB");
+  await until(() => calls.includes("connect 50:C2:75:CC:C5:DB"), 5000);
+  assert.deepEqual(calls.slice(0, 3), ["info 50:C2:75:CC:C5:DB", "disconnect 50:C2:75:CC:C5:DB", "--agent NoInputNoOutput pair 50:C2:75:CC:C5:DB"]);
 });

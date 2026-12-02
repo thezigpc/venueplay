@@ -17,8 +17,26 @@ if [ "$(id -u)" = 0 ]; then
   if [ "${AUDIO:-on}" != off ] && [ -x /usr/libexec/bluetooth/bluetoothd ]; then
     mkdir -p /run/dbus
     dbus-daemon --system --fork --nopidfile
-    ( while :; do /usr/libexec/bluetooth/bluetoothd -n > /tmp/bluetoothd.log 2>&1; sleep 15; done ) &
-    ( sleep 2; while :; do bluealsa -p a2dp-source -p hfp-ag -p hsp-ag > /tmp/bluealsa.log 2>&1; sleep 15; done ) &
+    # Box 0.41.1: /data/bluetooth.log keeps what happened to pairings and connections, with
+    # times, across restarts (bluetoothd's and BlueALSA's warnings, and from btmon only the
+    # pairing, link-key, authentication and disconnect events with their status and reason;
+    # never a key itself). About 1 MB, then it moves to bluetooth.log.1. /tmp has the full
+    # output of the current run, as before.
+    btlog() {
+      awk -v src="$1" -v keep="$2" -v tmp="$3" '
+        BEGIN { f = "/data/bluetooth.log" }
+        { if (tmp != "") { print > tmp; fflush(tmp) }
+          l = $0; sub(/^[a-z]+\[[0-9]+\]: /, "", l)
+          if (src == "btmon") {
+            if (l ~ /^[<>@=]/) show = (l ~ /Link Key|Authentication|Encryption Change|Disconn|Unpaired|Pair|Connect Complete|Device Connected|Index/)
+            if (!(show && (l ~ /^[<>@=]/ || l ~ /Status:|Reason:|Key type:|Store hint:/))) next
+          } else if (keep != "" && l !~ keep) next
+          print strftime("%Y-%m-%dT%H:%M:%SZ", systime(), 1), src, l >> f; fflush(f)
+          if (++n >= 6000) { close(f); system("mv -f " f " " f ".1"); n = 0 } }'
+    }
+    ( while :; do /usr/libexec/bluetooth/bluetoothd -n 2>&1 | btlog bluetoothd "" /tmp/bluetoothd.log; sleep 15; done ) &
+    ( sleep 2; while :; do bluealsa -p a2dp-source -p hfp-ag -p hsp-ag 2>&1 | btlog bluealsa " [EW]: |RFCOMM disconnected|SCO|Freeing device|Creating device" /tmp/bluealsa.log; sleep 15; done ) &
+    ( sleep 1; while :; do btmon -T 2>&1 | btlog btmon "" ""; sleep 15; done ) &
   fi
   groups=$(id -G | tr ' ' ',')
   # Box 0.22.0: the touch reader (as node) reads /dev/input: add that group, whatever its id here.

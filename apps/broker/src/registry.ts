@@ -332,7 +332,10 @@ export class DisplayRegistry {
           : !d.content || d.content.kind === "off"
             ? "off"
             : d.content.kind === "external"
-              ? "video playing"
+              ? // Box 0.41.1: a TV app (Netflix, a Roku channel) isn't always a video the box played.
+                d.content.app === "video"
+                ? "video playing"
+                : "TV app showing"
               : await (this.drivers.get(d.driver)?.caption?.(d, frame, script) ?? Promise.resolve("can't draw captions")).catch(() => "error");
         if (why) skipped.push({ tv: id, reason: why });
         else shown.push(id);

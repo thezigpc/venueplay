@@ -122,6 +122,8 @@ test("captions: to every TV showing something, or the listed ones; skips say why
   assert.deepEqual(mock.captions.get("mock:tv1")?.lines, ["B 12"]);
   const r2 = await box.show("O 71", false, ["mock:tv1", "mock:tv3", "mock:nope"]);
   assert.deepEqual(r2.skipped, [{ tv: "mock:tv3", reason: "off" }, { tv: "mock:nope", reason: "no such TV" }]);
+  await registry.show({ displayIds: ["mock:tv3"] }, { kind: "external", provider: "roku", app: "12" });
+  assert.deepEqual((await registry.caption({ lines: ["x"], at: 0 }, "", ["mock:tv3"])).skipped, [{ tv: "mock:tv3", reason: "TV app showing" }], "box 0.41.1");
   assert.equal(mock.captions.get("mock:tv1")?.partial, "O 71");
   assert.deepEqual(await box.show("   ", true), r2, "empty text: nothing sent");
   await tick(120);

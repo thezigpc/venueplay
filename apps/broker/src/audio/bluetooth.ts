@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 export interface BtDevice {
   address: string;
   name: string;
+  /** Bonded (has a link key). Box 0.41.1: trusted but not paired = it lost its pairing. */
   paired: boolean;
   connected: boolean;
   trusted: boolean;
@@ -193,6 +194,13 @@ export class Bluetooth {
     if (cur && (cur.state === "pairing" || cur.state === "connecting")) return;
     this.jobs.set(address, { state: "pairing", at: Date.now() });
     void (async () => {
+      // Box 0.41.1: a device that lost its pairing (the box still trusts it, so it reconnects
+      // without one) pairs from scratch: drop that connection first.
+      const was = await this.info(address);
+      if (was && !was.paired && was.connected) {
+        await this.run(["disconnect", address], 15_000);
+        await new Promise((r) => setTimeout(r, 1500));
+      }
       const p = await this.run(["--agent", "NoInputNoOutput", "pair", address], 40_000);
       if (p.code !== 0 && !/AlreadyExists|Pairing successful/.test(p.out)) return void this.jobs.set(address, { state: "failed", message: btProblem(p.out), at: Date.now() });
       await this.run(["trust", address], 10_000);

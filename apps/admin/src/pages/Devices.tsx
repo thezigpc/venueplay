@@ -165,9 +165,12 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
 
   const status = bt.data?.status;
   const devices = bt.data?.devices ?? [];
-  const paired = devices.filter((d) => d.paired && d.audio);
-  const nearby = devices.filter((d) => !d.paired && (d.audio || showAll)).sort((x, y) => (y.rssi ?? -999) - (x.rssi ?? -999));
-  const others = devices.filter((d) => !d.paired && !d.audio).length;
+  // Box 0.41.1: a device the box still trusts but has no pairing key for (the device refused
+  // the old key) stays in the list as "Needs pairing again" instead of vanishing.
+  const lost = (d: { paired: boolean; trusted?: boolean }) => !d.paired && Boolean(d.trusted);
+  const paired = devices.filter((d) => (d.paired || lost(d)) && d.audio);
+  const nearby = devices.filter((d) => !d.paired && !lost(d) && (d.audio || showAll)).sort((x, y) => (y.rssi ?? -999) - (x.rssi ?? -999));
+  const others = devices.filter((d) => !d.paired && !lost(d) && !d.audio).length;
 
   const act = async (key: string, fn: () => Promise<unknown>, done?: string) => {
     setBusy(key);
@@ -202,11 +205,22 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
               <div key={d.address} className="game-row">
                 <div className="game-main">
                   <b>{d.name}</b>
-                  <div className="muted game-sub">
-                    <span className={`dot ${d.connected ? "on" : "off"}`} /> {d.connected ? "Connected" : "Not connected (the box connects when it plays)"}
-                    {jobText(d) && ` · ${jobText(d)}`}
-                  </div>
-                  {d.mic && (
+                  {lost(d) ? (
+                    <div className="game-sub">
+                      <span className="warn">Needs pairing again.</span>{" "}
+                      <span className="muted">
+                        It refused the box's pairing key, so the box can't use it{d.connected ? " (it's connected, but not paired)" : ""}. That happens when the device forgets the box: it was
+                        reset, or its list of remembered devices filled up. Put it in pairing mode, then press Pair again.
+                      </span>
+                      {jobText(d) && <span className="muted">{` · ${jobText(d)}`}</span>}
+                    </div>
+                  ) : (
+                    <div className="muted game-sub">
+                      <span className={`dot ${d.connected ? "on" : "off"}`} /> {d.connected ? "Connected" : "Not connected (the box connects when it plays)"}
+                      {jobText(d) && ` · ${jobText(d)}`}
+                    </div>
+                  )}
+                  {d.mic && d.paired && (
                     <label className="inline game-sub">
                       <span className="muted">Mode</span>
                       <select
@@ -225,7 +239,11 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
                   )}
                 </div>
                 <div className="buttons">
-                  {d.connected ? (
+                  {lost(d) ? (
+                    <button type="button" className="primary" disabled={Boolean(busy) || d.job?.state === "pairing" || d.job?.state === "connecting"} onClick={() => void act(d.address, () => api.bluetoothAction(d.address, "pair"))}>
+                      {d.job?.state === "pairing" ? "Pairing…" : d.job?.state === "connecting" ? "Connecting…" : "Pair again"}
+                    </button>
+                  ) : d.connected ? (
                     <button type="button" disabled={Boolean(busy)} onClick={() => void act(d.address, () => api.bluetoothAction(d.address, "disconnect"))}>
                       Disconnect
                     </button>
@@ -245,14 +263,14 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
           )}
 
           <div className="stack-gap">
-            <p className="muted">To add a speaker, put it in pairing mode (usually: hold its Bluetooth button until the light flashes), then press Find speakers.</p>
+            <p className="muted">To add a speaker or headset, put it in pairing mode (usually: hold its Bluetooth button until the light flashes), then press Find devices.</p>
             <div className="buttons">
               <button className="primary" disabled={scanning || Boolean(busy)} onClick={() => void scan()}>
-                {scanning ? "Looking for speakers…" : "Find speakers"}
+                {scanning ? "Looking for devices…" : "Find devices"}
               </button>
               {others > 0 && (
                 <button type="button" onClick={() => setShowAll(!showAll)}>
-                  {showAll ? "Speakers only" : `Show other devices (${others})`}
+                  {showAll ? "Audio devices only" : `Show other devices (${others})`}
                 </button>
               )}
             </div>
@@ -261,7 +279,7 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
                 <div className="game-main">
                   <b>{d.name}</b>
                   <div className="muted game-sub">
-                    {d.audio ? "Speaker or headphones" : "Not a speaker"}
+                    {d.mic ? "Headset" : d.audio ? "Speaker or headphones" : "Not an audio device"}
                     {d.rssi !== undefined && ` · signal ${signal(d.rssi)}`}
                     {jobText(d) && ` · ${jobText(d)}`}
                   </div>

@@ -201,6 +201,15 @@ A device does one or the other at a time; changing the mode reconnects it. Heads
 is 8 kHz (CVSD) on this box's BlueALSA build; the box converts it to the rate the app
 asks for. It works for speech, but a wired feed from the PA is clearer.
 
+**Needs pairing again (box 0.41.1).** If a device refuses the box's pairing key (it was
+reset, or forgot the box), BlueZ drops the key. The device may still connect, since the box
+trusts it, but it isn't paired, so the box can't play to it or hear it. Connected devices
+lists it as "Needs pairing again": put it in pairing mode and press **Pair again**.
+The broker keeps `data/broker/bluetooth.log` (about 1 MB, then `.1`) with timestamps:
+bluetoothd and BlueALSA warnings, plus btmon's pairing, link-key, authentication and
+disconnect events with status and reason. It never holds a key. Read it when a device
+drops.
+
 ### On the box (platform notes)
 
 - The broker captures with `arecord` from `plughw:CARD=<id>,DEV=<n>`; inputs are named by
