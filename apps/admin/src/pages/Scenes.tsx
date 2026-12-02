@@ -367,7 +367,8 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
         Add a step
         <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable)])}>
           <option value="">Pick what happens next…</option>
-          {ADD.map((a) => (
+          {/* Box 0.42.3: captions steps only when a captioning app is installed. */}
+          {ADD.filter((a) => !a.kind.startsWith("captions-") || games.some((g) => g.manifest.captions?.show)).map((a) => (
             <option key={a.kind} value={a.kind}>
               {a.label}
             </option>

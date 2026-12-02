@@ -74,6 +74,8 @@ export class AppListen {
       names?: () => Promise<Record<string, string>>;
       /** A game's status, for "is the followed room still open" (undefined: can't tell). */
       status?: (game: InstalledGame) => Promise<GameStatus | undefined>;
+      /** Box 0.42.3: the box can caption at all (capabilities.ts captions.ready). */
+      available?: () => Promise<boolean>;
     },
   ) {}
 
@@ -109,6 +111,8 @@ export class AppListen {
       tvs,
       names: Object.fromEntries(Object.entries(((await this.o.names?.().catch(() => ({}))) ?? {}) as Record<string, string>).filter(([id]) => tvs.includes(id))),
       active: Boolean(this.captioning),
+      // Box 0.42.3: can the box caption at all (a captioning app that's on, allowed, with a mic)?
+      available: this.o.available ? await this.o.available().catch(() => true) : true,
       style: this.o.settings.get().style,
     };
   }

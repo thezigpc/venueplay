@@ -465,3 +465,14 @@ button.tv-tile.selected { border-color: var(--primary); }
   height: 100%;
   transition: width 0.2s;
 }
+
+/* Box 0.42.3: lists of switches (SwitchRow). */
+.switch-list { display: flex; flex-direction: column; }
+.switch-list > .row:last-child { border-bottom: none; }
+.switch-row .switch-text { flex: 1; min-width: 0; }
+.switch-row .switch-text small { margin-top: 2px; }
+.list-label { font-size: 0.85rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 18px 0 2px; }
+.segmented { display: inline-flex; border-radius: 999px; background: #252c55; padding: 3px; gap: 2px; }
+.segmented button { border: none; background: none; border-radius: 999px; min-height: 38px; padding: 0 16px; color: #c3cae6; }
+.segmented button[aria-pressed="true"] { background: var(--primary); color: #161616; }
+.dot.listening { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25); }

@@ -27,6 +27,8 @@ export function RoomsPage() {
   const displays = useLoad(api.displays, 15_000);
   // Box 0.42.0: captions can follow a room (its host or staff turn them on).
   const captions = useLoad(api.captions, 10_000);
+  // Box 0.42.3: …but only when the box can caption (a captioning app that's on, allowed, with a mic).
+  const caps = useLoad(api.capabilities, 30_000);
   const [filter, setFilter] = useState("");
   const [claimsOnly, setClaimsOnly] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -177,6 +179,7 @@ export function RoomsPage() {
               </button>
             ))}
             {captions.data &&
+              (caps.data?.captions.ready || captions.data.following?.gameId === g.id) &&
               (captions.data.following?.gameId === g.id && captions.data.following.room === r.code.toUpperCase() ? (
                 <button
                   disabled={busy}

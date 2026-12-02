@@ -6,6 +6,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, type AudioInputView, type AudioOutputView, type AudioSessionView, type BluetoothDevice, type Game } from "../api";
 import { useLoad } from "../useLoad";
+import { SwitchRow } from "../Switch";
 
 const KIND: Record<AudioOutputView["kind"], string> = { box: "Box", bluetooth: "Bluetooth", tv: "TV · AirPlay" };
 
@@ -405,7 +406,7 @@ function InputRow({ i, appName, reload }: { i: AudioInputView; appName: (owner: 
   );
 }
 
-/** Box 0.40.0: which apps may hear the microphone and show captions on the TVs. */
+/** Box 0.40.0: which apps may hear the microphone and show captions on the TVs. Box 0.42.3: switches. */
 function ListenApps({ apps, reload }: { apps: Game[]; reload: () => Promise<void> }) {
   const [msg, setMsg] = useState("");
   const set = async (id: string, patch: { listenApproved?: boolean; captionsApproved?: boolean }) => {
@@ -421,34 +422,38 @@ function ListenApps({ apps, reload }: { apps: Game[]; reload: () => Promise<void
     <section className="card stack-gap">
       <h2>Apps that listen or show captions</h2>
       <p className="muted">An app can hear the microphone, or put captions on the TVs, only once you allow it here. Turning it off stops it at once.</p>
-      <ul className="plain-list">
-        {apps.map((g) => (
-          <li key={g.id} className="stack-gap">
-            <b>{g.context.game.displayName}</b> <span className="muted">{g.enabled ? "on" : "off"}</span>
-            <div className="inline">
-              {g.manifest.audio?.listen && (
-                <label className="inline">
-                  <input type="checkbox" checked={Boolean(g.listenApproved)} onChange={(e) => void set(g.id, { listenApproved: e.target.checked })} /> Hear the microphone
-                </label>
-              )}
-              {g.manifest.captions?.show && (
-                <label className="inline">
-                  <input type="checkbox" checked={Boolean(g.captionsApproved)} onChange={(e) => void set(g.id, { captionsApproved: e.target.checked })} /> Show captions on the TVs
-                </label>
-              )}
-            </div>
-          </li>
-        ))}
-      </ul>
+      {apps.map((g) => (
+        <div key={g.id}>
+          <p className="list-label">
+            {g.context.game.displayName}
+            {!g.enabled && " · app is off"}
+          </p>
+          <div className="switch-list">
+            {g.manifest.audio?.listen && (
+              <SwitchRow label="Hear the microphone" sub="It gets the sound while it runs. The box never records it." checked={Boolean(g.listenApproved)} onChange={(on) => void set(g.id, { listenApproved: on })} />
+            )}
+            {g.manifest.captions?.show && (
+              <SwitchRow label="Show captions on the TVs" sub="Only on the TVs chosen below, or a room a host picks." checked={Boolean(g.captionsApproved)} onChange={(on) => void set(g.id, { captionsApproved: on })} />
+            )}
+          </div>
+        </div>
+      ))}
       {msg && <p className="error">{msg}</p>}
     </section>
   );
 }
 
+const SIZES = [
+  { id: "small", label: "Small" },
+  { id: "medium", label: "Medium" },
+  { id: "large", label: "Large" },
+] as const;
+
 /**
  * Box 0.42.0: where live captions go. TVs switched on here (or by a scene) show captions
  * whenever an app captions; a game's host can also turn them on for their room (the TVs
  * showing it get them until the room ends). Nothing else gets captions.
+ * Box 0.42.3: a switch per TV, and the style as a segmented control.
  */
 function CaptionsCard() {
   const cap = useLoad(api.captions, 5000);
@@ -469,53 +474,60 @@ function CaptionsCard() {
     const d = list.find((x) => x.id === id);
     return d ? d.label || d.name : id;
   };
+  const roomTv = (id: string) => Boolean(c?.following) && c!.tvs.includes(id) && !c!.always.includes(id);
   return (
     <section className="card stack-gap">
       <h2>Where captions show</h2>
-      <p className="muted">
-        Captions only go to the TVs you switch on here (scenes can switch them too), and to the TVs showing a game room whose host turned captions on for it. That lasts until the room ends.
-        TVs showing the menu or the photo wall stay clear unless you switch them on.
-      </p>
+      <p className="muted">Switch on the TVs that always show live captions (scenes can switch them too). A game's host can also turn captions on for their room: the TVs showing it get them until the room ends.</p>
       {cap.error && <p className="error">{cap.error}</p>}
       {c && (
         <>
-          <div className="stack-gap">
-            {list.map((d) => (
-              <label key={d.id} className="inline">
-                <input
-                  type="checkbox"
-                  checked={c.always.includes(d.id)}
-                  onChange={(e) => void save({ always: e.target.checked ? [...c.always, d.id] : c.always.filter((x) => x !== d.id) })}
-                />{" "}
-                {d.label || d.name}
-              </label>
-            ))}
-            {!list.length && <p className="muted">No TVs yet.</p>}
-          </div>
-          {c.following ? (
-            <p>
-              Following <b>{c.following.gameName}</b> room <b>{c.following.room}</b> (its host turned captions on).{" "}
+          <p>
+            <span className={`dot ${c.captioning ? "listening" : "off"}`} />{" "}
+            {c.captioning ? `${c.captioning.name} is captioning` : "Nobody is captioning right now"}
+            {c.tvs.length ? ` · on ${c.tvs.map(name).join(", ")}` : " · no TV is set to show captions"}.
+          </p>
+          {c.following && (
+            <div className="row">
+              <div className="switch-text">
+                <b>
+                  Following {c.following.gameName} room {c.following.room}
+                </b>
+                <small>Its host turned captions on. The TVs showing that room get them until it ends.</small>
+              </div>
               <button type="button" onClick={() => void save({ following: null })}>
                 Stop
               </button>
-            </p>
-          ) : null}
-          <p className="muted">
-            {c.tvs.length ? `Showing on: ${c.tvs.map(name).join(", ")}.` : "No TV shows captions right now."}
-            {c.captioning ? ` ${c.captioning.name} is captioning.` : ""}
-          </p>
-          <div className="inline">
-            <label className="inline">
-              <input type="checkbox" checked={Boolean(c.style.caps)} onChange={(e) => void save({ style: { ...c.style, caps: e.target.checked } })} /> ALL CAPS
-            </label>
-            <label className="inline">
-              <span className="muted">Size</span>
-              <select value={c.style.size ?? "medium"} onChange={(e) => void save({ style: { ...c.style, size: e.target.value as "small" | "medium" | "large" } })}>
-                <option value="small">Small</option>
-                <option value="medium">Medium</option>
-                <option value="large">Large</option>
-              </select>
-            </label>
+            </div>
+          )}
+          <p className="list-label">Always show captions on</p>
+          <div className="switch-list">
+            {list.map((d) => (
+              <SwitchRow
+                key={d.id}
+                label={d.label || d.name}
+                sub={roomTv(d.id) ? "Showing the followed room, so it has captions now" : d.group}
+                checked={c.always.includes(d.id)}
+                onChange={(on) => void save({ always: on ? [...c.always, d.id] : c.always.filter((x) => x !== d.id) })}
+              />
+            ))}
+            {!list.length && <p className="muted">No TVs yet.</p>}
+          </div>
+          <p className="list-label">How they look</p>
+          <div className="switch-list">
+            <SwitchRow label="ALL CAPS" sub="Easier to read from across the room." checked={Boolean(c.style.caps)} onChange={(on) => void save({ style: { ...c.style, caps: on } })} />
+            <div className="row switch-row">
+              <div className="switch-text">
+                <b>Size</b>
+              </div>
+              <div className="segmented" role="group" aria-label="Caption size">
+                {SIZES.map((z) => (
+                  <button key={z.id} type="button" aria-pressed={(c.style.size ?? "medium") === z.id} onClick={() => void save({ style: { ...c.style, size: z.id } })}>
+                    {z.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         </>
       )}

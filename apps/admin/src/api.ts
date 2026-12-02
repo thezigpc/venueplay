@@ -533,6 +533,8 @@ export const api = {
   events: () => call<BarGamesEvent[]>("GET", "/events/recent?limit=30"),
   displays: () => call<Display[]>("GET", "/broker/displays?health=1"),
   /** Box 0.42.0: caption TVs, the followed room, the style. */
+  /** Box 0.42.3: what the box can do now (who supplies and who uses each feature). */
+  capabilities: () => call<Capabilities>("GET", "/capabilities"),
   captions: () => call<CaptionView>("GET", "/captions"),
   setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null }) => call<CaptionView>("PUT", "/captions", patch),
   discover: () => call<{ found: number; errors: string[] }>("POST", "/broker/discover", {}),
@@ -744,4 +746,18 @@ export interface CaptionView {
   tvs: string[];
   /** The app captioning now. */
   captioning?: { gameId: string; name: string };
+}
+
+/** Box 0.42.3: GET /api/capabilities (apps/core/src/capabilities.ts). */
+export interface AppRef {
+  id: string;
+  name: string;
+  enabled: boolean;
+  approved: boolean;
+}
+export interface Capabilities {
+  listen: { apps: AppRef[]; inputs: number; ready: boolean };
+  captions: { apps: AppRef[]; ready: boolean };
+  captionRooms: { apps: AppRef[] };
+  sound: { apps: AppRef[]; outputs: number };
 }

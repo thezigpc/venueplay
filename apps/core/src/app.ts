@@ -52,6 +52,7 @@ import { imageState, UpdateChecker } from "./updates.js";
 import { IntegrationHub, type HubDisplay } from "./integrations.js";
 import { AppAudio } from "./audio.js";
 import { AppListen } from "./listen.js";
+import { capabilitiesOf, type Capabilities } from "./capabilities.js";
 import { checkStartupRule, StartupRunner, type StartupRule } from "./startup.js";
 import { fetchManifest } from "./manifestSource.js";
 import { RoomCache } from "./roomCache.js";
@@ -183,6 +184,16 @@ export function createApp(d: AppDeps) {
     return game;
   });
 
+  // ---- box 0.42.3: what the box can do (capabilities.ts), for the admin and bg.captions.target().
+  let hwCache: { at: number; hw: { inputs?: number; outputs?: number } } | undefined;
+  const capabilities = async (): Promise<Capabilities> => {
+    if (!hwCache || Date.now() - hwCache.at > 5000) {
+      const a = (await brokerCall("GET", "/audio").catch(() => undefined)) as { outputs?: unknown[]; inputs?: { available?: boolean }[] } | undefined;
+      hwCache = { at: Date.now(), hw: a ? { inputs: (a.inputs ?? []).filter((i) => i.available).length, outputs: (a.outputs ?? []).length } : {} };
+    }
+    return capabilitiesOf(d.games.list(), hwCache.hw);
+  };
+
   // ---- box 0.40.0 (SDK 0.28.0): the microphone input and live captions (see listen.ts)
   const listen = new AppListen({
     games: d.games,
@@ -210,6 +221,7 @@ export function createApp(d: AppDeps) {
       return out;
     },
     status: (game) => gameStatusOf(game),
+    available: async () => (await capabilities()).captions.ready,
     names: async () => Object.fromEntries(((await brokerCall("GET", "/displays")) as { id: string; name: string; label?: string }[]).map((x) => [x.id, x.label || x.name])),
   });
   listen.startFollowCheck();
@@ -1903,6 +1915,7 @@ export function createApp(d: AppDeps) {
   app.get("/api/cast-settings", (_req, res) => res.json(d.state.cast.get()));
   // Box 0.42.0: caption TVs, the followed room, and the caption style.
   listen.mountAdmin(app);
+  app.get("/api/capabilities", h(async (_req, res) => res.json(await capabilities())));
   app.put(
     "/api/cast-settings",
     h(async (req, res) => {

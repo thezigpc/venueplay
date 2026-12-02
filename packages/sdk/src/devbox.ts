@@ -884,6 +884,8 @@ export function mockBox(o: MockBoxOptions) {
         tvs: captionFollow ? (first ? [first.id] : []) : FAKE_TVS.filter((t) => !t.unpaired).map((t) => t.id),
         names: Object.fromEntries(FAKE_TVS.filter((t) => !t.unpaired).map((t) => [t.id, t.name])),
         active: Boolean(captionsOnAt),
+        // SDK 0.29.3: the pretend box can always caption (set BG_CAPTIONS=off to try "no captioning app").
+        available: process.env.BG_CAPTIONS !== "off",
         style: {},
       });
       if (isTarget) {

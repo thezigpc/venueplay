@@ -922,6 +922,12 @@ export interface CaptionTarget {
   names?: Record<string, string>;
   /** An app is showing captions now (someone's speaking into a captioning app). */
   active: boolean;
+  /**
+   * SDK 0.29.3 (box 0.42.3): the box can caption at all: a captioning app is installed, on,
+   * allowed by the venue, and has a microphone. False: hide your captions controls (a host's
+   * "Captions on the TVs" switch would do nothing). Older boxes leave it out: treat as true.
+   */
+  available?: boolean;
   /** SDK 0.29.1: the venue's caption style, so an app's own caption views can match the TVs. */
   style?: CaptionStyle;
 }
