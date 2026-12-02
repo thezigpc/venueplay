@@ -3,6 +3,7 @@
 // BlueALSA's ALSA device ("bluealsa:DEV=<address>,PROFILE=a2dp").
 
 import { spawn } from "node:child_process";
+import type { Logger } from "@bargames/common";
 
 export interface BtDevice {
   address: string;
@@ -95,7 +96,9 @@ export function parseInfo(address: string, text: string): BtDevice | undefined {
   return {
     address,
     name: field("Alias") || field("Name") || address,
-    paired: yes("Paired"),
+    // Box 0.41.3: BlueZ says "Paired: yes, Bonded: no" for a pairing whose key it didn't
+    // keep (gone at the next disconnect). Only a bonded device is paired for the box.
+    paired: yes("Paired") && (field("Bonded") === undefined || yes("Bonded")),
     connected: yes("Connected"),
     trusted: yes("Trusted"),
     audio,
@@ -122,7 +125,10 @@ export class Bluetooth {
   private jobs = new Map<string, BtJob>();
   private scanUntil = 0;
 
-  constructor(private readonly run: CtlRunner = nodeCtlRunner) {}
+  constructor(
+    private readonly run: CtlRunner = nodeCtlRunner,
+    private readonly log?: Logger,
+  ) {}
 
   async status(): Promise<BtStatus> {
     const r = await this.run(["show"], 5000);
@@ -194,19 +200,33 @@ export class Bluetooth {
     if (cur && (cur.state === "pairing" || cur.state === "connecting")) return;
     this.jobs.set(address, { state: "pairing", at: Date.now() });
     void (async () => {
-      // Box 0.41.1: a device that lost its pairing (the box still trusts it, so it reconnects
-      // without one) pairs from scratch: drop that connection first.
+      // Box 0.41.1/0.41.3: a device that lost its pairing (the box still trusts it, so it
+      // reconnects by itself and gets a pairing whose key isn't kept) pairs from scratch:
+      // untrust it so it can't jump in first, drop that connection, then pair (bonding).
       const was = await this.info(address);
-      if (was && !was.paired && was.connected) {
-        await this.run(["disconnect", address], 15_000);
-        await new Promise((r) => setTimeout(r, 1500));
+      this.log?.info("bluetooth", "pairing", { address, was: was ? { paired: was.paired, trusted: was.trusted, connected: was.connected } : "unknown" });
+      if (was && !was.paired) {
+        if (was.trusted) await this.run(["untrust", address], 10_000);
+        if (was.connected) {
+          await this.run(["disconnect", address], 15_000);
+          await new Promise((r) => setTimeout(r, 1500));
+        }
       }
       const p = await this.run(["--agent", "NoInputNoOutput", "pair", address], 40_000);
-      if (p.code !== 0 && !/AlreadyExists|Pairing successful/.test(p.out)) return void this.jobs.set(address, { state: "failed", message: btProblem(p.out), at: Date.now() });
+      if (p.code !== 0 && !/AlreadyExists|Pairing successful/.test(p.out)) {
+        this.log?.warn("bluetooth", "pairing failed", { address, problem: btProblem(p.out) });
+        return void this.jobs.set(address, { state: "failed", message: btProblem(p.out), at: Date.now() });
+      }
       await this.run(["trust", address], 10_000);
       this.jobs.set(address, { state: "connecting", at: Date.now() });
       const c = await this.run(["connect", address], 30_000);
       this.changed();
+      const now = await this.info(address);
+      if (now && !now.paired) {
+        this.log?.warn("bluetooth", "paired, but the key wasn't kept", { address });
+        return void this.jobs.set(address, { state: "failed", message: "It connected, but didn't finish pairing (the box couldn't keep its key). Put it in pairing mode and press Pair again.", at: Date.now() });
+      }
+      this.log?.info("bluetooth", c.code === 0 ? "paired and connected" : "paired; connect failed", { address });
       this.jobs.set(address, c.code === 0 ? { state: "done", at: Date.now() } : { state: "failed", message: `Paired, but ${btProblem(c.out).replace(/^./, (x) => x.toLowerCase())}`, at: Date.now() });
     })();
   }
@@ -220,6 +240,7 @@ export class Bluetooth {
 
   async disconnect(address: string): Promise<void> {
     if (!isBtAddress(address)) throw Object.assign(new Error("bad Bluetooth address"), { status: 400 });
+    this.log?.info("bluetooth", "disconnect", { address });
     await this.run(["disconnect", address], 15_000);
     this.changed();
   }
@@ -228,6 +249,7 @@ export class Bluetooth {
   async forget(address: string): Promise<void> {
     if (!isBtAddress(address)) throw Object.assign(new Error("bad Bluetooth address"), { status: 400 });
     this.jobs.delete(address);
+    this.log?.info("bluetooth", "forget", { address });
     const r = await this.run(["remove", address], 15_000);
     this.changed();
     if (r.code !== 0 && !/not available/.test(r.out)) throw Object.assign(new Error(btProblem(r.out)), { status: 409 });
@@ -236,6 +258,7 @@ export class Bluetooth {
   /** Box 0.41.0: drops and remakes the connection, so a new mode's profiles connect. */
   async reconnect(address: string): Promise<void> {
     if (!isBtAddress(address)) throw Object.assign(new Error("bad Bluetooth address"), { status: 400 });
+    this.log?.info("bluetooth", "reconnect (mode change)", { address });
     await this.run(["disconnect", address], 15_000);
     await new Promise((r) => setTimeout(r, 1500));
     await this.connect(address);

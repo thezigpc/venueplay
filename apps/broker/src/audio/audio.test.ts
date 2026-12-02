@@ -310,7 +310,7 @@ test("engine: venue settings (default, label, volume) show on the outputs", asyn
   await assert.rejects(engine.setDefault("nope"), /no such output/);
 });
 
-test("box 0.41.1: a device that lost its pairing (trusted, connected, not paired) is disconnected before pairing again", async () => {
+test("box 0.41.1/0.41.3: a device that lost its pairing is untrusted and disconnected before pairing again; only a kept key counts", async () => {
   const calls: string[] = [];
   const lostInfo = [
     "Device 50:C2:75:CC:C5:DB (public)",
@@ -321,16 +321,34 @@ test("box 0.41.1: a device that lost its pairing (trusted, connected, not paired
     "\tConnected: yes",
     "\tUUID: Handsfree (0000111e-0000-1000-8000-00805f9b34fb)",
   ].join("\n");
+  // Box 0.41.3: "Paired: yes, Bonded: no" (a key BlueZ didn't keep) isn't paired either.
+  const tempInfo = lostInfo.replace("Paired: no", "Paired: yes");
+  const bondedInfo = tempInfo.replace("Bonded: no", "Bonded: yes");
+  let after = tempInfo;
   const run: CtlRunner = async (args) => {
     calls.push(args.join(" "));
     if (args.includes("pair")) return { code: 0, out: "Pairing successful" };
-    if (args[0] === "info") return { code: 0, out: lostInfo };
+    if (args[0] === "devices") return { code: 0, out: "Device 50:C2:75:CC:C5:DB Headset" };
+    if (args[0] === "info") return { code: 0, out: calls.some((c) => c.includes(" pair ")) ? after : lostInfo };
     return { code: 0, out: "" };
   };
   const d = parseInfo("50:C2:75:CC:C5:DB", lostInfo)!;
   assert.deepEqual([d.paired, d.trusted, d.connected, d.mic], [false, true, true, true]);
+  assert.equal(parseInfo("50:C2:75:CC:C5:DB", tempInfo)!.paired, false);
+  assert.equal(parseInfo("50:C2:75:CC:C5:DB", bondedInfo)!.paired, true);
+  assert.equal(parseInfo("11:22:33:44:55:66", INFO_SPEAKER)!.paired, true, "older BlueZ: no Bonded line");
   const bt = new Bluetooth(run);
   bt.pair("50:C2:75:CC:C5:DB");
   await until(() => calls.includes("connect 50:C2:75:CC:C5:DB"), 5000);
-  assert.deepEqual(calls.slice(0, 3), ["info 50:C2:75:CC:C5:DB", "disconnect 50:C2:75:CC:C5:DB", "--agent NoInputNoOutput pair 50:C2:75:CC:C5:DB"]);
+  assert.deepEqual(calls.slice(0, 4), ["info 50:C2:75:CC:C5:DB", "untrust 50:C2:75:CC:C5:DB", "disconnect 50:C2:75:CC:C5:DB", "--agent NoInputNoOutput pair 50:C2:75:CC:C5:DB"]);
+  await tick();
+  let job = (await bt.devices()).find((x) => x.address === "50:C2:75:CC:C5:DB")?.job;
+  assert.deepEqual([job?.state, /didn't finish pairing/.test(job?.message ?? "")], ["failed", true], "pairing whose key wasn't kept: failed, says so");
+  after = bondedInfo;
+  calls.length = 0;
+  bt.pair("50:C2:75:CC:C5:DB");
+  await until(() => calls.includes("connect 50:C2:75:CC:C5:DB"), 5000);
+  await tick();
+  job = (await bt.devices()).find((x) => x.address === "50:C2:75:CC:C5:DB")?.job;
+  assert.equal(job?.state, "done");
 });

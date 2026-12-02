@@ -122,7 +122,7 @@ export function audioFromEnv(registry: DisplayRegistry, dataDir: string, log: Lo
   if (process.env.AUDIO === "off" || !existsSync("/usr/bin/aplay")) return undefined;
   const streamScript = path.join(path.dirname(atv.script), "atv-stream.py");
   const airplay = existsSync(atv.python) && existsSync(streamScript) ? { python: atv.python, script: streamScript } : undefined;
-  const bluetooth = existsSync("/usr/bin/bluetoothctl") ? new Bluetooth() : undefined;
+  const bluetooth = existsSync("/usr/bin/bluetoothctl") ? new Bluetooth(undefined, log) : undefined;
   if (bluetooth) void bluetooth.powerOn().catch(() => undefined);
   return createBoxAudio({ registry, dataDir, log, airplay, bluetooth, inputs: existsSync("/usr/bin/arecord") ? {} : false });
 }

@@ -17,6 +17,8 @@ if [ "$(id -u)" = 0 ]; then
   if [ "${AUDIO:-on}" != off ] && [ -x /usr/libexec/bluetooth/bluetoothd ]; then
     mkdir -p /run/dbus
     dbus-daemon --system --fork --nopidfile
+    # Box 0.41.3: headsets use CVSD (-c -mSBC): mSBC's SCO link failed on this adapter
+    # ("Couldn't establish SCO link: Invalid argument").
     # Box 0.41.1: /data/bluetooth.log keeps what happened to pairings and connections, with
     # times, across restarts (bluetoothd's and BlueALSA's warnings, and from btmon only the
     # pairing, link-key, authentication and disconnect events with their status and reason;
@@ -36,8 +38,8 @@ if [ "$(id -u)" = 0 ]; then
           if (++n >= 6000) { close(f); system("mv -f " f " " f ".1"); n = 0 } }'
     }
     ( while :; do /usr/libexec/bluetooth/bluetoothd -n 2>&1 | btlog bluetoothd "" /tmp/bluetoothd.log; sleep 15; done ) &
-    ( sleep 2; while :; do bluealsa -p a2dp-source -p hfp-ag -p hsp-ag 2>&1 | btlog bluealsa " [EW]: |RFCOMM disconnected|SCO|Freeing device|Creating device" /tmp/bluealsa.log; sleep 15; done ) &
-    ( sleep 1; while :; do btmon -T 2>&1 | btlog btmon "" ""; sleep 15; done ) &
+    ( sleep 2; while :; do bluealsa -p a2dp-source -p hfp-ag -p hsp-ag -c -mSBC 2>&1 | btlog bluealsa " [EW]: |RFCOMM disconnected|SCO|Freeing device|Creating device" /tmp/bluealsa.log; sleep 15; done ) &
+    ( sleep 1; while :; do btmon -T -C 160 2>&1 | btlog btmon "" ""; sleep 15; done ) &
   fi
   groups=$(id -G | tr ' ' ',')
   # Box 0.22.0: the touch reader (as node) reads /dev/input: add that group, whatever its id here.

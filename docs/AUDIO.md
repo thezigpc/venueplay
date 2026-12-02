@@ -210,6 +210,12 @@ bluetoothd and BlueALSA warnings, plus btmon's pairing, link-key, authentication
 disconnect events with status and reason. It never holds a key. Read it when a device
 drops.
 
+Box 0.41.3: a device counts as paired only when BlueZ kept its key (`Bonded: yes`). A
+headset the box trusts can reconnect by itself and get a pairing whose key isn't saved,
+and that one is gone at the next disconnect. Pair again untrusts it first, then pairs with
+bonding, and checks the key was kept. Headsets use CVSD only (`bluealsa -c -mSBC`):
+mSBC's SCO link failed on the dev box's adapter.
+
 ### On the box (platform notes)
 
 - The broker captures with `arecord` from `plughw:CARD=<id>,DEV=<n>`; inputs are named by
