@@ -38,7 +38,9 @@ export type SceneStep =
   | { do: "countdown"; label: string; minutes: number }
   | { do: "clearCountdown" }
   /** Stop every sound the box is playing (music, apps, test sounds). */
-  | { do: "stopSound" };
+  | { do: "stopSound" }
+  /** Box 0.43.0: the microphone (a hard mute at the box) or captions box-wide, on or off. */
+  | { do: "switch"; what: "mic" | "captions"; on: boolean };
 export type TvStep = Extract<SceneStep, { tvs: string[] }>;
 export const isTvStep = (s: SceneStep): s is TvStep => "tvs" in s;
 
@@ -201,6 +203,12 @@ export function cleanScene(v: unknown, exists: { game: (id: string) => boolean; 
       waited += seconds;
       if (waited > MAX_TOTAL_WAIT_SECONDS) return `waits: ${MAX_TOTAL_WAIT_SECONDS / 60} minutes in all at most`;
       steps.push({ do: "wait", seconds });
+      continue;
+    }
+    if (a.do === "switch") {
+      if (a.what !== "mic" && a.what !== "captions") return 'switch: what "mic" or "captions"';
+      if (typeof a.on !== "boolean") return "switch: on true or false";
+      steps.push({ do: "switch", what: a.what, on: a.on });
       continue;
     }
     if (a.do === "endRooms" || a.do === "clearAnnouncement" || a.do === "clearCountdown" || a.do === "stopSound") {

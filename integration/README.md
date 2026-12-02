@@ -23,8 +23,9 @@ the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
 ## What's new in SDK 0.29.3 (box 0.42.3: hide captions controls when the box can't caption)
 
-- `CaptionTarget.available`: the box can caption at all (a captioning app is installed, on,
-  allowed by the venue, and has a microphone). When it's `false`, hide your captions
+- `CaptionTarget.available`: the box can caption (a captioning app is installed, on,
+  allowed by the venue, and has a microphone; box 0.43.0: and staff haven't switched
+  captions or the microphone off). When it's `false`, hide your captions
   controls (a host's "Captions on the TVs" switch would do nothing). Older boxes leave it
   out: treat that as `true`.
 - The pretend box (`bargames dev`) says `true`; run it with `BG_CAPTIONS=off` to see `false`.

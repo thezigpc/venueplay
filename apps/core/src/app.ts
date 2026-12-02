@@ -185,13 +185,18 @@ export function createApp(d: AppDeps) {
   });
 
   // ---- box 0.42.3: what the box can do (capabilities.ts), for the admin and bg.captions.target().
-  let hwCache: { at: number; hw: { inputs?: number; outputs?: number } } | undefined;
+  let hwCache: { at: number; hw: { inputs?: number; outputs?: number; micMuted?: boolean } } | undefined;
   const capabilities = async (): Promise<Capabilities> => {
     if (!hwCache || Date.now() - hwCache.at > 5000) {
-      const a = (await brokerCall("GET", "/audio").catch(() => undefined)) as { outputs?: unknown[]; inputs?: { available?: boolean }[] } | undefined;
-      hwCache = { at: Date.now(), hw: a ? { inputs: (a.inputs ?? []).filter((i) => i.available).length, outputs: (a.outputs ?? []).length } : {} };
+      const a = (await brokerCall("GET", "/audio").catch(() => undefined)) as { outputs?: unknown[]; inputs?: { available?: boolean }[]; micMuted?: boolean } | undefined;
+      hwCache = { at: Date.now(), hw: a ? { inputs: (a.inputs ?? []).filter((i) => i.available).length, outputs: (a.outputs ?? []).length, micMuted: Boolean(a.micMuted) } : {} };
     }
-    return capabilitiesOf(d.games.list(), hwCache.hw);
+    return capabilitiesOf(d.games.list(), hwCache.hw, Boolean(d.state.captions.get().off));
+  };
+  /** Box 0.43.0: the mic's mute changed (here or a scene): the next capabilities() asks the broker again. */
+  const setMicMuted = async (muted: boolean) => {
+    await brokerCall("PUT", "/audio/mic", { muted });
+    hwCache = undefined;
   };
 
   // ---- box 0.40.0 (SDK 0.28.0): the microphone input and live captions (see listen.ts)
@@ -221,7 +226,7 @@ export function createApp(d: AppDeps) {
       return out;
     },
     status: (game) => gameStatusOf(game),
-    available: async () => (await capabilities()).captions.ready,
+    available: async () => (await capabilities()).captions.on,
     names: async () => Object.fromEntries(((await brokerCall("GET", "/displays")) as { id: string; name: string; label?: string }[]).map((x) => [x.id, x.label || x.name])),
   });
   listen.startFollowCheck();
@@ -1340,6 +1345,16 @@ export function createApp(d: AppDeps) {
             if (url && ctx) run.host = { gameId: a.gameId, name: ctx.game.displayName, ...(r.roomCode ? { code: r.roomCode } : {}), url, mode: a.host };
             else steps.push({ step: `${a.gameId}: host controls`, ok: false, message: "this game has no host page to open" });
           }
+        } else if (a.do === "switch") {
+          // Box 0.43.0: the microphone's hard mute, or captions box-wide.
+          const what = `${a.what === "mic" ? "microphone" : "captions"} ${a.on ? "on" : "off"}`;
+          try {
+            if (a.what === "mic") await setMicMuted(!a.on);
+            else await listen.setOff(!a.on);
+            steps.push({ step: what, ok: true });
+          } catch (err) {
+            steps.push({ step: what, ok: false, message: (err as Error).message });
+          }
         } else if (a.do === "captions") {
           await listen.setAlways(a.tvs, a.on);
           for (const tv of a.tvs) steps.push({ step: `${tv}: captions ${a.on ? "on" : "off"}`, ok: true });
@@ -1916,6 +1931,15 @@ export function createApp(d: AppDeps) {
   // Box 0.42.0: caption TVs, the followed room, and the caption style.
   listen.mountAdmin(app);
   app.get("/api/capabilities", h(async (_req, res) => res.json(await capabilities())));
+  /** Box 0.43.0: { muted }, the microphone's hard mute (TVs and Devices). */
+  app.put(
+    "/api/mic",
+    h(async (req, res) => {
+      if (typeof req.body?.muted !== "boolean") throw new HttpError(400, "muted: true or false");
+      await setMicMuted(req.body.muted);
+      res.json({ muted: req.body.muted });
+    }),
+  );
   app.put(
     "/api/cast-settings",
     h(async (req, res) => {

@@ -155,6 +155,8 @@ export interface CaptionSettings {
   always: string[];
   style: { caps?: boolean; size?: "small" | "medium" | "large" };
   follow?: { gameId: string; room: string; since: string };
+  /** Box 0.43.0: staff switched captions off box-wide (TVs and Devices, or a scene). Kept across restarts. */
+  off?: boolean;
 }
 export const DEFAULT_CAPTIONS: CaptionSettings = { always: [], style: {} };
 

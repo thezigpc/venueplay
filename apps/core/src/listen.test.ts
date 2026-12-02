@@ -227,3 +227,23 @@ test("box 0.42.0: captions go to the venue's caption TVs and the room a host cho
     t.close();
   }
 });
+
+test("box 0.43.0: captions switched off box-wide: cleared at once, nothing shown, kept; back on", async () => {
+  const t = await setup([game("captions", manifest(), { captionsApproved: true })], { always: ["roku:1"], style: {} });
+  try {
+    const off = await t.call("PUT", "/api/captions", "", { off: true });
+    assert.equal(off.json.off, true);
+    assert.deepEqual(t.calls.at(-1), { method: "POST", sub: "/captions/clear", body: {} });
+    const n = t.calls.length;
+    const r = await t.call("POST", "/internal/captions/show", "tok-captions", { text: "B 12", final: true });
+    assert.deepEqual([r.json.shown, /switched captions off/.test(String(r.json.note))], [[], true]);
+    assert.equal(t.calls.length, n, "nothing sent to the TVs");
+    assert.equal(t.settings.get().off, true, "kept (captions.json)");
+    assert.equal((await t.call("PUT", "/api/captions", "", { off: "no" })).status, 400);
+    await t.call("PUT", "/api/captions", "", { off: false });
+    await t.call("POST", "/internal/captions/show", "tok-captions", { text: "B 13", final: true });
+    assert.deepEqual((t.calls.at(-1)?.body as { tvs: string[] }).tvs, ["roku:1"]);
+  } finally {
+    t.close();
+  }
+});

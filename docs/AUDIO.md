@@ -184,12 +184,21 @@ await bg.captions.clear();
     stop when the room ends (`room_closed`, or the game stops listing it) or on
     `bg.captions.unfollow(roomCode)`. One room at a time; the newest choice wins.
     `bg.captions.target(roomCode)` says where they go now, whether that room is `mine`, and (SDK 0.29.1) the venue's `style`.
-    SDK 0.29.3: `available` is false when the box can't caption at all (no captioning app that's
-    on, allowed and has a mic); hide the host's captions switch then. The admin does the same.
+    SDK 0.29.3: `available` is false when the box can't caption (no captioning app that's on,
+    allowed and has a mic; box 0.43.0: also while staff have switched captions or the
+    microphone off). Hide the host's captions switch then. The admin does the same.
 
   Nothing else gets captions: a TV showing the menu or the photo wall stays clear. With no
   caption TVs, `show` returns `{ shown: [], note }` (the note says why). `show`'s `tvs`
   only narrows the box's list.
+- **Switches (box 0.43.0, TVs and Devices page, and scene steps `{do:"switch", what, on}`):**
+  - **Microphone:** a hard mute at the box. Every listener stops at once (`endReason`
+    `"stopped"`), `listen()` and the level check answer 423 until it's back on. It stays
+    off across restarts; a startup scene can switch it back on.
+  - **Captions:** off for the whole box. Every TV is cleared, `show` returns
+    `{ shown: [], note }`. Also kept across restarts.
+  - Each TV's panel has its own "Captions on this TV" switch (the always-on list), and TV
+    tiles showing captions carry a CC mark.
 - **Style (box 0.42.0):** the venue picks ALL CAPS and the size (small, medium, large) on the
   same card. Frames carry it as `style` (`watchCaptions` pages may use it too).
 - **Where they can be drawn:** the box's plugged-in screens, TVs it casts to (Apple TVs, Rokus,

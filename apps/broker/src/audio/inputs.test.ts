@@ -160,3 +160,19 @@ test("box 0.41.0: Bluetooth headsets: mic detected from their profiles; headset-
   targets.splice(1, 1);
   assert.deepEqual(inputs.list().map((i) => i.id), ["in:Device-0"], "out of headset mode: gone from the list");
 });
+
+test("box 0.43.0: the microphone's hard mute stops every listener, refuses new ones and the level check, and is kept", async () => {
+  const targets: InputTarget[] = [{ id: "in:Device-0", name: "USB Audio Device", address: "plughw:CARD=Device,DEV=0" }];
+  const { inputs, fake, settings } = setup(targets);
+  const s = inputs.start({ owner: "app:cc" });
+  await inputs.setMuted(true);
+  assert.equal(fake.procs[0].killed, true, "arecord stopped");
+  assert.deepEqual([inputs.get(s.id)?.state, inputs.get(s.id)?.endReason], ["ended", "stopped"]);
+  assert.throws(() => inputs.start({ owner: "app:cc" }), (e: Error & { status?: number }) => e.status === 423 && /switched off/.test(e.message));
+  await assert.rejects(inputs.sample("in:Device-0"), /switched off/);
+  assert.equal(settings.get().muted, true, "kept across restarts");
+  await inputs.setMuted(false);
+  assert.equal(settings.get().muted, undefined);
+  inputs.start({ owner: "app:cc" });
+  assert.equal(fake.procs.length, 2);
+});

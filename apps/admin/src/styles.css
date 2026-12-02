@@ -476,3 +476,18 @@ button.tv-tile.selected { border-color: var(--primary); }
 .segmented button { border: none; background: none; border-radius: 999px; min-height: 38px; padding: 0 16px; color: #c3cae6; }
 .segmented button[aria-pressed="true"] { background: var(--primary); color: #161616; }
 .dot.listening { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25); }
+
+/* Box 0.43.0: TVs and Devices — the device cards above the TV wall. */
+.device-strip { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); margin-bottom: 16px; }
+.device-card { background: var(--surface); border: 2px solid #2c3566; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.device-card.wide { grid-column: 1 / -1; }
+.device-card.dim { border-style: dashed; opacity: 0.85; }
+.device-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.device-head b { flex: 1; font-size: 1.05rem; }
+.device-sub { margin: 0; font-size: 0.9rem; }
+.speaker-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 0; border-top: 1px solid #252c55; }
+.speaker-row .switch-text { flex: 1 1 180px; min-width: 0; }
+.speaker-row .switch-text small { display: block; }
+.speaker-row .volume { flex: 2 1 220px; }
+.tv-captions { border-bottom: none; }
+.cc-mark { display: inline-block; margin-left: 8px; padding: 0 5px; border: 1.5px solid currentColor; border-radius: 4px; font-size: 0.7rem; font-weight: 700; line-height: 1.4; vertical-align: middle; color: #ffd27a; }

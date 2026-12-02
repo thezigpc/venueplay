@@ -216,3 +216,12 @@ test("api: closing time, announcement presets, the status bar, backup download a
     server.close();
   }
 });
+
+test("box 0.43.0: scene switch steps (the microphone, captions box-wide)", () => {
+  const exists = { game: () => false, display: () => true };
+  const ok = cleanScene({ id: "open", name: "Open", steps: [{ do: "switch", what: "mic", on: true }, { do: "switch", what: "captions", on: false }] }, exists);
+  assert.ok(typeof ok !== "string");
+  assert.deepEqual(ok.steps, [{ do: "switch", what: "mic", on: true }, { do: "switch", what: "captions", on: false }]);
+  assert.match(String(cleanScene({ id: "x", name: "X", steps: [{ do: "switch", what: "lights", on: true }] }, exists)), /mic.*captions/);
+  assert.match(String(cleanScene({ id: "x", name: "X", steps: [{ do: "switch", what: "mic" }] }, exists)), /on true or false/);
+});

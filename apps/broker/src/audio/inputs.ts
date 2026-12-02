@@ -25,7 +25,14 @@ export interface InputSettings {
   default?: string;
   /** Inputs seen before (id → hardware name), listed as unplugged while they're away. */
   known: Record<string, string>;
+  /**
+   * Box 0.43.0: staff switched the microphone off (TVs and Devices, or a scene). A hard mute:
+   * nothing captures from any input, every listener is stopped. Kept across restarts.
+   */
+  muted?: boolean;
 }
+
+export const MUTED_MESSAGE = "The microphone is switched off at the box (TVs and Devices). Staff can switch it back on.";
 
 export type ListenEndReason = "stopped" | "replaced" | "disconnected" | "error";
 
@@ -193,6 +200,19 @@ export class AudioInputs {
     if (!this.list().some((i) => i.id === id)) throw Object.assign(new Error("no such input"), { status: 404 });
     await this.o.settings.update((d) => void (d.default = id));
   }
+  get muted(): boolean {
+    return Boolean(this.o.settings.get().muted);
+  }
+  /** Box 0.43.0: the hard mute. Muting stops every listener at once. */
+  async setMuted(muted: boolean): Promise<void> {
+    await this.o.settings.update((d) => {
+      if (muted) d.muted = true;
+      else delete d.muted;
+    });
+    if (muted) this.stopAll(undefined, "Staff switched the microphone off.");
+    this.o.log.info("audio", muted ? "microphone switched off" : "microphone switched on", {});
+  }
+
   /** Forgets an unplugged input (its name and settings). */
   async forget(id: string): Promise<void> {
     if (this.targets().some((t) => t.id === id)) throw Object.assign(new Error("It's plugged in; unplug it first."), { status: 409 });
@@ -229,6 +249,7 @@ export class AudioInputs {
    * The caller (core) has already checked the app may listen.
    */
   start(o: { owner: string; input?: string; sampleRate?: number; channels?: number }): ListenView {
+    if (this.muted) throw Object.assign(new Error(MUTED_MESSAGE), { status: 423 });
     const list = this.list();
     const inp = o.input ? list.find((i) => i.id === o.input) : list.find((i) => i.default);
     if (!inp) throw Object.assign(new Error(o.input ? "That input isn't there any more." : "No microphone input is plugged into the box (a USB audio card or mic)."), { status: o.input ? 404 : 409 });
@@ -351,6 +372,7 @@ export class AudioInputs {
    * Uses the live session's level when there is one.
    */
   async sample(id: string): Promise<{ level: number; live: boolean }> {
+    if (this.muted) throw Object.assign(new Error(MUTED_MESSAGE), { status: 423 });
     const lv = this.level(id);
     if (lv !== undefined) return { level: lv, live: true };
     const t = this.targets().find((x) => x.id === id);

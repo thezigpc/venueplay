@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { isApp } from "@bargames/sdk";
 import { MediaControls, useMediaItems } from "./MediaControls";
 import { Remote, TvApps } from "./Remote";
+import { RoomDevices, TvCaptions } from "./RoomDevices";
 import { go } from "../nav";
 import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings } from "../api";
 
@@ -20,6 +21,9 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
   const startup = useLoad(api.tvStartup);
   const media = useLoad(api.media, 5000);
   const games = useLoad(api.games);
+  // Box 0.43.0: which TVs show captions now (a CC mark on their tiles).
+  const captions = useLoad(api.captions, 10_000);
+  const ccTvs = captions.data && !captions.data.off ? captions.data.tvs : [];
   const reloadAll = async () => {
     await Promise.all([displays.reload(), startup.reload()]);
   };
@@ -62,7 +66,7 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
     <div className={`tv-layout${sel ? " has-panel" : ""}`}>
       <div className="tv-main">
         <div className="page-head">
-          <h1>TVs</h1>
+          <h1>TVs and Devices</h1>
           <button type="button" disabled={busy || !list.length} onClick={() => run(async () => void (await api.idleTvs(), setNote("Every TV is on the idle screen.")))}>
             All to idle screen
           </button>
@@ -82,6 +86,7 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
             <CastFromGames />
           </div>
         )}
+        {!sel && <RoomDevices displays={list} />}
         {groups.length > 0 && (
           <div className="chips" role="group" aria-label="Filter by room">
             <button type="button" className={`chip${group ? "" : " on"}`} aria-pressed={!group} onClick={() => setGroup("")}>
@@ -96,7 +101,7 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
         )}
         <div className="tv-wall">
           {shown.map((d) => (
-            <TvTile key={d.id} d={d} media={providers} previews={previews} selected={d.id === sel?.id} onClick={() => go("tvs", d.id)} />
+            <TvTile key={d.id} d={d} media={providers} previews={previews} selected={d.id === sel?.id} cc={ccTvs.includes(d.id)} onClick={() => go("tvs", d.id)} />
           ))}
         </div>
         {displays.data && !all.length && <p className="muted">No TVs yet. Use "Add a TV" to find the Rokus and Apple TVs on this network.</p>}
@@ -171,7 +176,7 @@ export function describeTv(d: Display, media: MediaProvider[] = []): { text: str
 const kindOf = (d: Display) => (d.driver === "airplay" ? (d.model ? `AirPlay · ${d.model}` : "AirPlay") : d.driver === "venuebox" ? "Venuebox app" : (d.model ?? d.driver));
 
 /** A TV on the wall: what it shows (a live picture when the box is casting to it), name, room. */
-export function TvTile({ d, media, previews, selected, onClick, children }: { d: Display; media: MediaProvider[]; previews: boolean; selected?: boolean; onClick?: () => void; children?: React.ReactNode }) {
+export function TvTile({ d, media, previews, selected, cc, onClick, children }: { d: Display; media: MediaProvider[]; previews: boolean; selected?: boolean; cc?: boolean; onClick?: () => void; children?: React.ReactNode }) {
   const now = describeTv(d, media);
   const body = (
     <>
@@ -180,7 +185,14 @@ export function TvTile({ d, media, previews, selected, onClick, children }: { d:
       ) : (
         <span className={`tv-screen${d.health?.online === false ? " offline" : ""}`}>{now.text}</span>
       )}
-      <b>{d.label || d.name}</b>
+      <b>
+        {d.label || d.name}
+        {cc && (
+          <span className="cc-mark" title="Shows live captions">
+            CC
+          </span>
+        )}
+      </b>
       <span className={now.warn ? "warn tv-sub" : "tv-sub"}>{[d.group, previews && d.stream ? now.text : kindOf(d)].filter(Boolean).join(" · ")}</span>
     </>
   );
@@ -383,6 +395,7 @@ function TvPanel({
               </button>
             )}
           </div>
+          <TvCaptions d={d} />
           {(d.capabilities?.inputs.length ?? 0) > 0 && (
             <div className="tv-inputs">
               <span className="muted">Input</span>

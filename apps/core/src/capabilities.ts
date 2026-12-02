@@ -16,10 +16,14 @@ export interface AppRef {
 }
 
 export interface Capabilities {
-  /** Apps that hear the microphone (manifest audio.listen); inputs = microphones the box has. */
-  listen: { apps: AppRef[]; inputs: number; ready: boolean };
-  /** Apps that show captions (captions.show); ready = one is on and allowed (and a mic can feed it). */
-  captions: { apps: AppRef[]; ready: boolean };
+  /** Apps that hear the microphone (manifest audio.listen); inputs = microphones the box has; muted (box 0.43.0) = staff switched the mic off. */
+  listen: { apps: AppRef[]; inputs: number; ready: boolean; muted: boolean };
+  /**
+   * Apps that show captions (captions.show); ready = one is on and allowed (and a mic can feed
+   * it): show the captions controls. off = staff switched captions off; on = ready, not off,
+   * and the mic isn't muted: captions really can appear now.
+   */
+  captions: { apps: AppRef[]; ready: boolean; off: boolean; on: boolean };
   /** Games whose hosts can turn captions on for their room (captions.follow). */
   captionRooms: { apps: AppRef[] };
   /** Apps that play sound (audio.play); outputs = where the box can play it. */
@@ -30,16 +34,18 @@ const ref = (g: InstalledGame, approved: boolean): AppRef => ({ id: g.id, name: 
 const live = (a: AppRef) => a.enabled && a.approved;
 
 /** games: apps only (integrations left out). inputs/outputs: the broker's counts (undefined: it didn't answer). */
-export function capabilitiesOf(games: InstalledGame[], hw: { inputs?: number; outputs?: number }): Capabilities {
+export function capabilitiesOf(games: InstalledGame[], hw: { inputs?: number; outputs?: number; micMuted?: boolean }, captionsOff = false): Capabilities {
   const listen = games.filter((g) => g.manifest.audio?.listen).map((g) => ref(g, Boolean(g.listenApproved)));
   const captions = games.filter((g) => g.manifest.captions?.show).map((g) => ref(g, Boolean(g.captionsApproved)));
   const inputs = hw.inputs ?? 0;
   // Captions need an app that may show them. A captioning app usually hears the mic too, so
   // it needs a microphone; one that only shows captions (from another source) doesn't.
   const captionsReady = games.some((g) => g.manifest.captions?.show && g.enabled && g.captionsApproved && (!g.manifest.audio?.listen || (g.listenApproved && (hw.inputs === undefined || inputs > 0))));
+  const muted = Boolean(hw.micMuted);
+  const usesMic = games.some((g) => g.manifest.captions?.show && g.manifest.audio?.listen && g.enabled && g.captionsApproved);
   return {
-    listen: { apps: listen, inputs, ready: listen.some(live) && inputs > 0 },
-    captions: { apps: captions, ready: captionsReady },
+    listen: { apps: listen, inputs, ready: listen.some(live) && inputs > 0, muted },
+    captions: { apps: captions, ready: captionsReady, off: captionsOff, on: captionsReady && !captionsOff && !(muted && usesMic) },
     captionRooms: { apps: games.filter((g) => g.manifest.captions?.follow).map((g) => ref(g, true)) },
     sound: { apps: games.filter((g) => g.manifest.audio?.play).map((g) => ref(g, true)), outputs: hw.outputs ?? 0 },
   };

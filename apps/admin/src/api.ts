@@ -205,6 +205,7 @@ export type SceneStep =
   | { do: "media"; tvs: string[]; gameId: string; itemId: string }
   | { do: "idle"; tvs: string[] }
   | { do: "captions"; tvs: string[]; on: boolean }
+  | { do: "switch"; what: "mic" | "captions"; on: boolean }
   | { do: "off"; tvs: string[] }
   | { do: "endRooms" }
   | { do: "announce"; text: string; minutes?: number }
@@ -535,8 +536,10 @@ export const api = {
   /** Box 0.42.0: caption TVs, the followed room, the style. */
   /** Box 0.42.3: what the box can do now (who supplies and who uses each feature). */
   capabilities: () => call<Capabilities>("GET", "/capabilities"),
+  /** Box 0.43.0: the microphone's hard mute. */
+  setMic: (muted: boolean) => call<{ muted: boolean }>("PUT", "/mic", { muted }),
   captions: () => call<CaptionView>("GET", "/captions"),
-  setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null }) => call<CaptionView>("PUT", "/captions", patch),
+  setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null; off?: boolean }) => call<CaptionView>("PUT", "/captions", patch),
   discover: () => call<{ found: number; errors: string[] }>("POST", "/broker/discover", {}),
   /** Every TV, ignored ones too (box 0.15.2): the TVs page. Elsewhere use displays(). */
   displaysAll: () => call<Display[]>("GET", "/broker/displays?health=1&all=1"),
@@ -694,6 +697,8 @@ export interface AudioState {
   bluetooth: BluetoothStatus | null;
   /** Box 0.40.0 */
   inputs?: AudioInputView[];
+  /** Box 0.43.0: staff switched the microphone off. */
+  micMuted?: boolean;
 }
 /** Box 0.40.0: a microphone input (apps/broker/src/audio/inputs.ts InputView). */
 export interface AudioInputView {
@@ -741,6 +746,8 @@ export interface AppDownload {
 export interface CaptionView {
   always: string[];
   style: { caps?: boolean; size?: "small" | "medium" | "large" };
+  /** Box 0.43.0: staff switched captions off box-wide. */
+  off?: boolean;
   following?: { gameId: string; gameName: string; room: string; since: string };
   /** The TVs that get captions right now. */
   tvs: string[];
@@ -756,8 +763,9 @@ export interface AppRef {
   approved: boolean;
 }
 export interface Capabilities {
-  listen: { apps: AppRef[]; inputs: number; ready: boolean };
-  captions: { apps: AppRef[]; ready: boolean };
+  listen: { apps: AppRef[]; inputs: number; ready: boolean; muted: boolean };
+  /** ready: show captions controls; on: captions can appear now (not switched off, mic not muted). */
+  captions: { apps: AppRef[]; ready: boolean; off: boolean; on: boolean };
   captionRooms: { apps: AppRef[] };
   sound: { apps: AppRef[]; outputs: number };
 }

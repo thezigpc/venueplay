@@ -74,7 +74,7 @@ export class AppListen {
       names?: () => Promise<Record<string, string>>;
       /** A game's status, for "is the followed room still open" (undefined: can't tell). */
       status?: (game: InstalledGame) => Promise<GameStatus | undefined>;
-      /** Box 0.42.3: the box can caption at all (capabilities.ts captions.ready). */
+      /** Box 0.42.3: the box can caption now (capabilities.ts; box 0.43.0: captions.on, not switched off, mic not muted). */
       available?: () => Promise<boolean>;
     },
   ) {}
@@ -162,6 +162,16 @@ export class AppListen {
   }
   startFollowCheck(intervalMs = 60_000) {
     setInterval(() => void this.checkFollow().catch(() => undefined), intervalMs).unref();
+  }
+
+  /** Box 0.43.0: captions off (or back on) box-wide. Off clears every TV now. */
+  async setOff(off: boolean): Promise<void> {
+    await this.o.settings.update((s) => {
+      if (off) s.off = true;
+      else delete s.off;
+    });
+    this.o.log.info("captions", off ? "captions switched off" : "captions switched on", {});
+    if (off) await this.o.brokerCall("POST", "/captions/clear", {}).catch(() => undefined);
   }
 
   /** Scenes and the admin: turn captions on or off for these TVs. */
@@ -365,6 +375,8 @@ export class AppListen {
           const who = this.o.games.get(this.captioning.gameId)?.manifest.name ?? "Another app";
           throw new HttpError(409, `${who} is showing captions now.`);
         }
+        // Box 0.43.0: staff switched captions off: nothing is shown (the TVs were cleared then).
+        if (this.o.settings.get().off) return void res.json({ shown: [], skipped: [], note: "Staff switched captions off at the box (TVs and Devices)." } satisfies CaptionResult);
         this.captionsOn(game);
         // Box 0.42.0: the box decides where captions go; the app's list only narrows it.
         const target = await this.targetTvs();
@@ -432,13 +444,14 @@ export class AppListen {
       return {
         always: c.always,
         style: c.style,
+        off: Boolean(c.off),
         ...(f ? { following: { ...f, gameName: this.o.games.get(f.gameId)?.manifest.name ?? f.gameId } } : {}),
         tvs: t.tvs,
         ...(this.captioning ? { captioning: { gameId: this.captioning.gameId, name: this.o.games.get(this.captioning.gameId)?.manifest.name ?? this.captioning.gameId } } : {}),
       };
     };
     app.get("/api/captions", h(async (_req, res) => res.json(await view())));
-    /** { always?, style?, following?: { gameId, room } | null } */
+    /** { always?, style?, following?: { gameId, room } | null, off? } */
     app.put(
       "/api/captions",
       h(async (req, res) => {
@@ -456,6 +469,10 @@ export class AppListen {
           if (typeof st !== "object" || (st.caps !== undefined && typeof st.caps !== "boolean") || (st.size !== undefined && !["small", "medium", "large"].includes(st.size as string)))
             throw new HttpError(400, 'style: { caps?: true/false, size?: "small" | "medium" | "large" }');
           await this.o.settings.update((s) => void (s.style = { ...(st.caps === true ? { caps: true } : {}), ...(st.size === "small" || st.size === "large" ? { size: st.size } : {}) }));
+        }
+        if (b.off !== undefined) {
+          if (typeof b.off !== "boolean") throw new HttpError(400, "off: true or false");
+          await this.setOff(b.off);
         }
         if (b.following === null) {
           const f = this.o.settings.get().follow;

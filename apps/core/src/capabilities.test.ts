@@ -29,3 +29,11 @@ test("box 0.42.3: captions are ready only with a captioning app that's on, allow
   const l = capabilitiesOf([cc({ captionsApproved: false })], { inputs: 2 });
   assert.deepEqual([l.listen.ready, l.listen.inputs, l.captions.apps[0]], [true, 2, { id: "captions", name: "Captions", enabled: true, approved: false }]);
 });
+
+test("box 0.43.0: captions are 'on' only when not switched off and the mic isn't muted", () => {
+  const cc = game("captions", manifest({ name: "Captions", audio: { listen: true }, captions: { show: true } }), { listenApproved: true, captionsApproved: true });
+  const c = (hw: { inputs?: number; micMuted?: boolean }, off = false) => capabilitiesOf([cc], hw, off);
+  assert.deepEqual([c({ inputs: 1 }).captions.on, c({ inputs: 1 }, true).captions.on, c({ inputs: 1, micMuted: true }).captions.on], [true, false, false]);
+  assert.equal(c({ inputs: 1, micMuted: true }).captions.ready, true, "controls stay (to switch the mic back on)");
+  assert.equal(c({ inputs: 1, micMuted: true }).listen.muted, true);
+});

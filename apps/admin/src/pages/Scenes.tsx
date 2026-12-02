@@ -68,6 +68,8 @@ export function describeStep(step: SceneStep, displays: Display[], games: Game[]
       return "Clear the countdown";
     case "stopSound":
       return "Stop all sound (music, apps)";
+    case "switch":
+      return `${step.what === "mic" ? "Microphone" : "Captions (whole box)"} ${step.on ? "on" : "off"}`;
   }
 }
 
@@ -87,6 +89,10 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "off", label: "Stop casting" },
   { kind: "captions-on", label: "Captions on (live captions on these TVs)" },
   { kind: "captions-off", label: "Captions off" },
+  { kind: "switch-captions-on", label: "Captions on for the whole box" },
+  { kind: "switch-captions-off", label: "Captions off for the whole box" },
+  { kind: "switch-mic-on", label: "Microphone on" },
+  { kind: "switch-mic-off", label: "Microphone off (nothing can hear it)" },
   { kind: "app", label: "Open an app on the TV (Roku, Apple TV)" },
   { kind: "channel", label: "TV channel (antenna)" },
   { kind: "wait", label: "Wait" },
@@ -114,6 +120,11 @@ function newStep(kind: string, displays: Display[], castable: Game[]): SceneStep
     case "captions-on":
     case "captions-off":
       return { do: "captions", on: kind === "captions-on", tvs: [] };
+    case "switch-captions-on":
+    case "switch-captions-off":
+    case "switch-mic-on":
+    case "switch-mic-off":
+      return { do: "switch", what: kind.includes("mic") ? "mic" : "captions", on: kind.endsWith("-on") };
     case "app":
       return { do: "app", appId: "", tvs: [] };
     case "channel":
@@ -368,7 +379,11 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
         <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable)])}>
           <option value="">Pick what happens next…</option>
           {/* Box 0.42.3: captions steps only when a captioning app is installed. */}
-          {ADD.filter((a) => !a.kind.startsWith("captions-") || games.some((g) => g.manifest.captions?.show)).map((a) => (
+          {ADD.filter(
+            (a) =>
+              (!a.kind.includes("captions-") || games.some((g) => g.manifest.captions?.show)) &&
+              (!a.kind.startsWith("switch-mic") || games.some((g) => g.manifest.audio?.listen)),
+          ).map((a) => (
             <option key={a.kind} value={a.kind}>
               {a.label}
             </option>

@@ -153,7 +153,7 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
     h(async (_req, res) => {
       if (!audio) return void res.json({ available: false, outputs: [], sessions: [], bluetooth: null });
       const [outputs, bluetooth] = await Promise.all([a().engine.outputs(), audio.bluetooth ? audio.bluetooth.status() : Promise.resolve(null)]);
-      res.json({ available: true, outputs, sessions: a().engine.list(), bluetooth, inputs: audio.inputs?.list() ?? [] });
+      res.json({ available: true, outputs, sessions: a().engine.list(), bluetooth, inputs: audio.inputs?.list() ?? [], micMuted: audio.inputs?.muted ?? false });
     }),
   );
 
@@ -229,6 +229,16 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
   );
   /** The level meter: { level: dBFS peak, live } (a one-second sample when nobody listens). */
   app.get("/audio/inputs/:id/level", h(async (req, res) => res.json(await inp().sample(req.params.id))));
+  /** Box 0.43.0: { muted } — the microphone's hard mute (TVs and Devices, scenes). */
+  app.get("/audio/mic", (_req, res) => res.json({ muted: audio?.inputs?.muted ?? false }));
+  app.put(
+    "/audio/mic",
+    h(async (req, res) => {
+      if (typeof req.body?.muted !== "boolean") return void res.status(400).json({ error: "muted: true or false" });
+      await inp().setMuted(req.body.muted);
+      res.json({ muted: inp().muted });
+    }),
+  );
   app.get("/audio/listen", (req, res) => res.json(audio?.inputs ? audio.inputs.sessionsOf(str(req.query.owner)) : []));
   /** { owner, input?, sampleRate?, channels? } */
   app.post(
