@@ -106,6 +106,7 @@ export class AppListen {
       ...(f && gameId ? { mine: f.gameId === gameId && (!room || f.room === room.toUpperCase()) } : {}),
       tvs,
       active: Boolean(this.captioning),
+      style: this.o.settings.get().style,
     };
   }
 

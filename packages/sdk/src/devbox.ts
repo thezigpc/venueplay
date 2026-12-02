@@ -880,6 +880,7 @@ export function mockBox(o: MockBoxOptions) {
         ...(captionFollow ? { following: captionFollow, mine: !room || room.toUpperCase() === captionFollow.room } : {}),
         tvs: captionFollow && first ? [first] : [],
         active: Boolean(captionsOnAt),
+        style: {},
       });
       if (req.url.startsWith(CAPTION_PATHS.target)) {
         if (req.method !== "GET") return json(405, { error: "GET" });

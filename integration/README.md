@@ -21,6 +21,12 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.29.1
+
+- `bg.captions.target()` also returns `style` `{ caps?, size? }`, the venue's caption style,
+  so an app's own caption views (its TV page, a preview) can match the TVs. Small is about
+  0.75× and large about 1.4× the usual size.
+
 ## What's new in SDK 0.29.0 (box 0.42.0: captions go where the venue says)
 
 - The box decides which TVs get captions: TVs the venue switched on (Connected devices, or a

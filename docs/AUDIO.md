@@ -183,7 +183,7 @@ await bg.captions.clear();
     room" on the Rooms page). The captions move with the room as it's cast to other TVs, and
     stop when the room ends (`room_closed`, or the game stops listing it) or on
     `bg.captions.unfollow(roomCode)`. One room at a time; the newest choice wins.
-    `bg.captions.target(roomCode)` says where they go now and whether that room is `mine`.
+    `bg.captions.target(roomCode)` says where they go now, whether that room is `mine`, and (SDK 0.29.1) the venue's `style`.
 
   Nothing else gets captions: a TV showing the menu or the photo wall stays clear. With no
   caption TVs, `show` returns `{ shown: [], note }` (the note says why). `show`'s `tvs`
