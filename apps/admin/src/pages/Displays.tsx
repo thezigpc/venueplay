@@ -86,7 +86,6 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
             <CastFromGames />
           </div>
         )}
-        {!sel && <RoomDevices displays={list} />}
         {groups.length > 0 && (
           <div className="chips" role="group" aria-label="Filter by room">
             <button type="button" className={`chip${group ? "" : " on"}`} aria-pressed={!group} onClick={() => setGroup("")}>
@@ -125,6 +124,7 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
           </details>
         )}
         {list.length > 0 && !sel && <p className="muted small-print">Tap a TV to control it.</p>}
+        {!sel && <RoomDevices displays={list} />}
       </div>
       {sel && (
         <TvPanel key={sel.id} d={sel} tab={tab} prev={neighbour(-1)} next={neighbour(1)} busy={busy} run={run} reload={displays.reload} previews={previews} startup={startup.data?.[sel.id]} games={games.data ?? []} media={providers} reloadMedia={media.reload} />

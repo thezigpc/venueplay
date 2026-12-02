@@ -46,13 +46,16 @@ export function RoomDevices({ displays }: { displays: Display[] }) {
   };
   const appName = (owner: string) => (owner === "admin" ? "a test" : (games.data?.find((g) => `app:${g.id}` === owner)?.context.game.displayName ?? owner.replace(/^app:/, "")));
   return (
-    <section className="device-strip" aria-label="Devices">
+    <section className="device-section" aria-labelledby="devices-head">
+      <h2 id="devices-head">Devices</h2>
+      <div className="device-strip">
       {mic && <MicCard caps={c} inputs={inputs} muted={Boolean(a.micMuted)} appName={appName} reload={reload} />}
       {cc && captions.data && <CaptionsSwitchCard caps={c} view={captions.data} games={games.data ?? []} name={name} reload={reload} />}
       {outputs.length > 0 && <SpeakersCard outputs={outputs} appName={appName} reload={audio.reload} />}
       {groups.map((g) => (
         <PluginCard key={g.integration.id} g={g} reload={plugins.reload} />
       ))}
+      </div>
     </section>
   );
 }

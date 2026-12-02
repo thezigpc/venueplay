@@ -478,7 +478,9 @@ button.tv-tile.selected { border-color: var(--primary); }
 .dot.listening { background: #ef4444; box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.25); }
 
 /* Box 0.43.0: TVs and Devices — the device cards above the TV wall. */
-.device-strip { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); margin-bottom: 16px; }
+.device-section { margin-top: 24px; padding-top: 12px; border-top: 1px solid #252c55; }
+.device-section > h2 { margin: 0 0 12px; }
+.device-strip { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 .device-card { background: var(--surface); border: 2px solid #2c3566; border-radius: 14px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 .device-card.wide { grid-column: 1 / -1; }
 .device-card.dim { border-style: dashed; opacity: 0.85; }
