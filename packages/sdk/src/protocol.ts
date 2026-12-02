@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.28.0";
+export const SDK_VERSION = "0.28.1";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -828,6 +828,11 @@ export interface ListenOptions {
   channels?: 1 | 2;
   /** Only "s16le" (signed 16-bit little-endian, interleaved) for now. */
   format?: "s16le";
+  /**
+   * SDK 0.28.1: take the input from another app that's listening to it (that app's session
+   * ends "replaced"). Without it, listen answers 409 "<App> is using <input>".
+   */
+  replace?: boolean;
 }
 
 /**

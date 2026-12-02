@@ -21,6 +21,12 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.28.1
+
+- `ListenOptions` declares `replace?: boolean` (it already worked at runtime): take the input
+  from another app; without it, `listen` answers 409 "<App> is using <input>".
+- Nothing else changed.
+
 ## What's new in SDK 0.28.0 (box 0.40.0: microphone input and live captions)
 
 - **The box's microphone input:** declare `"audio": { "listen": true }` (with `play` or on its
@@ -34,7 +40,7 @@ the SDK or the platform, write it under "SDK requests" in your report (step 9).
   - `await mic.ended` resolves with `{ reason, message }`. The reason is `stopped` (you or
     staff), `replaced`, `disconnected` (unplugged, or the box restarted) or `error`. Show staff
     the message. `await mic.stop()` ends it with `stopped`.
-  - One listener per input. Another app's input answers 409 unless you pass `replace: true`.
+  - One listener per input. Another app's input answers 409 unless you pass `replace: true` (declared in ListenOptions since 0.28.1).
   - Errors are AudioError with `.status`: 403 (not declared, or not allowed yet), 404 (no
     such input), 409 (another app is using it), 503 (the box's sound service isn't answering).
   - The box never records or stores the sound. Don't you either, unless the venue asked.
