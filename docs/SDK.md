@@ -66,7 +66,10 @@ app hear the box's microphone input (a USB audio card or mic the venue plugs in)
 `bg.captions.show({ text, final, tvs? })`; the box draws a caption bar over its TVs.
 The venue allows both per app under Settings → Connected devices. Games that place
 captions themselves declare `"captions": { "place": true }` and call `watchCaptions(fn)`
-(client) on their TV page; the box then leaves its bar off that page. Guide:
+(client) on their TV page; the box then leaves its bar off that page. SDK 0.29.0 (box
+0.42.0): the box decides which TVs get captions (the venue's caption TVs, and the room a host
+chose); a game declares `"captions": { "follow": true }` and calls
+`bg.captions.follow(roomCode)` / `unfollow(roomCode)` from its host controls. Guide:
 [AUDIO.md](AUDIO.md) "Microphone input and captions".
 
 **Video on TVs (SDK 0.17.0, box 0.27.0):** `"video": { "play": true }` lets an app hand a

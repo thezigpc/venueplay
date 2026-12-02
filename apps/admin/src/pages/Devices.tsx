@@ -47,6 +47,7 @@ export function DevicesPage() {
       ) : null}
 
       {listenApps.length > 0 && <ListenApps apps={listenApps} reload={games.reload} />}
+      {(games.data ?? []).some((g) => g.manifest.captions?.show) && <CaptionsCard />}
 
       <section className="card stack-gap">
         <h2>Apps that play sound</h2>
@@ -439,6 +440,85 @@ function ListenApps({ apps, reload }: { apps: Game[]; reload: () => Promise<void
           </li>
         ))}
       </ul>
+      {msg && <p className="error">{msg}</p>}
+    </section>
+  );
+}
+
+/**
+ * Box 0.42.0: where live captions go. TVs switched on here (or by a scene) show captions
+ * whenever an app captions; a game's host can also turn them on for their room (the TVs
+ * showing it get them until the room ends). Nothing else gets captions.
+ */
+function CaptionsCard() {
+  const cap = useLoad(api.captions, 5000);
+  const tvs = useLoad(api.displays);
+  const [msg, setMsg] = useState("");
+  const c = cap.data;
+  const save = async (patch: Parameters<typeof api.setCaptions>[0]) => {
+    setMsg("");
+    try {
+      await api.setCaptions(patch);
+      await cap.reload();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+  };
+  const list = (tvs.data ?? []).filter((d) => !d.ignored);
+  const name = (id: string) => {
+    const d = list.find((x) => x.id === id);
+    return d ? d.label || d.name : id;
+  };
+  return (
+    <section className="card stack-gap">
+      <h2>Where captions show</h2>
+      <p className="muted">
+        Captions only go to the TVs you switch on here (scenes can switch them too), and to the TVs showing a game room whose host turned captions on for it. That lasts until the room ends.
+        TVs showing the menu or the photo wall stay clear unless you switch them on.
+      </p>
+      {cap.error && <p className="error">{cap.error}</p>}
+      {c && (
+        <>
+          <div className="stack-gap">
+            {list.map((d) => (
+              <label key={d.id} className="inline">
+                <input
+                  type="checkbox"
+                  checked={c.always.includes(d.id)}
+                  onChange={(e) => void save({ always: e.target.checked ? [...c.always, d.id] : c.always.filter((x) => x !== d.id) })}
+                />{" "}
+                {d.label || d.name}
+              </label>
+            ))}
+            {!list.length && <p className="muted">No TVs yet.</p>}
+          </div>
+          {c.following ? (
+            <p>
+              Following <b>{c.following.gameName}</b> room <b>{c.following.room}</b> (its host turned captions on).{" "}
+              <button type="button" onClick={() => void save({ following: null })}>
+                Stop
+              </button>
+            </p>
+          ) : null}
+          <p className="muted">
+            {c.tvs.length ? `Showing on: ${c.tvs.map(name).join(", ")}.` : "No TV shows captions right now."}
+            {c.captioning ? ` ${c.captioning.name} is captioning.` : ""}
+          </p>
+          <div className="inline">
+            <label className="inline">
+              <input type="checkbox" checked={Boolean(c.style.caps)} onChange={(e) => void save({ style: { ...c.style, caps: e.target.checked } })} /> ALL CAPS
+            </label>
+            <label className="inline">
+              <span className="muted">Size</span>
+              <select value={c.style.size ?? "medium"} onChange={(e) => void save({ style: { ...c.style, size: e.target.value as "small" | "medium" | "large" } })}>
+                <option value="small">Small</option>
+                <option value="medium">Medium</option>
+                <option value="large">Large</option>
+              </select>
+            </label>
+          </div>
+        </>
+      )}
       {msg && <p className="error">{msg}</p>}
     </section>
   );

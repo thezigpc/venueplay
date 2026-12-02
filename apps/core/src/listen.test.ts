@@ -1,4 +1,7 @@
-import { createLogger } from "@bargames/common";
+import { createLogger, JsonStore } from "@bargames/common";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { validateManifest, type BarGamesEvent, type GameManifest } from "@bargames/sdk";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
@@ -7,7 +10,7 @@ import { test } from "node:test";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { HttpError, type GameRegistry } from "./games.js";
 import { AppListen } from "./listen.js";
-import type { InstalledGame } from "./state.js";
+import type { CaptionSettings, InstalledGame } from "./state.js";
 
 function manifest(extra: Record<string, unknown> = {}): GameManifest {
   const r = validateManifest({ id: "captions", name: "Captions", kind: "app", version: "0.1.0", image: "x/cc:0.1.0", port: 3000, sdk: { version: "0.28.0", level: 1 }, routes: { player: "/" }, audio: { listen: true }, captions: { show: true }, ...extra });
@@ -18,7 +21,11 @@ function game(id: string, m: GameManifest, extra: Partial<InstalledGame> = {}): 
   return { id, manifest: m, source: { kind: "url", ref: "x" }, verified: false, installedAt: "", updatedAt: "", enabled: true, branding: {}, token: `tok-${id}`, ...extra } as InstalledGame;
 }
 
-async function setup(games: InstalledGame[]) {
+async function setup(games: InstalledGame[], captions: CaptionSettings = { always: ["roku:1"], style: {} }) {
+  const settings = new JsonStore<CaptionSettings>(path.join(mkdtempSync(path.join(tmpdir(), "bg-cap-")), "captions.json"), captions);
+  /** Which room each TV shows (tvWatch's view), for following a room. */
+  const casting: { id: string; gameId: string; room: string }[] = [];
+  const rooms: Record<string, string[]> = {};
   const calls: { method: string; sub: string; body?: unknown }[] = [];
   const sessions: Record<string, unknown>[] = [];
   const inputs: Record<string, unknown>[] = [{ id: "in:Device-0", name: "PA aux", available: true, default: true }];
@@ -38,6 +45,9 @@ async function setup(games: InstalledGame[]) {
     publish: (e) => events.push(e),
     log: createLogger("t", "error"),
     idleMs: 60,
+    settings,
+    casting: async () => casting,
+    status: async (g) => (rooms[g.id] ? { ok: true, sdkVersion: "0.29.0", rooms: rooms[g.id].map((code) => ({ code, players: 0 })) } : undefined) as never,
     brokerCall: async (method, sub, body) => {
       calls.push({ method, sub, body });
       if (sub === "/audio/inputs") return inputs;
@@ -64,6 +74,7 @@ async function setup(games: InstalledGame[]) {
     if (!g) throw new HttpError(401, "bad game token");
     return g;
   });
+  listen.mountAdmin(app);
   app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => res.status(err.status ?? 500).json({ error: err.message }));
   const server = app.listen(0);
   const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -78,7 +89,7 @@ async function setup(games: InstalledGame[]) {
     }
     return { status: r.status, json, buf };
   };
-  return { calls, sessions, inputs, events, listen, call, close: () => (server.close(), pcmServer.close()) };
+  return { calls, sessions, inputs, events, listen, call, settings, casting, rooms, close: () => (server.close(), pcmServer.close()) };
 }
 
 test("listen: inputs before approval; listen needs the venue's OK; other apps' inputs are busy (409 without replace)", async () => {
@@ -160,6 +171,58 @@ test("captions: need captions.show and approval; captions_on/off with no text; o
     assert.ok(t.calls.some((c) => c.sub === "/audio/listen/ls-7/stop"));
     assert.equal(t.calls.at(-1)?.sub, "/captions/clear");
     assert.equal(t.events.at(-1)?.type, "captions_off");
+  } finally {
+    t.close();
+  }
+});
+
+test("box 0.42.0: captions go to the venue's caption TVs and the room a host chose; it ends with the room; style", async () => {
+  const bingo = game("bingo", manifest({ id: "bingo", name: "Bingo", audio: undefined, captions: { follow: true } }));
+  const t = await setup([game("captions", manifest(), { captionsApproved: true }), bingo, game("trivia", manifest({ id: "trivia", name: "Trivia", audio: undefined, captions: undefined }))], { always: [], style: {} });
+  try {
+    const shows = () => t.calls.filter((c) => c.sub === "/captions");
+    // No caption TVs: nothing shown, and the app is told why.
+    const none = await t.call("POST", "/internal/captions/show", "tok-captions", { text: "hello", final: true });
+    assert.deepEqual([none.json.shown, typeof none.json.note], [[], "string"]);
+    assert.deepEqual((shows().at(-1)?.body as { tvs: string[] }).tvs, [], "sent with no TVs (clears ones that just stopped)");
+
+    // A host chooses captions for room KQ7P, shown on two TVs; another TV shows the menu.
+    assert.equal((await t.call("POST", "/internal/captions/follow", "tok-trivia", { room: "AB", on: true })).status, 403, "needs captions.follow");
+    assert.equal((await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "../x", on: true })).status, 400);
+    t.casting.push({ id: "roku:1", gameId: "bingo", room: "KQ7P" }, { id: "roku:2", gameId: "bingo", room: "KQ7P" }, { id: "roku:3", gameId: "bingo", room: "ZZZZ" });
+    const f = await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "kq7p", on: true });
+    assert.deepEqual([f.json.mine, f.json.tvs, (f.json.following as { room: string }).room], [true, ["roku:1", "roku:2"], "KQ7P"]);
+    await t.call("POST", "/internal/captions/show", "tok-captions", { text: "B 12", final: true });
+    assert.deepEqual((shows().at(-1)?.body as { tvs: string[] }).tvs, ["roku:1", "roku:2"]);
+    // The app's own list only narrows it.
+    await t.call("POST", "/internal/captions/show", "tok-captions", { text: "B 13", final: true, tvs: ["roku:2", "roku:3"] });
+    assert.deepEqual((shows().at(-1)?.body as { tvs: string[] }).tvs, ["roku:2"]);
+
+    // Always-on TVs (scenes, Connected devices) add to it; the style goes along.
+    const put = await t.call("PUT", "/api/captions", "", { always: ["vb:bar"], style: { caps: true, size: "large" } });
+    assert.deepEqual([put.json.always, put.json.style, put.json.tvs], [["vb:bar"], { caps: true, size: "large" }, ["vb:bar", "roku:1", "roku:2"]]);
+    await t.call("POST", "/internal/captions/show", "tok-captions", { text: "N 40", final: true });
+    assert.deepEqual(shows().at(-1)?.body, { text: "N 40", final: true, tvs: ["vb:bar", "roku:1", "roku:2"], style: { caps: true, size: "large" } });
+    assert.equal((await t.call("PUT", "/api/captions", "", { style: { size: "huge" } })).status, 400);
+
+    // The room ends: following stops, its TVs are cleared (the always-on TV keeps captions).
+    await t.listen.roomClosed("bingo", "KQ7P");
+    assert.deepEqual(t.calls.at(-1), { method: "POST", sub: "/captions/clear", body: { tvs: ["roku:1", "roku:2"] } });
+    assert.equal(t.settings.get().follow, undefined);
+    assert.deepEqual((await t.call("GET", "/internal/captions/target", "tok-bingo")).json, { tvs: ["vb:bar"], active: true });
+
+    // Following again, then the game stops listing the room (no room_closed): ends after two checks.
+    await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "KQ7P", on: true });
+    t.rooms.bingo = ["ZZZZ"];
+    await t.listen.checkFollow();
+    assert.ok(t.settings.get().follow, "one miss: kept");
+    await t.listen.checkFollow();
+    assert.equal(t.settings.get().follow, undefined);
+    // Another room's host turning theirs off doesn't touch the followed room; staff can stop it.
+    await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "KQ7P", on: true });
+    await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "ZZZZ", on: false });
+    assert.equal(t.settings.get().follow?.room, "KQ7P");
+    assert.equal((await t.call("PUT", "/api/captions", "", { following: null })).json.following, undefined);
   } finally {
     t.close();
   }

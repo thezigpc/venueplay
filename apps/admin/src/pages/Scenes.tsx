@@ -52,6 +52,8 @@ export function describeStep(step: SceneStep, displays: Display[], games: Game[]
       return `${gameName(step.gameId)} list: ${on}`;
     case "idle":
       return `Idle screen: ${on}`;
+    case "captions":
+      return `Captions ${step.on ? "on" : "off"}: ${on}`;
     case "off":
       return `Stop casting: ${on}`;
     case "endRooms":
@@ -83,6 +85,8 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "game", label: "Show a game or app (from the box)" },
   { kind: "idle", label: "Idle screen" },
   { kind: "off", label: "Stop casting" },
+  { kind: "captions-on", label: "Captions on (live captions on these TVs)" },
+  { kind: "captions-off", label: "Captions off" },
   { kind: "app", label: "Open an app on the TV (Roku, Apple TV)" },
   { kind: "channel", label: "TV channel (antenna)" },
   { kind: "wait", label: "Wait" },
@@ -107,6 +111,9 @@ function newStep(kind: string, displays: Display[], castable: Game[]): SceneStep
     case "idle":
     case "off":
       return { do: kind, tvs: [] };
+    case "captions-on":
+    case "captions-off":
+      return { do: "captions", on: kind === "captions-on", tvs: [] };
     case "app":
       return { do: "app", appId: "", tvs: [] };
     case "channel":
@@ -472,6 +479,15 @@ function StepFields({ step, onChange, displays, castable, apps, games }: { step:
   const toggle = (id: string, on: boolean) => onChange({ ...step, tvs: on ? [...step.tvs.filter((t) => t !== id), id] : step.tvs.filter((t) => t !== id) });
   return (
     <>
+      {step.do === "captions" && (
+        <label className="inline">
+          Captions
+          <select value={step.on ? "on" : "off"} onChange={(e) => onChange({ ...step, on: e.target.value === "on" })}>
+            <option value="on">On: these TVs show live captions</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+      )}
       {step.do === "power" && (
         <label className="inline">
           Power
@@ -552,7 +568,7 @@ function StepFields({ step, onChange, displays, castable, apps, games }: { step:
         )}
       </div>
       {!eligible.length && <p className="muted small-print">No TV can do this yet. Pair a TV's control (TVs → the TV → Setup) for power, inputs and apps.</p>}
-      {eligible.length > 0 && others > 0 && step.do !== "game" && step.do !== "idle" && step.do !== "off" && <p className="muted small-print">{others} other TV{others === 1 ? "" : "s"} can't do this (no TV control paired, or no such input).</p>}
+      {eligible.length > 0 && others > 0 && step.do !== "game" && step.do !== "idle" && step.do !== "off" && step.do !== "captions" && <p className="muted small-print">{others} other TV{others === 1 ? "" : "s"} can't do this (no TV control paired, or no such input).</p>}
     </>
   );
 }

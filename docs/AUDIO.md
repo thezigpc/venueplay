@@ -175,7 +175,22 @@ await bg.captions.clear();
 - **Ends:** `stopped` (you or staff), `replaced` (another listener took the input),
   `disconnected` (unplugged, or the box restarted), `error`. The message is for staff.
 - **One listener per input**; one app shows captions at a time.
-- **Where captions show:** the box's plugged-in screens, TVs it casts to (Apple TVs, Rokus,
+- **Which TVs (box 0.42.0, SDK 0.29.0):** the box decides, not the app. Captions go to:
+  - TVs the venue switched on for captions (Settings → Connected devices → "Where captions
+    show", or a scene's "Captions on/off" step); and
+  - the TVs showing the room a host chose: a game with `"captions": { "follow": true }` calls
+    `bg.captions.follow(roomCode)` from its host controls (or staff press "Captions for this
+    room" on the Rooms page). The captions move with the room as it's cast to other TVs, and
+    stop when the room ends (`room_closed`, or the game stops listing it) or on
+    `bg.captions.unfollow(roomCode)`. One room at a time; the newest choice wins.
+    `bg.captions.target(roomCode)` says where they go now and whether that room is `mine`.
+
+  Nothing else gets captions: a TV showing the menu or the photo wall stays clear. With no
+  caption TVs, `show` returns `{ shown: [], note }` (the note says why). `show`'s `tvs`
+  only narrows the box's list.
+- **Style (box 0.42.0):** the venue picks ALL CAPS and the size (small, medium, large) on the
+  same card. Frames carry it as `style` (`watchCaptions` pages may use it too).
+- **Where they can be drawn:** the box's plugged-in screens, TVs it casts to (Apple TVs, Rokus,
   over AirPlay), the virtual test TV, and Venuebox apps that support captions. Not over a
   movie a TV plays itself, nor over a TV's own apps.
 - **The bar:** the last 2 lines (or the last line and the line in progress), bottom of the

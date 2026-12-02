@@ -9,11 +9,11 @@
 
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
-import type { Logger } from "@bargames/common";
-import { isIntegration, type AudioInput, type BarGamesEvent, type CaptionResult } from "@bargames/sdk";
+import type { JsonStore, Logger } from "@bargames/common";
+import { isIntegration, type AudioInput, type BarGamesEvent, type CaptionResult, type CaptionTarget, type GameStatus } from "@bargames/sdk";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { HttpError, type GameRegistry } from "./games.js";
-import type { InstalledGame } from "./state.js";
+import type { CaptionSettings, InstalledGame } from "./state.js";
 
 /** What the broker says about an input (apps/broker/src/audio/inputs.ts InputView). */
 interface BrokerInput {
@@ -66,8 +66,111 @@ export class AppListen {
       publish: (evt: BarGamesEvent) => void;
       log: Logger;
       idleMs?: number;
+      /** Box 0.42.0: caption TVs, the followed room, the style. */
+      settings: JsonStore<CaptionSettings>;
+      /** Which game room each TV shows (tvWatch's view). */
+      casting: () => Promise<{ id: string; gameId: string; room: string }[]>;
+      /** A game's status, for "is the followed room still open" (undefined: can't tell). */
+      status?: (game: InstalledGame) => Promise<GameStatus | undefined>;
     },
   ) {}
+
+  // ---------------------------------------------------------------- where captions go (box 0.42.0)
+
+  private castCache?: { at: number; list: { id: string; gameId: string; room: string }[] };
+  private async castingNow() {
+    if (this.castCache && Date.now() - this.castCache.at < 2000) return this.castCache.list;
+    const list = await this.o.casting().catch(() => this.castCache?.list ?? []);
+    this.castCache = { at: Date.now(), list };
+    return list;
+  }
+
+  /** The TVs that get captions now: the always-on ones plus the TVs showing the followed room. */
+  async targetTvs(): Promise<string[]> {
+    const c = this.o.settings.get();
+    const out = new Set(c.always);
+    const f = c.follow;
+    if (f) {
+      const g = this.o.games.get(f.gameId);
+      if (!g || !g.enabled) await this.unfollow(f.gameId, f.room, "game off");
+      else for (const t of await this.castingNow()) if (t.gameId === f.gameId && t.room.toUpperCase() === f.room) out.add(t.id);
+    }
+    return [...out];
+  }
+
+  async target(gameId?: string, room?: string): Promise<CaptionTarget> {
+    const tvs = await this.targetTvs();
+    const f = this.o.settings.get().follow;
+    return {
+      ...(f ? { following: f } : {}),
+      ...(f && gameId ? { mine: f.gameId === gameId && (!room || f.room === room.toUpperCase()) } : {}),
+      tvs,
+      active: Boolean(this.captioning),
+    };
+  }
+
+  /** A host chose captions for their room (the newest host wins). */
+  async follow(gameId: string, room: string): Promise<void> {
+    const r = room.trim().toUpperCase();
+    const before = this.o.settings.get().follow;
+    await this.o.settings.update((s) => void (s.follow = { gameId, room: r, since: new Date().toISOString() }));
+    this.castCache = undefined;
+    this.o.log.info("captions", "following a room", { game: gameId, room: r, ...(before ? { replaced: `${before.gameId}:${before.room}` } : {}) });
+  }
+
+  /** Stops following the room (if it's the one followed) and clears its TVs' captions. */
+  async unfollow(gameId: string, room: string, why: string): Promise<boolean> {
+    const f = this.o.settings.get().follow;
+    if (!f || f.gameId !== gameId || f.room !== room.trim().toUpperCase()) return false;
+    const tvs = (await this.castingNow()).filter((t) => t.gameId === gameId && t.room.toUpperCase() === f.room).map((t) => t.id);
+    await this.o.settings.update((s) => void delete s.follow);
+    this.castCache = undefined;
+    this.o.log.info("captions", "stopped following a room", { game: gameId, room: f.room, why });
+    const always = this.o.settings.get().always;
+    const clear = tvs.filter((t) => !always.includes(t));
+    if (clear.length) await this.o.brokerCall("POST", "/captions/clear", { tvs: clear }).catch(() => undefined);
+    return true;
+  }
+
+  /** The game said the room ended (room_closed), or tvWatch found it gone. */
+  async roomClosed(gameId: string, room: string): Promise<void> {
+    await this.unfollow(gameId, room, "room ended");
+  }
+
+  /** Every minute: a followed room the game no longer lists (twice running) ends the follow. */
+  private followMisses = 0;
+  async checkFollow(): Promise<void> {
+    const f = this.o.settings.get().follow;
+    if (!f || !this.o.status) return void (this.followMisses = 0);
+    const g = this.o.games.get(f.gameId);
+    if (!g || !g.enabled) return void (await this.unfollow(f.gameId, f.room, "game off"));
+    const st = await this.o.status(g).catch(() => undefined);
+    if (!st || !Array.isArray(st.rooms)) return;
+    if (st.rooms.some((r) => r.code.toUpperCase() === f.room)) return void (this.followMisses = 0);
+    if (++this.followMisses >= 2) {
+      this.followMisses = 0;
+      await this.unfollow(f.gameId, f.room, "room gone");
+    }
+  }
+  startFollowCheck(intervalMs = 60_000) {
+    setInterval(() => void this.checkFollow().catch(() => undefined), intervalMs).unref();
+  }
+
+  /** Scenes and the admin: turn captions on or off for these TVs. */
+  async setAlways(tvs: string[], on: boolean): Promise<string[]> {
+    await this.o.settings.update((s) => {
+      const set = new Set(s.always);
+      for (const t of tvs) on ? set.add(t) : set.delete(t);
+      s.always = [...set];
+    });
+    if (!on) {
+      const f = this.o.settings.get().follow;
+      const roomTvs = f ? (await this.castingNow()).filter((t) => t.gameId === f.gameId && t.room.toUpperCase() === f.room).map((t) => t.id) : [];
+      const clear = tvs.filter((t) => !roomTvs.includes(t));
+      if (clear.length) await this.o.brokerCall("POST", "/captions/clear", { tvs: clear }).catch(() => undefined);
+    }
+    return this.o.settings.get().always;
+  }
 
   // ---------------------------------------------------------------- checks
 
@@ -255,7 +358,19 @@ export class AppListen {
           throw new HttpError(409, `${who} is showing captions now.`);
         }
         this.captionsOn(game);
-        res.json(await this.o.brokerCall("POST", "/captions", { text: b.text, final: b.final, ...(tvs ? { tvs } : {}) }));
+        // Box 0.42.0: the box decides where captions go; the app's list only narrows it.
+        const target = await this.targetTvs();
+        const to = tvs ? target.filter((t) => tvs.includes(t)) : target;
+        if (!to.length) {
+          // Still sent (with no TVs), so TVs that just stopped being caption TVs get cleared.
+          await this.o.brokerCall("POST", "/captions", { text: b.text, final: b.final, tvs: [] }).catch(() => undefined);
+          const note = target.length
+            ? "None of those TVs is showing captions now."
+            : "No TV is set to show captions. Staff turn them on per TV (Settings → Connected devices, or a scene), or a host turns them on for their room.";
+          return void res.json({ shown: [], skipped: [], note } satisfies CaptionResult);
+        }
+        const style = this.o.settings.get().style;
+        res.json(await this.o.brokerCall("POST", "/captions", { text: b.text, final: b.final, tvs: to, ...(style.caps || style.size ? { style } : {}) }));
       }),
     );
 
@@ -270,6 +385,81 @@ export class AppListen {
         const r = await this.o.brokerCall("POST", "/captions/clear", tvs ? { tvs } : {});
         if (!tvs) this.captionsOff(game.id);
         res.json(r);
+      }),
+    );
+
+    const mayFollow = (game: InstalledGame) => {
+      if (!game.manifest.captions?.follow) throw new HttpError(403, 'This game didn\'t ask for captions on its rooms: add "captions": { "follow": true } to bargames.json.');
+    };
+    /** Box 0.42.0 (SDK 0.29.0): { room, on } → CaptionTarget. A host chose captions for their room. */
+    app.post(
+      "/internal/captions/follow",
+      h(async (req, res) => {
+        const game = auth(req);
+        mayFollow(game);
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        if (typeof b.room !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(b.room.trim()) || typeof b.on !== "boolean") throw new HttpError(400, "room (the room code) and on (true/false)");
+        if (b.on) await this.follow(game.id, b.room);
+        else await this.unfollow(game.id, b.room, "host turned it off");
+        res.json(await this.target(game.id, b.room));
+      }),
+    );
+    app.get(
+      "/internal/captions/target",
+      h(async (req, res) => {
+        const game = auth(req);
+        if (!game.manifest.captions?.follow && !game.manifest.captions?.show) throw new HttpError(403, 'Add "captions": { "follow": true } (or "show") to bargames.json.');
+        const room = typeof req.query.room === "string" ? req.query.room : undefined;
+        res.json(await this.target(game.id, room));
+      }),
+    );
+  }
+
+  /** Box 0.42.0: the admin's caption settings (Settings → Connected devices). Mount after staff auth. */
+  mountAdmin(app: Express): void {
+    const view = async () => {
+      const c = this.o.settings.get();
+      const t = await this.target();
+      const f = c.follow;
+      return {
+        always: c.always,
+        style: c.style,
+        ...(f ? { following: { ...f, gameName: this.o.games.get(f.gameId)?.manifest.name ?? f.gameId } } : {}),
+        tvs: t.tvs,
+        ...(this.captioning ? { captioning: { gameId: this.captioning.gameId, name: this.o.games.get(this.captioning.gameId)?.manifest.name ?? this.captioning.gameId } } : {}),
+      };
+    };
+    app.get("/api/captions", h(async (_req, res) => res.json(await view())));
+    /** { always?, style?, following?: { gameId, room } | null } */
+    app.put(
+      "/api/captions",
+      h(async (req, res) => {
+        const b = (req.body ?? {}) as Record<string, unknown>;
+        if (b.always !== undefined) {
+          if (!Array.isArray(b.always) || b.always.length > 100 || !b.always.every((t) => typeof t === "string")) throw new HttpError(400, "always: a list of TV ids");
+          const want = new Set(b.always as string[]);
+          const now = this.o.settings.get().always;
+          const off = now.filter((t) => !want.has(t));
+          if (off.length) await this.setAlways(off, false);
+          await this.setAlways([...want], true);
+        }
+        if (b.style !== undefined) {
+          const st = (b.style ?? {}) as Record<string, unknown>;
+          if (typeof st !== "object" || (st.caps !== undefined && typeof st.caps !== "boolean") || (st.size !== undefined && !["small", "medium", "large"].includes(st.size as string)))
+            throw new HttpError(400, 'style: { caps?: true/false, size?: "small" | "medium" | "large" }');
+          await this.o.settings.update((s) => void (s.style = { ...(st.caps === true ? { caps: true } : {}), ...(st.size === "small" || st.size === "large" ? { size: st.size } : {}) }));
+        }
+        if (b.following === null) {
+          const f = this.o.settings.get().follow;
+          if (f) await this.unfollow(f.gameId, f.room, "staff turned it off");
+        } else if (b.following !== undefined) {
+          // The Rooms page: staff turn captions on for a room (as its host could).
+          const f = (b.following ?? {}) as Record<string, unknown>;
+          const g = typeof f.gameId === "string" ? this.o.games.get(f.gameId) : undefined;
+          if (!g || !g.enabled || typeof f.room !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(f.room.trim())) throw new HttpError(400, "following: { gameId, room } of an open room, or null");
+          await this.follow(g.id, f.room);
+        }
+        res.json(await view());
       }),
     );
   }

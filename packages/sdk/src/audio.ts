@@ -16,7 +16,7 @@
 // false and every call rejects with AudioUnavailable: play through your own fallback (a
 // browser "speaker page", say). `bargames mock-box` pretends to play.
 
-import { AUDIO_PATHS, CAPTION_PATHS, ENV, LISTEN_PATHS, type CaptionResult, type CaptionShowOptions, type AudioInput, type AudioOutput, type AudioPlayOptions, type AudioSession, type ListenEndReason, type ListenOptions, type ListenSession } from "./protocol.js";
+import { AUDIO_PATHS, CAPTION_PATHS, ENV, LISTEN_PATHS, type CaptionResult, type CaptionShowOptions, type CaptionTarget, type AudioInput, type AudioOutput, type AudioPlayOptions, type AudioSession, type ListenEndReason, type ListenOptions, type ListenSession } from "./protocol.js";
 
 export interface AudioClientOptions {
   /** Default: process.env.BG_CORE_URL. */
@@ -204,15 +204,15 @@ export function createCaptions(opts: AudioClientOptions = {}) {
   const token = opts.token ?? env(ENV.token) ?? "";
   const doFetch = opts.fetch ?? fetch;
   const onBox = Boolean(coreUrl && token);
-  const call = async (path: string, body: unknown): Promise<CaptionResult> => {
+  const call = async <T = CaptionResult>(path: string, body?: unknown): Promise<T> => {
     if (!onBox) throw new AudioUnavailable("not running on a Bar Games box (no BG_CORE_URL / BG_GAME_TOKEN)");
     const res = await doFetch(coreUrl + path, {
-      method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-      body: JSON.stringify(body),
+      method: body === undefined ? "GET" : "POST",
+      headers: { authorization: `Bearer ${token}`, ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(10_000),
     });
-    const data = (await res.json().catch(() => ({}))) as CaptionResult & { error?: string };
+    const data = (await res.json().catch(() => ({}))) as T & { error?: string };
     if (!res.ok) throw new AudioError(res.status, data.error ?? `HTTP ${res.status}`);
     return data;
   };
@@ -220,6 +220,16 @@ export function createCaptions(opts: AudioClientOptions = {}) {
     onBox,
     show: (o: CaptionShowOptions) => call(CAPTION_PATHS.show, o),
     clear: (tvs?: string[]) => call(CAPTION_PATHS.clear, tvs ? { tvs } : {}),
+    /**
+     * SDK 0.29.0 (manifest captions.follow): the host chose captions for their room. The box
+     * puts captions on the TVs showing it (as they change) until the room ends or
+     * unfollow(). Taking over from another room is allowed (the newest host wins).
+     */
+    follow: (room: string) => call<CaptionTarget>(CAPTION_PATHS.follow, { room, on: true }),
+    /** SDK 0.29.0: stop captions following this room (nothing happens if another room has them). */
+    unfollow: (room: string) => call<CaptionTarget>(CAPTION_PATHS.follow, { room, on: false }),
+    /** SDK 0.29.0: where captions go now (`room`: `mine` says whether they follow that one). */
+    target: (room?: string) => call<CaptionTarget>(CAPTION_PATHS.target + (room ? `?room=${encodeURIComponent(room)}` : "")),
   };
 }
 

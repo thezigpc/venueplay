@@ -537,7 +537,9 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       const tvs = tvList(b.tvs);
       if (tvs === false) return void res.status(400).json({ error: "tvs: a list of TV ids" });
       if (typeof b.text !== "string" || typeof b.final !== "boolean") return void res.status(400).json({ error: "text (string) and final (true/false)" });
-      res.json(await captions.show(b.text, b.final, tvs));
+      const st = b.style && typeof b.style === "object" ? (b.style as Record<string, unknown>) : undefined;
+      const style = st ? { ...(st.caps === true ? { caps: true } : {}), ...(st.size === "small" || st.size === "large" ? { size: st.size as "small" | "large" } : {}) } : undefined;
+      res.json(await captions.show(b.text, b.final, tvs, style));
     }),
   );
   app.post(

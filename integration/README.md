@@ -21,6 +21,18 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.29.0 (box 0.42.0: captions go where the venue says)
+
+- The box decides which TVs get captions: TVs the venue switched on (Connected devices, or a
+  scene step), plus the TVs showing the room a host chose. Nothing else. `show`'s `tvs`
+  only narrows that; with no caption TVs it returns `{ shown: [], note }`.
+- Games: `"captions": { "follow": true }` and, from the host controls,
+  `bg.captions.follow(roomCode)` / `bg.captions.unfollow(roomCode)` /
+  `bg.captions.target(roomCode)` (`{ following?, mine?, tvs, active }`). Following ends
+  when the room ends. Hosts toggle it; it needs no venue approval (it hears nothing).
+- `CaptionFrame.style` `{ caps?, size? }`: the venue's caption style.
+- The pretend box (`bargames dev`) answers follow/target too.
+
 ## What's new in SDK 0.28.2 (box 0.41.0: Bluetooth headset mics)
 
 - `AudioInput.kind` can be `"bluetooth"`: a Bluetooth headset the venue switched to headset

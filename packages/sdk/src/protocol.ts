@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.28.2";
+export const SDK_VERSION = "0.29.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -881,7 +881,11 @@ export interface CaptionShowOptions {
   /** The words. A partial (final false) replaces the line in progress; final commits it. */
   text: string;
   final: boolean;
-  /** Display ids (bg.tvs()); absent: every TV the box is showing a page on. */
+  /**
+   * Display ids (bg.tvs()) to narrow it to. SDK 0.29.0 (box 0.42.0): the box decides where
+   * captions go (the venue's always-on TVs and the room a host chose, CaptionTarget);
+   * `tvs` only narrows that. Absent: all of them.
+   */
   tvs?: string[];
 }
 
@@ -890,6 +894,32 @@ export interface CaptionResult {
   shown: string[];
   /** TVs it couldn't draw on, e.g. "video playing", "client too old", "off". */
   skipped: { tv: string; reason: string }[];
+  /** SDK 0.29.0: why nothing was shown, e.g. no TV is set to show captions. */
+  note?: string;
+}
+
+/** SDK 0.29.0 (box 0.42.0): how the box draws captions (the venue's setting). */
+export interface CaptionStyle {
+  /** ALL CAPS. */
+  caps?: boolean;
+  /** Default "medium". */
+  size?: "small" | "medium" | "large";
+}
+
+/**
+ * SDK 0.29.0 (box 0.42.0): where captions go. The venue's always-on TVs (Connected devices,
+ * scenes) plus, while a host has asked for it, the TVs showing that host's room
+ * (bg.captions.follow). Following ends when the room ends.
+ */
+export interface CaptionTarget {
+  /** The room captions follow now. */
+  following?: { gameId: string; room: string; since: string };
+  /** Is that the caller's room (target(room), follow, unfollow)? */
+  mine?: boolean;
+  /** The TVs that get captions right now. */
+  tvs: string[];
+  /** An app is showing captions now (someone's speaking into a captioning app). */
+  active: boolean;
 }
 
 /**
@@ -902,6 +932,8 @@ export interface CaptionFrame {
   /** True when captions were cleared (staff stopped them, or 8 s of silence). */
   clear?: boolean;
   at: number;
+  /** SDK 0.29.0: the venue's caption style (pages that place captions may use it too). */
+  style?: CaptionStyle;
 }
 
 export const CAPTION_PATHS = {
@@ -909,6 +941,10 @@ export const CAPTION_PATHS = {
   show: "/internal/captions/show",
   /** POST { tvs? } → CaptionResult. */
   clear: "/internal/captions/clear",
+  /** SDK 0.29.0: POST { room, on } → CaptionTarget (manifest captions.follow). */
+  follow: "/internal/captions/follow",
+  /** SDK 0.29.0: GET (?room=) → CaptionTarget. */
+  target: "/internal/captions/target",
 } as const;
 
 /** The window event a box TV page gets for each caption update (detail: CaptionFrame). */

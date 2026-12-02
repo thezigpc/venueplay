@@ -906,7 +906,7 @@ export type {
 
 // SDK 0.13.0: audio on the box's outputs.
 export { AudioError, AudioUnavailable, createAudio, createCaptions, type Audio, type Captions, type Listen, type ListenEnd } from "./audio.js";
-export type { AudioEndReason, AudioInput, AudioPlayOptions, AudioSession, AudioSessionState, CaptionFrame, CaptionResult, CaptionShowOptions, ListenEndReason, ListenOptions, ListenSession } from "./protocol.js";
+export type { AudioEndReason, AudioInput, AudioPlayOptions, AudioSession, AudioSessionState, CaptionFrame, CaptionResult, CaptionShowOptions, CaptionStyle, CaptionTarget, ListenEndReason, ListenOptions, ListenSession } from "./protocol.js";
 
 // SDK 0.10.0: running under a path prefix (see base.ts).
 export { BASE_META, basePathFromEnv, injectBasePath, joinUrl, normalizeBasePath, shortAddress } from "./base.js";

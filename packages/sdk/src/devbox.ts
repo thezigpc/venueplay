@@ -578,6 +578,7 @@ export function mockBox(o: MockBoxOptions) {
   const mockAudio = new MockAudio(o.gameUrl);
   const mockMic = new MockMic(o.micFile);
   let captionsOnAt = 0;
+  let captionFollow: { gameId: string; room: string; since: string } | undefined;
   let captionsTimer: NodeJS.Timeout | undefined;
   // SDK 0.16.0: pretend guest links (the venue's "guest hosts can add a co-host" is on here).
   const mockGuests = new Map<string, GuestLinkInfo & { revoked?: boolean }>();
@@ -867,6 +868,31 @@ export function mockBox(o: MockBoxOptions) {
         return json(403, { error: 'This app didn\'t ask for the microphone: add "audio": { "listen": true } to bargames.json.' });
       }
       return mockMic.handle(req, res, json);
+    }
+    // SDK 0.29.0: following a room. The mock box pretends the room is on the first TV.
+    if (req.url === CAPTION_PATHS.follow || req.url?.startsWith(CAPTION_PATHS.target)) {
+      if (!o.manifest?.captions?.follow) {
+        console.log(c.bad(`✗ ${req.method} ${req.url}: add "captions": { "follow": true } to bargames.json`));
+        return json(403, { error: 'This game didn\'t ask for captions on its rooms: add "captions": { "follow": true } to bargames.json.' });
+      }
+      const first = FAKE_TVS.find((t) => !t.unpaired)?.id;
+      const target = (room?: string) => ({
+        ...(captionFollow ? { following: captionFollow, mine: !room || room.toUpperCase() === captionFollow.room } : {}),
+        tvs: captionFollow && first ? [first] : [],
+        active: Boolean(captionsOnAt),
+      });
+      if (req.url.startsWith(CAPTION_PATHS.target)) {
+        if (req.method !== "GET") return json(405, { error: "GET" });
+        return json(200, target(new URL(req.url, "http://x").searchParams.get("room") ?? undefined));
+      }
+      if (req.method !== "POST") return json(405, { error: "POST" });
+      const b = JSON.parse((await readBody(req)) || "{}") as { room?: unknown; on?: unknown };
+      if (typeof b.room !== "string" || !b.room.trim() || typeof b.on !== "boolean") return json(400, { error: "room (string) and on (true/false)" });
+      const room = b.room.trim().toUpperCase();
+      if (b.on) captionFollow = { gameId: o.manifest.id, room, since: new Date().toISOString() };
+      else if (captionFollow?.room === room) captionFollow = undefined;
+      console.log(`${c.ok("captions")} ${b.on ? `follow room ${room}` : `stop following room ${room}`} ${c.dim("(a real box puts them on the TVs showing it)")}`);
+      return json(200, target(room));
     }
     // SDK 0.28.0: captions. Printed here; a real box draws them on its TVs.
     if (req.url === CAPTION_PATHS.show || req.url === CAPTION_PATHS.clear) {

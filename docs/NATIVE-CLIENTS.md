@@ -280,7 +280,9 @@ over what a screen shows. A client that draws them says so in `hello`: `"caption
 Without it the app showing captions is told the screen's client is too old.
 
 - **Message:** `{ "type": "caption", "screen": "<id>", "lines": ["B 12", "O 71"], "partial"?: "N 4", "clear"?: true }`.
-  Each message is the whole state: replace what's drawn.
+  Each message is the whole state: replace what's drawn. Box 0.42.0 adds
+  `"style"?: { "caps"?: true, "size"?: "small" | "large" }` (the venue's choice: ALL CAPS, and
+  about 0.75× or 1.4× the usual size). Clients that ignore it still work.
 - **Draw** a bar over the bottom of the page, the page still visible above it: the last 2
   `lines`, or the last line and `partial` (the line in progress, a little dimmer). Large
   (about 3.3% of the screen width), white on near-black, centred, one line each (ellipsis).

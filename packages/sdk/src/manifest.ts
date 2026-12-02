@@ -166,8 +166,10 @@ export interface GameManifest {
    * SDK 0.28.0: live captions. `show`: put caption text on the venue's TVs
    * (bg.captions.show; the venue approves it per app). `place`: this app's pages show
    * captions themselves (client watchCaptions), so the box doesn't draw its bar over them.
+   * `follow` (SDK 0.29.0): this game's hosts can have captions follow their room
+   * (bg.captions.follow), e.g. a bingo caller. Needs no captioning of its own.
    */
-  captions?: { show?: boolean; place?: boolean };
+  captions?: { show?: boolean; place?: boolean; follow?: boolean };
   /**
    * SDK 0.17.0: hands venue TVs video links they play themselves (bg.playVideo): the Apple
    * TV over AirPlay, Rokus with their built-in player. The TV streams straight from the
@@ -374,12 +376,13 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (a.play === true || a.listen === true) audio = { ...(a.play === true ? { play: true } : {}), ...(a.listen === true ? { listen: true } : {}) };
   }
 
-  let captions: { show?: boolean; place?: boolean } | undefined;
+  let captions: { show?: boolean; place?: boolean; follow?: boolean } | undefined;
   if (m.captions !== undefined) {
     const c = isObj(m.captions) ? m.captions : undefined;
-    if (!c || (c.show !== undefined && typeof c.show !== "boolean") || (c.place !== undefined && typeof c.place !== "boolean")) errors.push('captions: { "show"?: true, "place"?: true }');
+    if (!c || (["show", "place", "follow"] as const).some((k) => c[k] !== undefined && typeof c[k] !== "boolean")) errors.push('captions: { "show"?: true, "place"?: true, "follow"?: true }');
     else if (integration) warnings.push("captions: integrations can't show captions; ignored");
-    else if (c.show === true || c.place === true) captions = { ...(c.show === true ? { show: true } : {}), ...(c.place === true ? { place: true } : {}) };
+    else if (c.show === true || c.place === true || c.follow === true)
+      captions = { ...(c.show === true ? { show: true } : {}), ...(c.place === true ? { place: true } : {}), ...(c.follow === true ? { follow: true } : {}) };
   }
 
   let video: { play: boolean } | undefined;

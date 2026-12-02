@@ -130,3 +130,23 @@ test("captions: to every TV showing something, or the listed ones; skips say why
   assert.equal(mock.captions.get("mock:tv1")?.clear, true, "faded: the TVs were told to clear");
   box.stop();
 });
+
+test("box 0.42.0: the venue's style (caps, size) on the bar; TVs that drop out of the caption TVs are cleared", async () => {
+  const p = fakePage();
+  p.run({ lines: ["B 12"], at: 1, style: { caps: true, size: "large" } });
+  const st = (p.nodes["bargames-captions"] as unknown as { style: Record<string, string> }).style;
+  assert.deepEqual([st.textTransform, st.fontSize], ["uppercase", "clamp(31px,4.62vw,101px)"]);
+  p.run({ lines: ["B 12"], at: 2 });
+  assert.deepEqual([st.textTransform, st.fontSize], ["none", "clamp(22px,3.30vw,72px)"]);
+
+  const draws: { tvs?: string[]; clear?: boolean; style?: unknown }[] = [];
+  const box = new BoxCaptions(async (f, _s, tvs) => (draws.push({ tvs, clear: f.clear, style: f.style }), { shown: tvs ?? [], skipped: [] }), 50);
+  await box.show("one", true, ["a", "b"], { caps: true });
+  await box.show("two", true, ["b"], { caps: true });
+  assert.deepEqual(draws, [
+    { tvs: ["a", "b"], clear: undefined, style: { caps: true } },
+    { tvs: ["a"], clear: true, style: undefined },
+    { tvs: ["b"], clear: undefined, style: { caps: true } },
+  ]);
+  box.stop();
+});

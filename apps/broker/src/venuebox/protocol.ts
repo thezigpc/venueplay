@@ -239,7 +239,8 @@ export type BoxMsg =
    * themselves (<html data-bargames-captions="place">) get a window event
    * "bargames:caption" with { lines, partial?, clear?, at } instead of the bar.
    */
-  | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean }
+  /** Box 0.42.0: `style` is the venue's caption style (caps: ALL CAPS; size small/medium/large); clients may ignore it. */
+  | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean; style?: { caps?: boolean; size?: "small" | "medium" | "large" } }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }
   | { type: "preview"; screen: string; requestId: string }

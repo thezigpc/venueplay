@@ -146,6 +146,18 @@ export interface CastSettings {
 }
 export const DEFAULT_CAST: CastSettings = { fromGames: false, pin: "" };
 
+/**
+ * Box 0.42.0: where live captions go and how they look. `always`: TVs that show captions
+ * whenever an app captions (Connected devices, scenes). `follow`: the room a host chose
+ * (bg.captions.follow); its TVs get captions until the room ends.
+ */
+export interface CaptionSettings {
+  always: string[];
+  style: { caps?: boolean; size?: "small" | "medium" | "large" };
+  follow?: { gameId: string; room: string; since: string };
+}
+export const DEFAULT_CAPTIONS: CaptionSettings = { always: [], style: {} };
+
 /** A Wi-Fi network the box joins when it's in range (the cable stays preferred). */
 export interface SavedWifi {
   ssid: string;
@@ -188,6 +200,8 @@ export function openState(dataDir: string) {
     access: new JsonStore<AccessSettings>(path.join(dataDir, "access.json"), DEFAULT_ACCESS, 0o600),
     games: new JsonStore<{ games: InstalledGame[] }>(path.join(dataDir, "games.json"), { games: [] }, 0o600),
     cast: new JsonStore<CastSettings>(path.join(dataDir, "cast.json"), DEFAULT_CAST),
+    /** Box 0.42.0: caption TVs, the followed room, and the caption style. */
+    captions: new JsonStore<CaptionSettings>(path.join(dataDir, "captions.json"), DEFAULT_CAPTIONS),
     /** The staff's current announcement (none: {}). */
     announcement: new JsonStore<Partial<Announcement>>(path.join(dataDir, "announcement.json"), {}),
     /** The venue's lobby countdown (SDK 0.9.0; none: {}). */

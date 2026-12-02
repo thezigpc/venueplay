@@ -25,6 +25,8 @@ const ago = (iso?: string) => {
 export function RoomsPage() {
   const overview = useLoad(api.rooms, 5_000);
   const displays = useLoad(api.displays, 15_000);
+  // Box 0.42.0: captions can follow a room (its host or staff turn them on).
+  const captions = useLoad(api.captions, 10_000);
   const [filter, setFilter] = useState("");
   const [claimsOnly, setClaimsOnly] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -174,6 +176,38 @@ export function RoomsPage() {
                 {a.label}
               </button>
             ))}
+            {captions.data &&
+              (captions.data.following?.gameId === g.id && captions.data.following.room === r.code.toUpperCase() ? (
+                <button
+                  disabled={busy}
+                  title="Live captions are on for the TVs showing this room"
+                  onClick={() =>
+                    void act(async () => {
+                      await api.setCaptions({ following: null });
+                      void captions.reload();
+                      return `Captions off for ${g.name} ${r.code}.`;
+                    })
+                  }
+                >
+                  Captions: on (turn off)
+                </button>
+              ) : (
+                <button
+                  disabled={busy}
+                  title="Live captions on the TVs showing this room, until it ends"
+                  onClick={() =>
+                    void act(async () => {
+                      const prev = captions.data?.following;
+                      if (prev && !window.confirm(`Captions are on for ${prev.gameName} ${prev.room}. Move them to ${g.name} ${r.code}?`)) return "";
+                      await api.setCaptions({ following: { gameId: g.id, room: r.code } });
+                      void captions.reload();
+                      return `Captions on for ${g.name} ${r.code} (the TVs showing it, until it ends).`;
+                    })
+                  }
+                >
+                  Captions for this room
+                </button>
+              ))}
           </div>
           {g.commands.includes("host_link") || g.commands.includes("cohost_link") ? <Hosting g={g} r={r} /> : r.hostUrl && <HostLink g={g} r={r} />}
           <RoomTvs g={g} r={r} displays={displays.data ?? []} busy={busy} act={act} />

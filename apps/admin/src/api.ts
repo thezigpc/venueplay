@@ -204,6 +204,7 @@ export type SceneStep =
   | { do: "game"; tvs: string[]; gameId: string; host?: HostMode }
   | { do: "media"; tvs: string[]; gameId: string; itemId: string }
   | { do: "idle"; tvs: string[] }
+  | { do: "captions"; tvs: string[]; on: boolean }
   | { do: "off"; tvs: string[] }
   | { do: "endRooms" }
   | { do: "announce"; text: string; minutes?: number }
@@ -531,6 +532,9 @@ export const api = {
   removeGame: (id: string) => call("DELETE", `/games/${id}`),
   events: () => call<BarGamesEvent[]>("GET", "/events/recent?limit=30"),
   displays: () => call<Display[]>("GET", "/broker/displays?health=1"),
+  /** Box 0.42.0: caption TVs, the followed room, the style. */
+  captions: () => call<CaptionView>("GET", "/captions"),
+  setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null }) => call<CaptionView>("PUT", "/captions", patch),
   discover: () => call<{ found: number; errors: string[] }>("POST", "/broker/discover", {}),
   /** Every TV, ignored ones too (box 0.15.2): the TVs page. Elsewhere use displays(). */
   displaysAll: () => call<Display[]>("GET", "/broker/displays?health=1&all=1"),
@@ -729,4 +733,15 @@ export interface AppDownload {
   url: string;
   size: number;
   file: string;
+}
+
+/** Box 0.42.0: where captions go (GET /api/captions). */
+export interface CaptionView {
+  always: string[];
+  style: { caps?: boolean; size?: "small" | "medium" | "large" };
+  following?: { gameId: string; gameName: string; room: string; since: string };
+  /** The TVs that get captions right now. */
+  tvs: string[];
+  /** The app captioning now. */
+  captioning?: { gameId: string; name: string };
 }

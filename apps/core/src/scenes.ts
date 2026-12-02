@@ -26,6 +26,8 @@ export type SceneStep =
   | { do: "game"; tvs: string[]; gameId: string; host?: HostMode }
   | { do: "media"; tvs: string[]; gameId: string; itemId: string }
   | { do: "idle"; tvs: string[] }
+  /** Box 0.42.0: live captions on (or off) for these TVs (whenever an app captions). */
+  | { do: "captions"; tvs: string[]; on: boolean }
   | { do: "off"; tvs: string[] }
   /** End every open room (closing time). */
   | { do: "endRooms" }
@@ -227,6 +229,7 @@ export function cleanScene(v: unknown, exists: { game: (id: string) => boolean; 
     for (const t of tvs) if (!exists.display(t)) return `unknown TV ${t}`;
     const caps = (t: string) => exists.caps?.(t) ?? {};
     if (a.do === "idle" || a.do === "off") steps.push({ do: a.do, tvs });
+    else if (a.do === "captions") steps.push({ do: "captions", tvs, on: a.on === true });
     else if (a.do === "power") {
       const bad = tvs.find((t) => !caps(t).power);
       if (bad) return `${bad} can't be switched on or off by the box (pair its TV control first?)`;

@@ -547,7 +547,7 @@ export class VenueboxHub implements DisplayDriver {
     const { s, screen } = this.find(device);
     if (!s || !screen) return "offline";
     if (!s.captions) return "client too old";
-    this.post(s, { type: "caption", screen: screen.id, lines: frame.lines, ...(frame.partial ? { partial: frame.partial } : {}), ...(frame.clear ? { clear: true } : {}) });
+    this.post(s, { type: "caption", screen: screen.id, lines: frame.lines, ...(frame.partial ? { partial: frame.partial } : {}), ...(frame.clear ? { clear: true } : {}), ...(frame.style ? { style: frame.style } : {}) });
     return undefined;
   }
 

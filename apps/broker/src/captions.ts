@@ -5,7 +5,7 @@
 // <html data-bargames-captions="place">) get the frame as a window event and no bar.
 // Caption text is never logged or stored.
 
-import { CAPTION_BOTTOM_VAR, CAPTION_EVENT, CAPTION_PLACE_ATTR, type CaptionFrame } from "@bargames/sdk";
+import { CAPTION_BOTTOM_VAR, CAPTION_EVENT, CAPTION_PLACE_ATTR, type CaptionFrame, type CaptionStyle } from "@bargames/sdk";
 
 /** The bar fades this long after the last update. */
 export const CAPTION_FADE_MS = 8000;
@@ -25,6 +25,9 @@ if(h.getAttribute(${JSON.stringify(CAPTION_PLACE_ATTR)})==="place"||f.clear||(!f
 if(!el){el=d.createElement("div");el.id="bargames-captions";el.setAttribute("aria-live","polite");el.setAttribute("role","status");
 el.style.cssText="position:fixed;left:0;right:0;bottom:var(--bargames-announcement-bottom,0px);z-index:2147483646;box-sizing:border-box;padding:.3em 4vw .4em;background:rgba(0,0,0,.84);color:#fff;font:600 clamp(22px,3.3vw,72px)/1.25 var(--bargames-font,system-ui,sans-serif);text-align:center;pointer-events:none;text-shadow:0 2px 4px #000;transition:opacity .3s";
 (d.body||h).appendChild(el)}
+var st=f.style||{},k=st.size==="small"?.75:st.size==="large"?1.4:1;
+el.style.fontSize="clamp("+Math.round(22*k)+"px,"+(3.3*k).toFixed(2)+"vw,"+Math.round(72*k)+"px)";
+el.style.textTransform=st.caps?"uppercase":"none";
 var rows=f.partial?f.lines.slice(-1).concat([f.partial]):f.lines.slice(-2);
 el.textContent="";
 for(var i=0;i<rows.length;i++){var r=d.createElement("div");r.textContent=rows[i];r.style.cssText="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"+(f.partial&&i===rows.length-1?";opacity:.85":"");el.appendChild(r)}
@@ -173,6 +176,8 @@ export type CaptionDraw = (frame: CaptionFrame, script: string, tvs?: string[]) 
 export class BoxCaptions {
   private readonly state: CaptionState;
   private tvs?: string[];
+  /** Box 0.42.0: the venue's caption style, on every frame. */
+  private style?: CaptionStyle;
   private busy?: Promise<CaptionDrawResult>;
   private last: CaptionDrawResult = { shown: [], skipped: [] };
 
@@ -181,20 +186,28 @@ export class BoxCaptions {
     fadeMs = CAPTION_FADE_MS,
   ) {
     this.state = new CaptionState(() => {
-      const f: CaptionFrame = { lines: [], clear: true, at: Date.now() };
+      const f: CaptionFrame = { lines: [], clear: true, at: Date.now(), ...(this.style ? { style: this.style } : {}) };
       void this.draw(f, captionScript(f), this.tvs).catch(() => undefined);
     }, fadeMs);
   }
 
-  async show(text: unknown, final: boolean, tvs?: string[]): Promise<CaptionDrawResult> {
+  async show(text: unknown, final: boolean, tvs?: string[], style?: CaptionStyle): Promise<CaptionDrawResult> {
     const t = cleanCaption(text);
     if (!t) return this.last;
+    // Box 0.42.0: TVs that stopped being caption TVs (the room moved, a TV was switched off
+    // for captions) are cleared now rather than when the bar fades.
+    const gone = this.tvs && tvs ? this.tvs.filter((x) => !tvs.includes(x)) : [];
+    if (gone.length) {
+      const c: CaptionFrame = { lines: [], clear: true, at: Date.now() };
+      void this.draw(c, captionScript(c), gone).catch(() => undefined);
+    }
     this.tvs = tvs;
+    this.style = style;
     if (this.busy && !final) {
       this.state.update(t, false);
       return this.last;
     }
-    const f = this.state.update(t, final);
+    const f = { ...this.state.update(t, final), ...(style ? { style } : {}) };
     const p = this.draw(f, captionScript(f), tvs);
     this.busy = p;
     try {

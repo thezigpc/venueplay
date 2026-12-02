@@ -191,7 +191,27 @@ export function createApp(d: AppDeps) {
     fetch: doFetch,
     publish: (evt) => d.bus.publish(evt),
     log: d.log,
+    // Box 0.42.0: where captions go.
+    settings: d.state.captions,
+    casting: async () => {
+      const games = d.games.list();
+      const out: { id: string; gameId: string; room: string }[] = [];
+      for (const disp of (await brokerCall("GET", "/displays")) as BrokerDisplay[]) {
+        const url = disp.content?.kind === "url" ? disp.content.url : undefined;
+        if (!url) continue;
+        for (const game of games) {
+          const room = roomOf(game, url);
+          if (room !== undefined) {
+            out.push({ id: disp.id, gameId: game.id, room });
+            break;
+          }
+        }
+      }
+      return out;
+    },
+    status: (game) => gameStatusOf(game),
   });
+  listen.startFollowCheck();
   listen.mount(app, (req) => {
     const game = d.games.byToken(bearer(req.headers.authorization));
     if (!game) throw new HttpError(401, "bad game token");
@@ -215,6 +235,8 @@ export function createApp(d: AppDeps) {
       if (["room_created", "room_closed", "players_changed", "round_started", "round_ended"].includes(body.type)) roomCache.touched(game.id);
       if (body.type === "room_closed" && typeof body.roomCode === "string") {
         void tvWatch.roomClosed(game.id, body.roomCode).catch((err) => d.log.warn("tvwatch", "room_closed handling failed", { err: String(err) }));
+        // Box 0.42.0: captions following that room end with it.
+        void listen.roomClosed(game.id, body.roomCode).catch(() => undefined);
         // Box 0.18.0: a match room closing without a result cancels the match (after a moment,
         // so a result sent just before the close still counts).
         const code = body.roomCode;
@@ -1305,6 +1327,9 @@ export function createApp(d: AppDeps) {
             if (url && ctx) run.host = { gameId: a.gameId, name: ctx.game.displayName, ...(r.roomCode ? { code: r.roomCode } : {}), url, mode: a.host };
             else steps.push({ step: `${a.gameId}: host controls`, ok: false, message: "this game has no host page to open" });
           }
+        } else if (a.do === "captions") {
+          await listen.setAlways(a.tvs, a.on);
+          for (const tv of a.tvs) steps.push({ step: `${tv}: captions ${a.on ? "on" : "off"}`, ok: true });
         } else if (a.do === "idle" || a.do === "off") {
           const res = (await brokerCall("POST", "/show", { displayIds: a.tvs, content: a.do === "idle" ? idle : { kind: "off" } })) as Record<string, { ok: boolean; message?: string }>;
           for (const tv of a.tvs) steps.push({ step: `${tv}: ${a.do}`, ok: res?.[tv]?.ok !== false, message: res?.[tv]?.message });
@@ -1875,6 +1900,8 @@ export function createApp(d: AppDeps) {
   // ------------------------------------------------------------ casting settings
 
   app.get("/api/cast-settings", (_req, res) => res.json(d.state.cast.get()));
+  // Box 0.42.0: caption TVs, the followed room, and the caption style.
+  listen.mountAdmin(app);
   app.put(
     "/api/cast-settings",
     h(async (req, res) => {
