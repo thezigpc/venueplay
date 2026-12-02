@@ -19,6 +19,7 @@ import type { InstalledGame } from "./state.js";
 interface BrokerInput {
   id: string;
   name: string;
+  kind?: "usb" | "bluetooth";
   available: boolean;
   default: boolean;
   session?: BrokerListen;
@@ -154,7 +155,7 @@ export class AppListen {
         const out: AudioInput[] = (await this.inputs()).map((i) => ({
           id: i.id,
           name: i.name,
-          kind: "usb",
+          kind: i.kind === "bluetooth" ? "bluetooth" : "usb",
           available: i.available,
           default: i.default,
           ...(i.session && i.session.state === "listening" && i.session.owner !== `app:${game.id}` ? { busy: true } : {}),

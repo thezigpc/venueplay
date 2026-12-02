@@ -135,3 +135,28 @@ test("inputs: listen captures in 20 ms chunks with gain; replaced, stopped and u
   assert.deepEqual(inputs.sessionsOf("app:cc").map((x) => x.id), [s.id, s3.id]);
   assert.throws(() => inputs.start({ owner: "app:cc" }), /isn't plugged in|No microphone/);
 });
+
+test("box 0.41.0: Bluetooth headsets: mic detected from their profiles; headset-mode inputs over SCO; stopAll for one input", async () => {
+  const { parseInfo } = await import("./bluetooth.js");
+  const { btMicTarget } = await import("./index.js");
+  const jabra = parseInfo(
+    "50:C2:75:CC:C5:DB",
+    "Device 50:C2:75:CC:C5:DB (public)\n\tName: Jabra Evolve 75 SE\n\tPaired: yes\n\tConnected: yes\n\tUUID: Headset (00001108-0000-1000-8000-00805f9b34fb)\n\tUUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)\n\tUUID: Handsfree (0000111e-0000-1000-8000-00805f9b34fb)\n",
+  );
+  assert.deepEqual([jabra?.audio, jabra?.mic], [true, true]);
+  const speaker = parseInfo("00:11:22:33:44:55", "Device 00:11:22:33:44:55\n\tName: Patio\n\tPaired: yes\n\tUUID: Audio Sink (0000110b-0000-1000-8000-00805f9b34fb)\n");
+  assert.equal(speaker?.mic, false);
+  assert.deepEqual(btMicTarget("50:C2:75:CC:C5:DB", "Jabra"), { id: "bt:50:C2:75:CC:C5:DB", name: "Jabra", address: "plug:'bluealsa:DEV=50:C2:75:CC:C5:DB,PROFILE=sco'" });
+
+  const targets: InputTarget[] = [{ id: "in:Device-0", name: "USB", address: "x" }, btMicTarget("50:C2:75:CC:C5:DB", "Jabra")];
+  const { inputs, settings } = setup(targets);
+  assert.deepEqual(inputs.list().map((i) => [i.id, i.kind]), [["in:Device-0", "usb"], ["bt:50:C2:75:CC:C5:DB", "bluetooth"]]);
+  await tick();
+  assert.deepEqual(Object.keys(settings.get().known), ["in:Device-0"], "headsets aren't remembered as unplugged inputs");
+  const a = inputs.start({ owner: "app:cc", input: "bt:50:C2:75:CC:C5:DB" });
+  const b = inputs.start({ owner: "app:other", input: "in:Device-0" });
+  inputs.stopAll(undefined, "The headset was switched to speaker mode.", "bt:50:C2:75:CC:C5:DB");
+  assert.deepEqual([inputs.get(a.id)?.endReason, inputs.get(b.id)?.state], ["disconnected", "listening"]);
+  targets.splice(1, 1);
+  assert.deepEqual(inputs.list().map((i) => i.id), ["in:Device-0"], "out of headset mode: gone from the list");
+});

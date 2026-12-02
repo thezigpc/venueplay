@@ -21,6 +21,14 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.28.2 (box 0.41.0: Bluetooth headset mics)
+
+- `AudioInput.kind` can be `"bluetooth"`: a Bluetooth headset the venue switched to headset
+  mode (Settings → Connected devices). It's phone quality (8 or 16 kHz underneath); ask for
+  16000 as usual and the box converts. The box connects the headset when you listen.
+  Bluetooth inputs end with `disconnected` when the headset goes out of range or off.
+- Nothing else changed.
+
 ## What's new in SDK 0.28.1
 
 - `ListenOptions` declares `replace?: boolean` (it already worked at runtime): take the input

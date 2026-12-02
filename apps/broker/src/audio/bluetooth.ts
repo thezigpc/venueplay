@@ -12,6 +12,8 @@ export interface BtDevice {
   trusted: boolean;
   /** Takes music (an A2DP sink: a speaker, headphones, a soundbar). */
   audio: boolean;
+  /** Box 0.41.0: has a microphone the box can hear (a headset: Hands-Free or Headset profile). */
+  mic: boolean;
   rssi?: number;
   icon?: string;
 }
@@ -74,6 +76,8 @@ export function parseDeviceList(text: string): { address: string; name: string }
 }
 
 const A2DP_SINK = "0000110b-0000-1000-8000-00805f9b34fb";
+/** Hands-Free (HF side) and Headset (HS side): the device has a mic for an audio gateway. */
+const MIC_UUIDS = ["0000111e-0000-1000-8000-00805f9b34fb", "00001108-0000-1000-8000-00805f9b34fb", "00001131-0000-1000-8000-00805f9b34fb"];
 
 /** `bluetoothctl info <addr>` → a device. */
 export function parseInfo(address: string, text: string): BtDevice | undefined {
@@ -83,7 +87,9 @@ export function parseInfo(address: string, text: string): BtDevice | undefined {
   const yes = (k: string) => field(k) === "yes";
   const cls = Number.parseInt(field("Class") ?? "", 16);
   const icon = field("Icon");
-  const audio = t.toLowerCase().includes(A2DP_SINK) || (Number.isFinite(cls) && ((cls >> 8) & 0x1f) === 0x04) || Boolean(icon?.startsWith("audio"));
+  const lower = t.toLowerCase();
+  const mic = MIC_UUIDS.some((u) => lower.includes(u));
+  const audio = lower.includes(A2DP_SINK) || mic || (Number.isFinite(cls) && ((cls >> 8) & 0x1f) === 0x04) || Boolean(icon?.startsWith("audio"));
   const rssi = Number(field("RSSI")?.split(" ")[0]);
   return {
     address,
@@ -92,6 +98,7 @@ export function parseInfo(address: string, text: string): BtDevice | undefined {
     connected: yes("Connected"),
     trusted: yes("Trusted"),
     audio,
+    mic,
     ...(Number.isFinite(rssi) ? { rssi } : {}),
     ...(icon ? { icon } : {}),
   };
@@ -216,6 +223,14 @@ export class Bluetooth {
     const r = await this.run(["remove", address], 15_000);
     this.changed();
     if (r.code !== 0 && !/not available/.test(r.out)) throw Object.assign(new Error(btProblem(r.out)), { status: 409 });
+  }
+
+  /** Box 0.41.0: drops and remakes the connection, so a new mode's profiles connect. */
+  async reconnect(address: string): Promise<void> {
+    if (!isBtAddress(address)) throw Object.assign(new Error("bad Bluetooth address"), { status: 400 });
+    await this.run(["disconnect", address], 15_000);
+    await new Promise((r) => setTimeout(r, 1500));
+    await this.connect(address);
   }
 
   /** Before playing: connects a paired speaker that isn't connected (speakers drop off when idle). */

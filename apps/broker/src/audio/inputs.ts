@@ -49,6 +49,8 @@ export interface InputView {
   name: string;
   /** The hardware's own name. */
   hardware: string;
+  /** Box 0.41.0: "bluetooth" for a headset's mic. */
+  kind: "usb" | "bluetooth";
   label?: string;
   available: boolean;
   default: boolean;
@@ -158,8 +160,11 @@ export class AudioInputs {
     const st = this.o.settings.get();
     const now = this.targets();
     const known = new Map(Object.entries(st.known ?? {}));
-    // Remember new hardware (so its settings and name stay while it's unplugged).
-    if (now.some((t) => known.get(t.id) !== t.name)) void this.o.settings.update((d) => void (d.known = { ...(d.known ?? {}), ...Object.fromEntries(now.map((t) => [t.id, t.name])) }));
+    // Remember new hardware (so its settings and name stay while it's unplugged). Bluetooth
+    // headsets aren't remembered here: they're listed while they're paired and in headset mode.
+    const usb = now.filter((t) => !t.id.startsWith("bt:"));
+    for (const k of known.keys()) if (k.startsWith("bt:")) known.delete(k);
+    if (usb.some((t) => st.known?.[t.id] !== t.name)) void this.o.settings.update((d) => void (d.known = { ...(d.known ?? {}), ...Object.fromEntries(usb.map((t) => [t.id, t.name])) }));
     const ids = [...new Set([...now.map((t) => t.id), ...known.keys()])];
     const def = st.default && ids.includes(st.default) ? st.default : now[0]?.id;
     return ids.map((id) => {
@@ -167,7 +172,7 @@ export class AudioInputs {
       const hardware = t?.name ?? known.get(id) ?? id;
       const label = st.labels?.[id];
       const s = this.live(id);
-      return { id, name: label || hardware, hardware, ...(label ? { label } : {}), available: Boolean(t), default: id === def, gain: st.gains?.[id] ?? 0, ...(s ? { session: this.view(s) } : {}) };
+      return { id, name: label || hardware, hardware, kind: id.startsWith("bt:") ? "bluetooth" : "usb", ...(label ? { label } : {}), available: Boolean(t), default: id === def, gain: st.gains?.[id] ?? 0, ...(s ? { session: this.view(s) } : {}) };
     });
   }
 
@@ -281,7 +286,8 @@ export class AudioInputs {
       if (s.state !== "listening") return;
       if (s.stopping) return this.end(s, s.stopping.reason, s.stopping.message);
       const still = this.targets().some((t) => t.id === s.input);
-      if (!still) this.end(s, "disconnected", `${inp.name} was unplugged.`);
+      if (!still) this.end(s, "disconnected", s.input.startsWith("bt:") ? `${inp.name} went away (out of range, off, or its mode changed).` : `${inp.name} was unplugged.`);
+      else if (s.input.startsWith("bt:")) this.end(s, "disconnected", `${inp.name} stopped sending sound (out of range, or switched off?).`);
       else this.end(s, "error", `Capture from ${inp.name} stopped${s.stderr.trim() ? `: ${s.stderr.trim().split("\n").pop()}` : "."}`);
     });
     this.o.log.info("audio", "listen started", { session: s.id, input: s.input, owner: s.owner, rate, channels: ch });
@@ -316,9 +322,9 @@ export class AudioInputs {
     return this.view(s);
   }
 
-  /** Stops every session (an app was turned off, or the broker is shutting down). */
-  stopAll(owner?: string, message = "Stopped.") {
-    for (const s of this.sessions.values()) if (s.state === "listening" && (!owner || s.owner === owner)) this.end(s, "stopped", message);
+  /** Stops every session (an app was turned off), or one input's (a headset's mode changed). */
+  stopAll(owner?: string, message = "Stopped.", input?: string) {
+    for (const s of this.sessions.values()) if (s.state === "listening" && (!owner || s.owner === owner) && (!input || s.input === input)) this.end(s, input ? "disconnected" : "stopped", message);
   }
 
   private end(s: Session, reason: ListenEndReason, message: string) {

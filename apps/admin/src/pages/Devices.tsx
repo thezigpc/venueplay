@@ -39,7 +39,7 @@ export function DevicesPage() {
         <section className="card stack-gap">
           <h2>Microphone inputs</h2>
           <p className="muted">Sound coming into the box, such as the host's mic from the PA's aux send through a USB audio card. Apps you allow below, such as live captions, can hear it. The box never records it.</p>
-          {!a.inputs?.length && <p className="muted">None plugged in. Plug a USB audio card or USB mic into the box.</p>}
+          {!a.inputs?.length && <p className="muted">None plugged in. Plug a USB audio card or USB mic into the box, or put a paired Bluetooth headset in headset mode below.</p>}
           {(a.inputs ?? []).map((i) => (
             <InputRow key={i.id} i={i} appName={appName} reload={audio.reload} />
           ))}
@@ -183,10 +183,16 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
     }
   };
   const scan = () => act("scan", async () => setScanUntil(Date.now() + (await api.bluetoothScan()).seconds * 1000));
+  // The mode change's own message ("its mic is under Microphone inputs…"), shown after act's reload.
+  let pending = "";
+  const setMsgAfter = (r: { message: string }) => {
+    pending = r.message;
+    setTimeout(() => setMsg(pending), 0);
+  };
 
   return (
     <section className="card stack-gap">
-      <h2>Bluetooth speakers</h2>
+      <h2>Bluetooth speakers and headsets</h2>
       {bt.error && <p className="error">{bt.error}</p>}
       {status && !status.available && <p className="warn">{status.message ?? "Bluetooth isn't working on this box."}</p>}
       {status?.available && (
@@ -200,6 +206,23 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
                     <span className={`dot ${d.connected ? "on" : "off"}`} /> {d.connected ? "Connected" : "Not connected (the box connects when it plays)"}
                     {jobText(d) && ` · ${jobText(d)}`}
                   </div>
+                  {d.mic && (
+                    <label className="inline game-sub">
+                      <span className="muted">Mode</span>
+                      <select
+                        value={d.mode ?? "speaker"}
+                        disabled={Boolean(busy)}
+                        onChange={(e) => {
+                          const mode = e.target.value as "speaker" | "headset";
+                          void act(d.address, async () => setMsgAfter(await api.bluetoothMode(d.address, mode)));
+                        }}
+                        aria-label={`Mode for ${d.name}`}
+                      >
+                        <option value="speaker">Speaker: full-quality sound, no mic</option>
+                        <option value="headset">Headset: mic on, phone-quality sound</option>
+                      </select>
+                    </label>
+                  )}
                 </div>
                 <div className="buttons">
                   {d.connected ? (
@@ -218,7 +241,7 @@ function BluetoothCard({ reload: reloadOutputs }: { reload: () => Promise<void> 
               </div>
             ))
           ) : (
-            <p className="muted">No speakers paired yet.</p>
+            <p className="muted">No speakers or headsets paired yet.</p>
           )}
 
           <div className="stack-gap">
@@ -314,8 +337,8 @@ function InputRow({ i, appName, reload }: { i: AudioInputView; appName: (owner: 
     <div className={`output-row${i.available ? "" : " off"}`}>
       <div className="game-row">
         <div className="game-main">
-          <b>{i.name}</b> <span className="pill">USB</span> {i.default && <span className="pill ok">Default</span>} {!i.available && <span className="pill">Unplugged</span>}
-          <div className="muted game-sub">{i.label ? i.hardware : "A USB audio card or mic"}</div>
+          <b>{i.name}</b> <span className="pill">{i.kind === "bluetooth" ? "Bluetooth" : "USB"}</span> {i.default && <span className="pill ok">Default</span>} {!i.available && <span className="pill">Unplugged</span>}
+          <div className="muted game-sub">{i.kind === "bluetooth" ? `${i.label ? `${i.hardware} · ` : ""}A Bluetooth headset's mic (phone quality; the box connects when an app listens)` : i.label ? i.hardware : "A USB audio card or mic"}</div>
           {s && (
             <div className="game-sub">
               <span className="dot on" /> Microphone in use by {appName(s.owner)}

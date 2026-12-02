@@ -11,7 +11,7 @@ import { hostOf } from "../registry.js";
 import { Bluetooth, isBtAddress } from "./bluetooth.js";
 import { boxOutputs } from "./boxOutputs.js";
 import { AudioEngine, type Spawn } from "./engine.js";
-import { AudioInputs, type InputSettings, type InputSpawn, type InputTarget } from "./inputs.js";
+import { AudioInputs, boxInputs, type InputSettings, type InputSpawn, type InputTarget } from "./inputs.js";
 import type { AudioSettings, OutputTarget } from "./types.js";
 
 export interface BoxAudio {
@@ -19,6 +19,13 @@ export interface BoxAudio {
   bluetooth?: Bluetooth;
   /** Box 0.40.0: microphone inputs (absent: no arecord). */
   inputs?: AudioInputs;
+  /** Box 0.41.0: re-reads the Bluetooth headset inputs (after a mode change). */
+  btMicsChanged?: () => Promise<void>;
+}
+
+/** Box 0.41.0: a headset's mic as an input: BlueALSA's SCO capture, converted by ALSA's plug. */
+export function btMicTarget(address: string, name: string): InputTarget {
+  return { id: `bt:${address}`, name, address: `plug:'bluealsa:DEV=${address},PROFILE=sco'` };
 }
 
 export function createBoxAudio(o: {
@@ -75,11 +82,39 @@ export function createBoxAudio(o: {
     spawn: o.spawn,
     airplay: o.airplay,
   });
+  // Box 0.41.0: paired Bluetooth devices in headset mode are inputs too (their mic over SCO).
+  // The list is read in the background (bluetoothctl is slow) and kept for a few seconds.
+  let btMics: { at: number; list: InputTarget[]; busy?: boolean } = { at: 0, list: [] };
+  const refreshBtMics = () => {
+    if (!bluetooth || btMics.busy || Date.now() - btMics.at < 4000) return;
+    btMics.busy = true;
+    void bluetooth
+      .paired()
+      .then((devices) => {
+        btMics = { at: Date.now(), list: devices.filter((d) => engine.btMode(d.address) === "headset").map((d) => btMicTarget(d.address, d.name)) };
+      })
+      .catch(() => (btMics = { ...btMics, at: Date.now(), busy: false }));
+  };
+  const boxIns = o.inputs ? o.inputs.targets : undefined;
   const inputs =
     o.inputs === false
       ? undefined
-      : new AudioInputs({ settings: new JsonStore<InputSettings>(path.join(o.dataDir, "inputs.json"), { labels: {}, gains: {}, known: {} }), targets: o.inputs?.targets, spawn: o.inputs?.spawn, log: o.log });
-  return { engine, bluetooth, ...(inputs ? { inputs } : {}) };
+      : new AudioInputs({
+          settings: new JsonStore<InputSettings>(path.join(o.dataDir, "inputs.json"), { labels: {}, gains: {}, known: {} }),
+          targets: () => {
+            refreshBtMics();
+            return [...(boxIns ?? boxInputs)(), ...btMics.list];
+          },
+          spawn: o.inputs?.spawn,
+          log: o.log,
+        });
+  /** After a mode change: read the Bluetooth inputs again now. */
+  const btMicsChanged = async () => {
+    if (!bluetooth) return;
+    const devices = await bluetooth.paired().catch(() => []);
+    btMics = { at: Date.now(), list: devices.filter((d) => engine.btMode(d.address) === "headset").map((d) => btMicTarget(d.address, d.name)) };
+  };
+  return { engine, bluetooth, ...(inputs ? { inputs, btMicsChanged } : {}) };
 }
 
 /** The real thing in the broker image; nothing (no outputs) on a dev machine without the tools. */
@@ -198,10 +233,13 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
   /** { owner, input?, sampleRate?, channels? } */
   app.post(
     "/audio/listen",
-    h((req, res) => {
+    h(async (req, res) => {
       const b = req.body ?? {};
       const owner = str(b.owner);
       if (!owner || !/^(admin|app:[a-z][a-z0-9-]{1,31})$/.test(owner)) return void res.status(400).json({ error: "owner: admin or app:<id>" });
+      const want = str(b.input) ?? inp().list().find((x) => x.default)?.id;
+      // Box 0.41.0: a Bluetooth headset drops off when idle; connect it before capturing.
+      if (want?.startsWith("bt:") && audio?.bluetooth) await audio.bluetooth.ensureConnected(want.slice(3));
       res.json(inp().start({ owner, input: str(b.input), sampleRate: num(b.sampleRate), channels: num(b.channels) }));
     }),
   );
@@ -247,7 +285,8 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
     h(async (_req, res) => {
       const b = bt();
       const status = await b.status();
-      res.json({ status, devices: status.available ? await b.devices() : [] });
+      const devices = status.available ? await b.devices() : [];
+      res.json({ status, devices: devices.map((d) => (d.paired ? { ...d, mode: a().engine.btMode(d.address) } : d)) });
     }),
   );
   app.post(
@@ -272,6 +311,30 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
       res.json({ ok: true });
     }),
   );
+  /** Box 0.41.0: { mode: "speaker" | "headset" }. Reconnects a connected device so its profiles follow. */
+  app.patch(
+    "/audio/bluetooth/:address",
+    need,
+    h(async (req, res) => {
+      const addr = req.params.address.toUpperCase();
+      if (!isBtAddress(addr)) return void res.status(400).json({ error: "bad Bluetooth address" });
+      const mode = req.body?.mode;
+      if (mode !== "speaker" && mode !== "headset") return void res.status(400).json({ error: 'mode: "speaker" or "headset"' });
+      const b = bt();
+      const d = await b.info(addr);
+      if (!d?.paired) return void res.status(404).json({ error: "That device isn't paired with the box." });
+      if (mode === "headset" && !d.mic) return void res.status(409).json({ error: `${d.name} doesn't say it has a microphone (no Hands-Free or Headset profile).` });
+      // Whatever is playing or listening on it stops: the profile underneath changes.
+      const playing = a().engine.list().find((s) => s.output === `bt:${addr}` && (s.state === "playing" || s.state === "paused" || s.state === "starting"));
+      if (playing) a().engine.stop(playing.id, "The speaker's mode changed.", "disconnected");
+      if (mode === "speaker") audio!.inputs?.stopAll(undefined, "The headset was switched to speaker mode.", `bt:${addr}`);
+      await a().engine.setBtMode(addr, mode);
+      let message = mode === "headset" ? `${d.name} is a headset now: its mic is under Microphone inputs, and sound to it is phone quality.` : `${d.name} is a speaker now: full-quality sound, no mic.`;
+      if (d.connected) await b.reconnect(addr).catch((err: Error) => (message += ` Reconnecting didn't work (${err.message}); turn it off and on.`));
+      await audio!.btMicsChanged?.();
+      res.json({ ok: true, mode, message });
+    }),
+  );
   app.delete(
     "/audio/bluetooth/:address",
     need,
@@ -280,7 +343,10 @@ export function mountAudio(app: Express, audio: BoxAudio | undefined): void {
       if (!isBtAddress(addr)) return void res.status(400).json({ error: "bad Bluetooth address" });
       const playing = a().engine.list().find((s) => s.output === `bt:${addr}` && (s.state === "playing" || s.state === "paused" || s.state === "starting"));
       if (playing) a().engine.stop(playing.id, "The speaker was removed.", "disconnected");
+      audio!.inputs?.stopAll(undefined, "The headset was removed.", `bt:${addr}`);
       await bt().forget(addr);
+      await a().engine.setBtMode(addr, "speaker");
+      await audio!.btMicsChanged?.();
       res.json({ ok: true });
     }),
   );

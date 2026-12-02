@@ -189,6 +189,18 @@ await bg.captions.clear();
 - **Pretend box:** `--mic-file caller.wav` (any WAV; looped, real time);
   `POST /__bargames/dev/listen/end?reason=disconnected` ends the session.
 
+### Bluetooth headsets (box 0.41.0)
+
+A paired Bluetooth headset or mic can be an input too. Under Settings → Connected devices,
+each paired device that has a mic gets a **Mode**:
+- **Speaker** (the default): full-quality sound out (A2DP), no mic.
+- **Headset**: its mic is listed under Microphone inputs (kind `bluetooth`), and sound
+  sent to it is mono, phone quality (Hands-Free/Headset profile over SCO).
+
+A device does one or the other at a time; changing the mode reconnects it. Headset audio
+is 8 kHz (CVSD) on this box's BlueALSA build; the box converts it to the rate the app
+asks for. It works for speech, but a wired feed from the PA is clearer.
+
 ### On the box (platform notes)
 
 - The broker captures with `arecord` from `plughw:CARD=<id>,DEV=<n>`; inputs are named by

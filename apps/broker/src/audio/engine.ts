@@ -12,7 +12,7 @@ import { randomBytes } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import type { JsonStore, Logger } from "@bargames/common";
 import { applyGain, BYTES_PER_SEC, gainFor, SampleAligner, SILENCE, toneStream, wavHeader } from "./pcm.js";
-import { DEFAULT_VOLUME, type AudioSettings, type EndReason, type OutputTarget, type OutputView, type SessionView, type TrackInfo } from "./types.js";
+import { DEFAULT_VOLUME, type AudioSettings, type BtMode, type EndReason, type OutputTarget, type OutputView, type SessionView, type TrackInfo } from "./types.js";
 
 export type Spawn = (cmd: string, args: string[]) => ChildProcess;
 
@@ -104,6 +104,18 @@ export class AudioEngine {
     if (!Number.isFinite(volume) || volume < 0 || volume > 100) throw httpError(400, "volume: 0-100");
     await this.o.settings.update((s) => {
       s.volumes[id] = Math.round(volume);
+    });
+  }
+
+  /** Box 0.41.0: a Bluetooth device's mode (speaker unless the venue chose headset). */
+  btMode(address: string): BtMode {
+    return this.o.settings.get().btModes?.[address] === "headset" ? "headset" : "speaker";
+  }
+  async setBtMode(address: string, mode: BtMode): Promise<void> {
+    await this.o.settings.update((s) => {
+      s.btModes = { ...(s.btModes ?? {}) };
+      if (mode === "headset") s.btModes[address] = "headset";
+      else delete s.btModes[address];
     });
   }
 
@@ -218,7 +230,11 @@ export class AudioEngine {
   private startSink(t: OutputTarget, track: TrackInfo): ChildProcess {
     const raw = ["-q", "-t", "raw", "-f", "S16_LE", "-r", "44100", "-c", "2"];
     if (t.kind === "box") return this.spawn("aplay", [...raw, "-D", t.address, "-"]);
-    if (t.kind === "bluetooth") return this.spawn("aplay", [...raw, "-D", `bluealsa:DEV=${t.address},PROFILE=a2dp`, "-"]);
+    if (t.kind === "bluetooth") {
+      // Box 0.41.0: a headset-mode device plays over SCO (mono, phone quality); plug converts.
+      const sco = this.btMode(t.address) === "headset";
+      return this.spawn("aplay", [...raw, "-D", sco ? `plug:'bluealsa:DEV=${t.address},PROFILE=sco'` : `bluealsa:DEV=${t.address},PROFILE=a2dp`, "-"]);
+    }
     const a = this.o.airplay!;
     return this.spawn(a.python, [a.script, JSON.stringify({ host: t.address, title: track.title, artist: track.artist, album: track.album })]);
   }

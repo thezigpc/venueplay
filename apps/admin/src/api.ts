@@ -612,6 +612,7 @@ export const api = {
   audioListenStop: (sessionId: string) => call<unknown>("POST", `/broker/audio/listen/${encodeURIComponent(sessionId)}/stop`, { by: "admin" }),
   bluetoothScan: () => call<{ ok: boolean; seconds: number }>("POST", "/broker/audio/bluetooth/scan", { seconds: 20 }),
   bluetoothAction: (address: string, action: "pair" | "connect" | "disconnect") => call<{ ok: boolean }>("POST", `/broker/audio/bluetooth/${encodeURIComponent(address)}/${action}`, {}),
+  bluetoothMode: (address: string, mode: "speaker" | "headset") => call<{ ok: boolean; mode: string; message: string }>("PATCH", `/broker/audio/bluetooth/${encodeURIComponent(address)}`, { mode }),
   bluetoothForget: (address: string) => call<{ ok: boolean }>("DELETE", `/broker/audio/bluetooth/${encodeURIComponent(address)}`),
   secrets: (gameId: string) => call<{ secrets: { name: string; length: number }[] }>("GET", `/games/${encodeURIComponent(gameId)}/secrets`),
   setSecret: (gameId: string, name: string, value: string | null) =>
@@ -673,6 +674,10 @@ export interface BluetoothDevice {
   paired: boolean;
   connected: boolean;
   audio: boolean;
+  /** Box 0.41.0: it has a mic (Hands-Free or Headset profile). */
+  mic?: boolean;
+  /** Box 0.41.0, paired devices: speaker (A2DP, no mic) or headset (mic on, phone quality). */
+  mode?: "speaker" | "headset";
   rssi?: number;
   job?: { state: "pairing" | "connecting" | "failed" | "done"; message?: string };
 }
@@ -689,6 +694,8 @@ export interface AudioInputView {
   id: string;
   name: string;
   hardware: string;
+  /** Box 0.41.0 */
+  kind?: "usb" | "bluetooth";
   label?: string;
   available: boolean;
   default: boolean;

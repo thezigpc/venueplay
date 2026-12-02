@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.28.1";
+export const SDK_VERSION = "0.28.2";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -809,8 +809,12 @@ export interface AudioInput {
   id: string;
   /** The venue's name for it. */
   name: string;
-  /** "usb": a USB audio card or mic. "phone" comes later (a phone's mic over the LAN). */
-  kind: "usb" | "phone";
+  /**
+   * "usb": a USB audio card or mic. "bluetooth" (SDK 0.28.2, box 0.41.0): a Bluetooth
+   * headset's mic, phone quality (8 or 16 kHz underneath; ask for 16000 and the box converts).
+   * "phone" comes later (a phone's mic over the LAN).
+   */
+  kind: "usb" | "bluetooth" | "phone";
   /** False when it isn't plugged in now. */
   available: boolean;
   /** The venue's default input (used when listen() names none). */

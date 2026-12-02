@@ -55,6 +55,14 @@ export interface AudioSettings {
   defaultOutput?: string;
   volumes: Record<string, number>;
   labels: Record<string, string>;
+  /**
+   * Box 0.41.0: each Bluetooth device's mode. "speaker" (default): high-quality sound out
+   * (A2DP), no mic. "headset": its mic is an input, and sound out is mono phone quality
+   * (Hands-Free/Headset profile, SCO). A device does one or the other at a time.
+   */
+  btModes?: Record<string, BtMode>;
 }
+
+export type BtMode = "speaker" | "headset";
 
 export const DEFAULT_VOLUME = 60;
