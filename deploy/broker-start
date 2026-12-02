@@ -22,8 +22,9 @@ if [ "$(id -u)" = 0 ]; then
     # pairing, link-key, authentication and disconnect events with their status and reason;
     # never a key itself). About 1 MB, then it moves to bluetooth.log.1. /tmp has the full
     # output of the current run, as before.
+    # mawk: -W interactive reads its pipe line by line (otherwise in big blocks).
     btlog() {
-      awk -v src="$1" -v keep="$2" -v tmp="$3" '
+      awk -W interactive -v src="$1" -v keep="$2" -v tmp="$3" '
         BEGIN { f = "/data/bluetooth.log" }
         { if (tmp != "") { print > tmp; fflush(tmp) }
           l = $0; sub(/^[a-z]+\[[0-9]+\]: /, "", l)
