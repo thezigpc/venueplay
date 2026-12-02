@@ -1,9 +1,10 @@
 // The contract between a game and the Bar Games box. Everything here is plain data,
 // safe to import from browser code, Node code, and the box itself.
 
+import type { DeviceSet } from "./devices.js";
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.29.2";
+export const SDK_VERSION = "0.30.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -1145,6 +1146,10 @@ export const INTEGRATION_PATHS = {
   memberLink: (id: string) => `/internal/integration/members/${encodeURIComponent(id)}/link`,
   /** POST { points, note? }: add or take points (a purchase earned them, a reward spent them). */
   memberPoints: (id: string) => `/internal/integration/members/${encodeURIComponent(id)}/points`,
+  /** SDK 0.30.0, permission "devices". PUT { devices: IntegrationDevice[] }: your whole list (replaces the last). */
+  devices: "/internal/integration/devices",
+  /** PATCH { state?, online? }: one device changed (send it after doing a "device" message too). */
+  device: (id: string) => `/internal/integration/devices/${encodeURIComponent(id)}`,
 } as const;
 
 export interface IntegrationScene {
@@ -1200,7 +1205,12 @@ export type IntegrationMessage =
    */
   | { type: "member"; change: "created" | "updated" | "visit" | "points" | "removed"; memberId: string; visit?: number; at: string }
   /** Staff pressed one of the buttons from your report's `actions` on the Smart home page. */
-  | { type: "action"; action: string; at: string };
+  | { type: "action"; action: string; at: string }
+  /**
+   * SDK 0.30.0, permission "devices": staff (TVs and Devices) or a scene switched one of your
+   * devices. Do it, then send the device's new state (INTEGRATION_PATHS.device).
+   */
+  | { type: "device"; deviceId: string; set: DeviceSet; by: "staff" | "scene"; at: string };
 
 /** The integration's own state, shown on the box admin's Smart home page. */
 export interface IntegrationReport {

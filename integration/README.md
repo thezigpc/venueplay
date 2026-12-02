@@ -21,6 +21,17 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.30.0 (box 0.44.0: devices from integrations)
+
+- Integrations with the new `devices` permission put lights, switches, speakers and sensors
+  on the box's TVs and Devices page: `box.devices.set(list)`, `box.devices.update(id,
+  { state?, online? })`, and `connect({ onDevice })` for staff and scene switches. The rules
+  are `cleanDevices` / `cleanDeviceSet` in `@bargames/sdk` (the box runs the same ones). Guide:
+  docs/INTEGRATIONS.md, "Devices".
+- Scenes get a "Switch a device" step (`{ do: "device", integration, device, on?, level? }`).
+- The pretend box takes device lists and has `POST /__bargames/dev/integration/device/<id>`.
+- Games: nothing changes.
+
 ## What's new in SDK 0.29.3 (box 0.42.3: hide captions controls when the box can't caption)
 
 - `CaptionTarget.available`: the box can caption (a captioning app is installed, on,

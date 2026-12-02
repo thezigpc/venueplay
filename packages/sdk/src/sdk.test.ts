@@ -1230,7 +1230,7 @@ test("0.21.0: room details, review, own buttons, presets, content level, derived
 
 test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box end to end", async () => {
   const { MemberBook, MemberError, memberView, displayName, hashPin, checkPin, maskPhone, maskEmail, cleanEmail, SDK_VERSION, INTEGRATION_PERMISSIONS } = await import("./index.js");
-  assert.match(SDK_VERSION, /^0\.2\d\./);
+  assert.match(SDK_VERSION, /^0\.(2\d|[3-9]\d)\./);
   assert.ok((INTEGRATION_PERMISSIONS as readonly string[]).includes("members"));
 
   // ---- the rules
@@ -1620,4 +1620,20 @@ test("SDK 0.28.0: listen and captions on the mock box", async () => {
     box.gateway.close();
     game.close();
   }
+});
+
+test("SDK 0.30.0: device rules (integrations' devices for TVs and Devices)", async () => {
+  const { cleanDevices, cleanDeviceSet, levelLabel } = await import("./devices.js");
+  const list = cleanDevices([{ id: "light.bar", name: "  Bar   lights ", kind: "light", online: true, state: { on: true, level: 33.4, value: "" }, controls: { onOff: true, level: { label: "" } }, extra: 1 }]);
+  assert.deepEqual(list, [{ id: "light.bar", name: "Bar lights", kind: "light", state: { on: true, level: 33 }, controls: { onOff: true, level: true } }]);
+  assert.match(String(cleanDevices([{ id: "x", name: "X", kind: "light" }, { id: "x", name: "Y", kind: "light" }])), /twice/);
+  assert.match(String(cleanDevices(Array.from({ length: 65 }, (_, i) => ({ id: `d${i}`, name: "D", kind: "switch" })))), /64/);
+  assert.match(String(cleanDevices([{ id: "x", name: "X", kind: "light", state: { level: 200 } }])), /0-100/);
+  const d = (list as Exclude<typeof list, string>)[0];
+  assert.deepEqual(cleanDeviceSet({ level: 50 }, d), { level: 50 });
+  assert.match(String(cleanDeviceSet({}, d)), /on.*level/);
+  assert.match(String(cleanDeviceSet({ on: true }, { ...d, online: false })), /offline/);
+  assert.match(String(cleanDeviceSet({ on: true }, { id: "s", name: "Door", kind: "sensor" })), /can't be switched/);
+  assert.equal(levelLabel(d), "Brightness");
+  assert.equal(levelLabel({ id: "pa", name: "PA", kind: "speaker", controls: { level: { label: "Mains" } } }), "Mains");
 });

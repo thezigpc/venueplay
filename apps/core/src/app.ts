@@ -1345,6 +1345,15 @@ export function createApp(d: AppDeps) {
             if (url && ctx) run.host = { gameId: a.gameId, name: ctx.game.displayName, ...(r.roomCode ? { code: r.roomCode } : {}), url, mode: a.host };
             else steps.push({ step: `${a.gameId}: host controls`, ok: false, message: "this game has no host page to open" });
           }
+        } else if (a.do === "device") {
+          // Box 0.44.0: a device an integration added.
+          const what = `${a.name ?? a.device}: ${a.on !== undefined ? (a.on ? "on" : "off") : ""}${a.level !== undefined ? `${a.on !== undefined ? ", " : ""}${a.level}%` : ""}`;
+          try {
+            hub.setDevice(a.integration, a.device, { ...(a.on !== undefined ? { on: a.on } : {}), ...(a.level !== undefined ? { level: a.level } : {}) }, "scene");
+            steps.push({ step: what, ok: true });
+          } catch (err) {
+            steps.push({ step: what, ok: false, message: (err as Error).message });
+          }
         } else if (a.do === "switch") {
           // Box 0.43.0: the microphone's hard mute, or captions box-wide.
           const what = `${a.what === "mic" ? "microphone" : "captions"} ${a.on ? "on" : "off"}`;

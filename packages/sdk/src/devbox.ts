@@ -9,6 +9,7 @@
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
+import { cleanDevices, cleanDeviceSet, cleanDeviceState, type IntegrationDevice } from "./devices.js";
 import { AUDIO_PATHS, CAPTION_PATHS, LISTEN_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioInput, type AudioOutput, type AudioPlayOptions, type ListenSession, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
@@ -84,6 +85,7 @@ export const MOCK_ADMIN_PATH = "/__bargames/dev/admin";
  *   POST   …/integration/drop           drop every stream, as a core restart does
  *   PUT    …/integration/catalog        { scenes?, tvs?, games? }: replace those lists (sends "catalog")
  *   DELETE …/integration/catalog        back to the built-in pretend lists
+ *   POST   …/integration/device/<id>    { on?, level? }: staff switch one of your devices (SDK 0.30.0)
  */
 export const MOCK_INTEGRATION_PATH = "/__bargames/dev/integration";
 /** SDK 0.13.2: end the playing sound session as replaced, disconnected, error or stopped. */
@@ -544,6 +546,8 @@ export function mockBox(o: MockBoxOptions) {
   const perms = new Set<string>(o.manifest && isIntegration(o.manifest) ? (o.manifest.integration?.permissions ?? []) : []);
   let catalogEdits: Partial<Pick<IntegrationCatalog, "scenes" | "tvs" | "games">> = {};
   let lastReport: IntegrationReport | undefined;
+  /** SDK 0.30.0: the devices the integration sent (permission "devices"). */
+  let mockDevices: IntegrationDevice[] = [];
   /** SDK 0.13.2: /drop?for=N keeps the integration endpoints down until then. */
   let downUntil = 0;
   const streams = new Set<{ send: (m: IntegrationMessage) => void; drop: () => void }>();
@@ -985,6 +989,34 @@ export function mockBox(o: MockBoxOptions) {
         if (r.actions?.length) console.log(c.dim(`    buttons: ${r.actions.map((a) => a.id).join(", ")} (press one: curl -X POST ${origin}${MOCK_INTEGRATION_PATH}/action/<id>)`));
         console.log(`${c.ok("report")} [${r.state}] ${r.message ?? ""}${r.pairing ? `\n    pairing: ${[r.pairing.qr, r.pairing.code].filter(Boolean).join(" · ")}` : ""}${(r.details ?? []).map((d) => `\n    ${d.label}: ${d.value}`).join("")}`);
         return json(200, { ok: true });
+      }
+      // SDK 0.30.0: devices for TVs and Devices.
+      if (url === INTEGRATION_PATHS.devices && req.method === "PUT") {
+        if (need("devices")) return;
+        const list = cleanDevices((JSON.parse((await readBody(req)) || "{}") as { devices?: unknown }).devices);
+        if (typeof list === "string") {
+          console.log(c.bad(`✗ devices: ${list}`));
+          return json(400, { error: list });
+        }
+        mockDevices = list;
+        console.log(`${c.ok("devices")} ${list.length}: ${list.map((d) => `${d.name} (${d.kind}${d.controls?.onOff ? ", on/off" : ""}${d.controls?.level ? ", level" : ""})`).join(", ") || "none"}`);
+        if (list.some((d) => d.controls)) console.log(c.dim(`    switch one as staff would: curl -X POST ${origin}${MOCK_INTEGRATION_PATH}/device/<id> -d '{"on":true}'`));
+        return json(200, { ok: true, devices: list.length });
+      }
+      const devOne = /^\/internal\/integration\/devices\/([^/]+)$/.exec(url);
+      if (devOne && req.method === "PATCH") {
+        if (need("devices")) return;
+        const dev = mockDevices.find((d) => d.id === decodeURIComponent(devOne[1]));
+        if (!dev) return json(404, { error: `no device ${decodeURIComponent(devOne[1])} (send the list first: PUT ${INTEGRATION_PATHS.devices})` });
+        const b = JSON.parse((await readBody(req)) || "{}") as { state?: unknown; online?: unknown };
+        if (b.online !== undefined && typeof b.online !== "boolean") return json(400, { error: "online: true or false" });
+        const state = cleanDeviceState(b.state);
+        if (typeof state === "string") return json(400, { error: state });
+        if (b.state !== undefined) dev.state = { ...dev.state, ...state };
+        if (b.online === false) dev.online = false;
+        else if (b.online === true) delete dev.online;
+        console.log(`${c.ok("device")} ${dev.name}: ${JSON.stringify(dev.state ?? {})}${dev.online === false ? " (offline)" : ""}`);
+        return json(200, { device: dev });
       }
       // SDK 0.22.0: members, for POS connectors.
       if (url.startsWith("/internal/integration/members")) {
@@ -1475,7 +1507,25 @@ export function mockBox(o: MockBoxOptions) {
     };
     if (!o.manifest || !isIntegration(o.manifest)) return json(400, { error: 'not an integration (kind "integration" in bargames.json)' });
     const sub = req.url!.split("?")[0].slice(MOCK_INTEGRATION_PATH.length);
-    if ((sub === "" || sub === "/") && req.method === "GET") return json(200, { streams: streams.size, report: lastReport ?? null, catalog: catalog() });
+    if ((sub === "" || sub === "/") && req.method === "GET") return json(200, { streams: streams.size, report: lastReport ?? null, catalog: catalog(), devices: mockDevices });
+    const devSet = /^\/device\/([^/]+)$/.exec(sub);
+    if (devSet && req.method === "POST") {
+      const dev = mockDevices.find((d) => d.id === decodeURIComponent(devSet[1]));
+      if (!dev) return json(404, { error: `no device "${decodeURIComponent(devSet[1])}" (yours: ${mockDevices.map((d) => d.id).join(", ") || "none"})` });
+      let body: unknown;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return json(400, { error: "body: JSON { on?, level? }" });
+      }
+      const set = cleanDeviceSet(body, dev);
+      if (typeof set === "string") return json(400, { error: set });
+      if (!streams.size) return json(409, { error: "no stream connected; the switch would be lost (the box says the same)" });
+      broadcast({ type: "device", deviceId: dev.id, set, by: "staff", at: new Date().toISOString() });
+      dev.state = { ...dev.state, ...set };
+      console.log(`${c.ok("device")} staff switched ${dev.name}: ${JSON.stringify(set)} (sent on ${streams.size} stream(s))`);
+      return json(200, { device: dev });
+    }
     const act = /^\/action\/([^/]+)$/.exec(sub);
     if (act && req.method === "POST") {
       const id = decodeURIComponent(act[1]);

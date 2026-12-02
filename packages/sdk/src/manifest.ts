@@ -55,7 +55,7 @@ export type ModuleKind = (typeof MODULE_KINDS)[number];
  *   lan     run on the venue network itself (the host's network), e.g. for Matter's
  *           discovery. Only granted to integrations from a source the box trusts.
  */
-export const INTEGRATION_PERMISSIONS = ["scenes", "tvs", "status", "events", "lan", "members"] as const;
+export const INTEGRATION_PERMISSIONS = ["scenes", "tvs", "status", "events", "lan", "members", "devices"] as const;
 export type IntegrationPermission = (typeof INTEGRATION_PERMISSIONS)[number];
 
 /** What the box admin says when it asks the venue to approve a permission. */
@@ -66,6 +66,7 @@ export const PERMISSION_TEXT: Record<IntegrationPermission, string> = {
   events: "Hear game events (rounds, winners) as they happen",
   lan: "Use the venue network directly (needed to be found by Alexa, Google or Apple Home)",
   members: "See your members' names, phone numbers and emails, link them to its own records, and change their points",
+  devices: "Add its devices (lights, switches, speakers, sensors) to TVs and Devices, and let staff and scenes switch them",
 };
 
 /**

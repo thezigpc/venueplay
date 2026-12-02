@@ -1,9 +1,9 @@
 // Scenes ("Game night", "Closing time") and scheduled sessions (SDK 0.9.0 box features).
 // Box 0.26.0: a scene is a list of steps; a TV step acts on several TVs at once.
 
-import { isApp } from "@bargames/sdk";
+import { isApp, levelLabel, type IntegrationDevice } from "@bargames/sdk";
 import { useEffect, useState } from "react";
-import { api, type Closing, type Display, type Game, type HostMode, type Scene, type SceneRun, type SceneStep, type Schedule } from "../api";
+import { api, type Closing, type DeviceGroup, type Display, type Game, type HostMode, type Scene, type SceneRun, type SceneStep, type Schedule } from "../api";
 import { go } from "../nav";
 import { inputLabel } from "./Displays";
 import { useLoad } from "../useLoad";
@@ -70,6 +70,8 @@ export function describeStep(step: SceneStep, displays: Display[], games: Game[]
       return "Stop all sound (music, apps)";
     case "switch":
       return `${step.what === "mic" ? "Microphone" : "Captions (whole box)"} ${step.on ? "on" : "off"}`;
+    case "device":
+      return `${step.name ?? step.device}: ${[step.on !== undefined ? (step.on ? "on" : "off") : "", step.level !== undefined ? `${step.level}%` : ""].filter(Boolean).join(", ") || "pick what to do"}`;
   }
 }
 
@@ -93,6 +95,7 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "switch-captions-off", label: "Captions off for the whole box" },
   { kind: "switch-mic-on", label: "Microphone on" },
   { kind: "switch-mic-off", label: "Microphone off (nothing can hear it)" },
+  { kind: "device", label: "Switch a device (lights, PA… from a plugin)" },
   { kind: "app", label: "Open an app on the TV (Roku, Apple TV)" },
   { kind: "channel", label: "TV channel (antenna)" },
   { kind: "wait", label: "Wait" },
@@ -104,7 +107,7 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "stopSound", label: "Stop all sound" },
 ];
 
-function newStep(kind: string, displays: Display[], castable: Game[]): SceneStep {
+function newStep(kind: string, displays: Display[], castable: Game[], devices: DeviceGroup[] = []): SceneStep {
   const inputs = displays.flatMap((d) => d.capabilities?.inputs ?? []);
   switch (kind) {
     case "power-on":
@@ -120,6 +123,11 @@ function newStep(kind: string, displays: Display[], castable: Game[]): SceneStep
     case "captions-on":
     case "captions-off":
       return { do: "captions", on: kind === "captions-on", tvs: [] };
+    case "device": {
+      const g = devices.find((x) => x.devices.some((d) => d.controls?.onOff || d.controls?.level));
+      const d = g?.devices.find((x) => x.controls?.onOff || x.controls?.level);
+      return { do: "device", integration: g?.integration.id ?? "", device: d?.id ?? "", ...(d ? { name: d.name } : {}), ...(d?.controls?.onOff ? { on: true } : { level: 50 }) };
+    }
     case "switch-captions-on":
     case "switch-captions-off":
     case "switch-mic-on":
@@ -148,6 +156,7 @@ function stepProblem(step: SceneStep): string {
   if (step.do === "channel" && !/^\d{1,4}(\.\d{1,3})?$/.test(step.channel)) return "A channel number, like 7 or 7.1.";
   if (step.do === "announce" && !step.text.trim()) return "Write the announcement.";
   if (step.do === "countdown" && !step.label.trim()) return "Give the countdown a label.";
+  if (step.do === "device" && (!step.device || (step.on === undefined && step.level === undefined))) return "Pick a device and what to do.";
   return "";
 }
 
@@ -306,6 +315,9 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table);
+  // Box 0.44.0: devices that integrations added, for "switch a device" steps.
+  const devices = useLoad(api.devices);
+  const deviceChoices = (devices.data?.groups ?? []).flatMap((g) => g.devices.filter((d) => d.controls?.onOff || d.controls?.level).map((d) => ({ g, d })));
   // The TVs' own apps (Roku channels, Apple TV apps), for "open an app" steps.
   useEffect(() => {
     for (const d of displays.filter((x) => x.capabilities?.apps && x.health?.online !== false)) {
@@ -368,7 +380,11 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
                 </button>
               </span>
             </div>
-            <StepFields step={step} onChange={(s) => change(i, s)} displays={displays} castable={castable} apps={apps} games={games} />
+            {step.do === "device" ? (
+              <DeviceStepFields step={step} onChange={(s) => change(i, s)} choices={deviceChoices} />
+            ) : (
+              <StepFields step={step} onChange={(s) => change(i, s)} displays={displays} castable={castable} apps={apps} games={games} />
+            )}
             {problems[i] && <p className="error small-print">{problems[i]}</p>}
           </li>
         ))}
@@ -376,13 +392,14 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
       {!steps.length && <p className="muted">No steps yet. Add the first one below.</p>}
       <label>
         Add a step
-        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable)])}>
+        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable, devices.data?.groups)])}>
           <option value="">Pick what happens next…</option>
           {/* Box 0.42.3: captions steps only when a captioning app is installed. */}
           {ADD.filter(
             (a) =>
               (!a.kind.includes("captions-") || games.some((g) => g.manifest.captions?.show)) &&
-              (!a.kind.startsWith("switch-mic") || games.some((g) => g.manifest.audio?.listen)),
+              (!a.kind.startsWith("switch-mic") || games.some((g) => g.manifest.audio?.listen)) &&
+              (a.kind !== "device" || deviceChoices.length > 0),
           ).map((a) => (
             <option key={a.kind} value={a.kind}>
               {a.label}
@@ -820,5 +837,56 @@ export function SchedulesCard({ games, displays }: { games: Game[]; displays: Di
         </div>
       )}
     </section>
+  );
+}
+
+/** Box 0.44.0: a "switch a device" step: which device (from any integration), on/off, level. */
+function DeviceStepFields({ step, onChange, choices }: { step: Extract<SceneStep, { do: "device" }>; onChange: (s: SceneStep) => void; choices: { g: DeviceGroup; d: IntegrationDevice }[] }) {
+  const key = `${step.integration}/${step.device}`;
+  const cur = choices.find((c) => `${c.g.integration.id}/${c.d.id}` === key)?.d;
+  return (
+    <div className="inline">
+      <label className="inline">
+        Device
+        <select
+          value={key}
+          onChange={(e) => {
+            const c = choices.find((x) => `${x.g.integration.id}/${x.d.id}` === e.target.value);
+            if (c) onChange({ do: "device", integration: c.g.integration.id, device: c.d.id, name: c.d.name, ...(c.d.controls?.onOff ? { on: step.on ?? true } : {}), ...(c.d.controls?.level && step.level !== undefined ? { level: step.level } : {}), ...(!c.d.controls?.onOff ? { level: step.level ?? 50 } : {}) });
+          }}
+        >
+          {!cur && <option value={key}>{step.name ?? step.device} (not connected now)</option>}
+          {choices.map((c) => (
+            <option key={`${c.g.integration.id}/${c.d.id}`} value={`${c.g.integration.id}/${c.d.id}`}>
+              {c.d.name}
+              {c.d.group ? ` · ${c.d.group}` : ""} ({c.g.integration.name})
+            </option>
+          ))}
+        </select>
+      </label>
+      {(cur?.controls?.onOff ?? step.on !== undefined) && (
+        <label className="inline">
+          Switch
+          <select value={step.on === undefined ? "" : step.on ? "on" : "off"} onChange={(e) => onChange({ ...step, on: e.target.value === "" ? undefined : e.target.value === "on" })}>
+            {cur?.controls?.level && <option value="">Leave as is</option>}
+            <option value="on">On</option>
+            <option value="off">Off</option>
+          </select>
+        </label>
+      )}
+      {(cur?.controls?.level ?? step.level !== undefined) && (
+        <label className="inline">
+          {cur ? levelLabel(cur) : "Level"}
+          <select value={step.level === undefined ? "" : String(step.level)} onChange={(e) => onChange({ ...step, level: e.target.value === "" ? undefined : Number(e.target.value) })}>
+            {cur?.controls?.onOff && <option value="">Leave as is</option>}
+            {[...new Set([0, 10, 25, 50, 75, 100, ...(step.level !== undefined ? [step.level] : [])])].sort((a, b) => a - b).map((n) => (
+              <option key={n} value={n}>
+                {n}%
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+    </div>
   );
 }

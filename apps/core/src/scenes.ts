@@ -40,7 +40,9 @@ export type SceneStep =
   /** Stop every sound the box is playing (music, apps, test sounds). */
   | { do: "stopSound" }
   /** Box 0.43.0: the microphone (a hard mute at the box) or captions box-wide, on or off. */
-  | { do: "switch"; what: "mic" | "captions"; on: boolean };
+  | { do: "switch"; what: "mic" | "captions"; on: boolean }
+  /** Box 0.44.0: switch a device an integration added (lights, a PA). */
+  | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number };
 export type TvStep = Extract<SceneStep, { tvs: string[] }>;
 export const isTvStep = (s: SceneStep): s is TvStep => "tvs" in s;
 
@@ -203,6 +205,16 @@ export function cleanScene(v: unknown, exists: { game: (id: string) => boolean; 
       waited += seconds;
       if (waited > MAX_TOTAL_WAIT_SECONDS) return `waits: ${MAX_TOTAL_WAIT_SECONDS / 60} minutes in all at most`;
       steps.push({ do: "wait", seconds });
+      continue;
+    }
+    if (a.do === "device") {
+      if (typeof a.integration !== "string" || !/^[a-z][a-z0-9-]{1,31}$/.test(a.integration)) return "device: which integration";
+      if (typeof a.device !== "string" || !/^[A-Za-z0-9._:-]{1,64}$/.test(a.device)) return "device: which device";
+      const on = typeof a.on === "boolean" ? a.on : undefined;
+      const level = typeof a.level === "number" && a.level >= 0 && a.level <= 100 ? Math.round(a.level) : undefined;
+      if (on === undefined && level === undefined) return "device: on (true/false) or a level (0-100)";
+      const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : undefined;
+      steps.push({ do: "device", integration: a.integration, device: a.device, ...(name ? { name } : {}), ...(on !== undefined ? { on } : {}), ...(level !== undefined ? { level } : {}) });
       continue;
     }
     if (a.do === "switch") {

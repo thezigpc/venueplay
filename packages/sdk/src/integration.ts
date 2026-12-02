@@ -13,6 +13,8 @@
 // nothing, so an integration can be developed against `bargames mock-box`.
 
 import { ENV, INTEGRATION_PATHS, type BarGamesEvent, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport } from "./protocol.js";
+import type { DeviceState, IntegrationDevice } from "./devices.js";
+export type { DeviceKind, DeviceSet, DeviceState, IntegrationDevice } from "./devices.js";
 import type { MemberView } from "./members.js";
 
 export interface IntegrationOptions {
@@ -37,6 +39,11 @@ export interface StreamHandlers {
   onMember?: (msg: Extract<IntegrationMessage, { type: "member" }>) => void;
   /** Staff pressed one of your report's `actions` (its id). */
   onAction?: (action: string) => void;
+  /**
+   * SDK 0.30.0 (permission "devices"): staff or a scene switched one of your devices. Do it,
+   * then send its new state: box.devices.update(msg.deviceId, { state }).
+   */
+  onDevice?: (msg: Extract<IntegrationMessage, { type: "device" }>) => void;
   /** Connected (true) or lost, reconnecting (false). */
   onConnection?: (up: boolean) => void;
 }
@@ -96,6 +103,15 @@ export function createIntegration(opts: IntegrationOptions = {}) {
       /** Points a purchase earned (positive) or a reward spent (negative; never below zero). */
       award: async (id: string, points: number, note?: string) => (await call<{ member: MemberView }>("POST", INTEGRATION_PATHS.memberPoints(id), { points, note })).member,
     },
+    /**
+     * SDK 0.30.0 (permission "devices"): your devices on the box's TVs and Devices page.
+     * `set` sends the whole list (on start, after the stream reconnects, when devices come
+     * and go); `update` sends one device's change (its state, or going offline).
+     */
+    devices: {
+      set: (list: IntegrationDevice[]) => call<{ ok: boolean; devices: number }>("PUT", INTEGRATION_PATHS.devices, { devices: list }),
+      update: (id: string, patch: { state?: DeviceState; online?: boolean }) => call<{ device: IntegrationDevice }>("PATCH", INTEGRATION_PATHS.device(id), patch),
+    },
     /** Tells the box admin how this integration is doing. Send it on start and on every change. */
     report: (r: IntegrationReport) => call<{ ok: boolean }>("PUT", INTEGRATION_PATHS.report, r),
     /** Opens the live stream (reconnects with backoff). Returns a function that closes it. */
@@ -143,6 +159,7 @@ export function createIntegration(opts: IntegrationOptions = {}) {
                 else if (msg.type === "scene") h.onScene?.(msg);
                 else if (msg.type === "member") h.onMember?.(msg);
                 else if (msg.type === "action") h.onAction?.(msg.action);
+                else if (msg.type === "device") h.onDevice?.(msg);
               }
             }
             if (!stopped) throw new Error("stream closed by the box");

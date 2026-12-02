@@ -9,7 +9,8 @@
 // there, nothing when neither is.
 
 import { useEffect, useRef, useState } from "react";
-import { api, type AudioInputView, type AudioOutputView, type Capabilities, type CaptionView, type Display, type Game } from "../api";
+import { levelLabel, type IntegrationDevice } from "@bargames/sdk";
+import { api, type AudioInputView, type AudioOutputView, type Capabilities, type CaptionView, type DeviceGroup, type Display, type Game } from "../api";
 import { go } from "../nav";
 import { Switch } from "../Switch";
 import { useLoad } from "../useLoad";
@@ -25,17 +26,20 @@ export function RoomDevices({ displays }: { displays: Display[] }) {
   const audio = useLoad(api.audio, 4000);
   const captions = useLoad(api.captions, 5000);
   const games = useLoad(api.games);
+  // Box 0.44.0: devices that integrations added (lights, a PA…).
+  const plugins = useLoad(api.devices, 5000);
   const c = caps.data;
   const a = audio.data;
   if (!c || !a) return null;
   const reload = async () => {
     await Promise.all([caps.reload(), audio.reload(), captions.reload()]);
   };
+  const groups = (plugins.data?.groups ?? []).filter((g) => g.devices.length);
   const inputs = (a.inputs ?? []).filter((i) => i.available);
   const outputs = a.available ? a.outputs.filter((o) => o.available) : [];
   const mic = inputs.length > 0 || c.listen.apps.length > 0;
   const cc = c.captions.apps.length > 0;
-  if (!mic && !cc && !outputs.length) return null;
+  if (!mic && !cc && !outputs.length && !groups.length) return null;
   const name = (id: string) => {
     const d = displays.find((x) => x.id === id);
     return d ? d.label || d.name : id;
@@ -46,6 +50,9 @@ export function RoomDevices({ displays }: { displays: Display[] }) {
       {mic && <MicCard caps={c} inputs={inputs} muted={Boolean(a.micMuted)} appName={appName} reload={reload} />}
       {cc && captions.data && <CaptionsSwitchCard caps={c} view={captions.data} games={games.data ?? []} name={name} reload={reload} />}
       {outputs.length > 0 && <SpeakersCard outputs={outputs} appName={appName} reload={audio.reload} />}
+      {groups.map((g) => (
+        <PluginCard key={g.integration.id} g={g} reload={plugins.reload} />
+      ))}
     </section>
   );
 }
@@ -239,6 +246,66 @@ export function TvCaptions({ d }: { d: Display }) {
         </small>
       </div>
       <Switch checked={always} label="Captions on this TV" onChange={save} />
+      {msg && <p className="error">{msg}</p>}
+    </div>
+  );
+}
+
+/** Box 0.44.0: one integration's devices (Home Assistant's lights, a PA plugin's mixer…). */
+function PluginCard({ g, reload }: { g: DeviceGroup; reload: () => Promise<void> }) {
+  return (
+    <div className={`device-card wide${g.connected ? "" : " dim"}`}>
+      <div className="device-head">
+        <span className={`dot ${g.connected ? "on" : "off"}`} aria-hidden="true" />
+        <b>{g.integration.name}</b>
+      </div>
+      {!g.connected && <p className="muted device-sub">{g.integration.name} isn't connected to the box right now, so these can't be switched.</p>}
+      {g.devices.map((d) => (
+        <PluginDeviceRow key={d.id} integration={g.integration.id} d={d} connected={g.connected} reload={reload} />
+      ))}
+    </div>
+  );
+}
+
+function PluginDeviceRow({ integration, d, connected, reload }: { integration: string; d: IntegrationDevice; connected: boolean; reload: () => Promise<void> }) {
+  const [level, setLevel] = useState(d.state?.level ?? 0);
+  const [msg, setMsg] = useState("");
+  const timer = useRef<ReturnType<typeof setTimeout>>();
+  const dragging = useRef(false);
+  useEffect(() => {
+    if (!dragging.current) setLevel(d.state?.level ?? 0);
+  }, [d.state?.level]);
+  const online = d.online !== false;
+  const usable = connected && online;
+  const send = (set: { on?: boolean; level?: number }) =>
+    api
+      .setDevice(integration, d.id, set)
+      .then(() => reload())
+      .catch((e: Error) => setMsg(e.message));
+  const change = (v: number) => {
+    setLevel(v);
+    dragging.current = true;
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      dragging.current = false;
+      void send({ level: v });
+    }, 300);
+  };
+  const sub = [online ? (d.state?.value ?? (d.state?.on === undefined || d.controls?.onOff ? undefined : d.state.on ? "On" : "Off")) : "Offline", d.group, d.note].filter(Boolean).join(" · ");
+  return (
+    <div className="speaker-row">
+      <div className="switch-text">
+        <b>{d.name}</b>
+        {sub && <small className="muted">{sub}</small>}
+      </div>
+      {d.controls?.level && (
+        <label className="volume">
+          <span className="muted">{levelLabel(d)}</span>
+          <input type="range" min={0} max={100} step={5} value={level} disabled={!usable} onChange={(e) => change(Number(e.target.value))} aria-label={`${levelLabel(d)} for ${d.name}`} />
+          <span className="volume-value">{level}</span>
+        </label>
+      )}
+      {d.controls?.onOff && <Switch checked={Boolean(d.state?.on)} disabled={!usable} label={d.name} onChange={(on) => void send({ on })} />}
       {msg && <p className="error">{msg}</p>}
     </div>
   );

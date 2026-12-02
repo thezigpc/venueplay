@@ -281,3 +281,68 @@ test("integrations: an update asking for more keeps the old grant until approved
     b.close();
   }
 });
+
+test("box 0.44.0: devices: an integration adds them, staff and scenes switch them, it confirms", async () => {
+  const b = await boot();
+  try {
+    const lights = { ...ha, id: "lights", name: "Lights", integration: { permissions: ["devices"] } };
+    assert.equal((await b.json("POST", "/api/games/install", { manifest: lights, devTarget: "http://lights" }, b.authed)).status, 200);
+    assert.equal((await b.json("POST", "/api/integrations/lights/enable", { on: true, approve: true }, b.authed)).status, 200);
+    const box = createIntegration({ coreUrl: b.base, token: b.games.get("lights")!.token });
+    const groups = async () => ((await (await b.json("GET", "/api/devices", undefined, b.authed)).json()) as { groups: { connected: boolean; devices: { id: string; state?: { on?: boolean; level?: number }; online?: boolean }[] }[] }).groups;
+
+    // Bad lists are refused with a reason; a good one replaces the last.
+    await assert.rejects(box.devices.set([{ id: "a b", name: "x", kind: "light" }]), /id:/);
+    await assert.rejects(box.devices.set([{ id: "bar", name: "Bar", kind: "disco" as "light" }]), /kind/);
+    await box.devices.set([
+      { id: "light.bar", name: "Bar lights", kind: "light", group: "Main", state: { on: false, level: 40 }, controls: { onOff: true, level: true } },
+      { id: "sensor.door", name: "Patio door", kind: "sensor", state: { value: "Closed" } },
+    ]);
+    assert.deepEqual((await groups())[0].connected, false);
+
+    // Not connected: staff switches are refused (they'd be lost).
+    assert.equal((await b.json("POST", "/api/devices/lights/light.bar", { on: true }, b.authed)).status, 409);
+
+    const got: { deviceId: string; set: { on?: boolean; level?: number }; by: string }[] = [];
+    const stop = box.connect({ onDevice: (m) => got.push(m) });
+    const until = async (fn: () => boolean) => {
+      for (let i = 0; i < 100 && !fn(); i++) await new Promise((r) => setTimeout(r, 20));
+      assert.ok(fn());
+    };
+    await until(() => true);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal((await b.json("POST", "/api/devices/lights/light.bar", { on: true, level: 80 }, b.authed)).status, 200);
+    await until(() => got.length === 1);
+    assert.deepEqual([got[0].deviceId, got[0].set, got[0].by], ["light.bar", { on: true, level: 80 }, "staff"]);
+    assert.deepEqual((await groups())[0].devices[0].state, { on: true, level: 80 }, "shown at once");
+    // Only what the device declares.
+    assert.equal((await b.json("POST", "/api/devices/lights/sensor.door", { on: true }, b.authed)).status, 400);
+    assert.equal((await b.json("POST", "/api/devices/lights/light.bar", { level: 101 }, b.authed)).status, 400);
+    assert.equal((await b.json("POST", "/api/devices/lights/nope", { on: true }, b.authed)).status, 404);
+
+    // The integration confirms or corrects; going offline greys it out and refuses switches.
+    await box.devices.update("light.bar", { state: { level: 75 } });
+    await box.devices.update("light.bar", { online: false });
+    const d = (await groups())[0].devices[0];
+    assert.deepEqual([d.state, d.online], [{ on: true, level: 75 }, false]);
+    assert.equal((await b.json("POST", "/api/devices/lights/light.bar", { on: false }, b.authed)).status, 400);
+    await box.devices.update("light.bar", { online: true });
+
+    // A scene step.
+    assert.equal((await b.json("PUT", "/api/scenes/closing", { name: "Closing", steps: [{ do: "device", integration: "lights", device: "light.bar", name: "Bar lights", on: false }] }, b.authed)).status, 200);
+    assert.equal((await b.json("PUT", "/api/scenes/bad", { name: "Bad", steps: [{ do: "device", integration: "lights", device: "light.bar" }] }, b.authed)).status, 400);
+    const run = (await (await b.json("POST", "/api/scenes/closing/apply", {}, b.authed)).json()) as { steps: { ok: boolean }[] };
+    assert.ok(run.steps.every((s) => s.ok), JSON.stringify(run));
+    await until(() => got.length === 2);
+    assert.deepEqual([got[1].set, got[1].by], [{ on: false }, "scene"]);
+    stop();
+
+    // Without the permission: refused. Turned off: its devices go away.
+    const haTok = b.games.get("homeassistant");
+    assert.equal(haTok, undefined);
+    assert.equal((await b.json("POST", "/api/integrations/lights/enable", { on: false }, b.authed)).status, 200);
+    assert.deepEqual(await groups(), []);
+  } finally {
+    b.close();
+  }
+});

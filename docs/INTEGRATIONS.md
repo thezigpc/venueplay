@@ -60,6 +60,7 @@ from the box, write it down as an "SDK request" in your report.
 | `tvs` | See the TVs (name, group, online), and switch the ones the box can control on or off |
 | `status` | See which games and apps are on, how many rooms each has open, and what each TV shows |
 | `events` | Hear game events (`round_started`, `winner`, …) as they happen |
+| `devices` | (SDK 0.30.0) Add its devices (lights, switches, speakers, sensors) to the **TVs and Devices** page, where staff and scenes switch them. See [Devices](#devices-sdk-0300) |
 | `lan` | Run on the box's host network: needed for Matter's mDNS discovery and commissioning. **Only granted to integrations from a trusted GitHub owner** (default: `thezigpc`; set by the box's `TRUSTED_OWNERS`). The integration must be installed from that owner's GitHub repo |
 
 Ask only for what you use. If a new version asks for more, it keeps running with the old
@@ -148,6 +149,8 @@ helper:
 | `PUT /internal/integration/report` | Send your report |
 | `POST /internal/integration/scenes/:id/run` | Run a scene |
 | `POST /internal/integration/tvs/:id/power` | Body `{ on }`: switch a TV on or off |
+| `PUT /internal/integration/devices` | (SDK 0.30.0, `devices`) Body `{ devices }`: your whole device list |
+| `PATCH /internal/integration/devices/:id` | Body `{ state?, online? }`: one device changed |
 
 ## Developing without a box
 
@@ -203,6 +206,54 @@ BG_CORE_URL=http://127.0.0.1:7199 BG_GAME_TOKEN=dev-token npm run dev
 - **Keep private details out of the repo.** The repos may be public, so never commit LAN
   addresses, names, MQTT logins or pairing codes. In examples, use the documentation ranges
   (192.0.2.x).
+
+## Devices (SDK 0.30.0)
+
+With the `devices` permission (box 0.44.0), an integration puts its devices on the box's
+**TVs and Devices** page, next to the box's own microphone and speakers. Bartenders and
+managers switch them there, and scenes can switch them too (a "Switch a device" step, such
+as "bar lights off" in a closing scene). Use it for things staff switch during a night:
+lights, a PA or mixer, a smart plug. Leave the rest of the house to Home Assistant.
+
+```ts
+import { createIntegration, type IntegrationDevice } from "@bargames/sdk/integration";
+
+const box = createIntegration();
+const devices: IntegrationDevice[] = [
+  { id: "light.bar", name: "Bar lights", kind: "light", group: "Main", state: { on: true, level: 60 }, controls: { onOff: true, level: true } },
+  { id: "pa.mains", name: "PA", kind: "speaker", state: { level: 40 }, controls: { level: { label: "Volume" } } },
+  { id: "sensor.patio_door", name: "Patio door", kind: "sensor", state: { value: "Closed" } },
+];
+
+box.connect({
+  onCatalog: (_c, first) => void box.devices.set(devices), // every (re)connect: the box keeps devices in memory
+  onDevice: async ({ deviceId, set }) => {
+    const state = await myController.apply(deviceId, set);  // do it
+    await box.devices.update(deviceId, { state });          // then say how it is now
+  },
+});
+// When something changes on its own (someone used the wall switch):
+await box.devices.update("light.bar", { state: { on: false } });
+```
+
+- **A device:** `id` (letters, digits, `. _ : -`, up to 64; keep it stable), `name`, `kind`
+  (`light`, `switch`, `speaker`, `mic`, `sensor`, `other`), and optionally `group` (the room,
+  using the same words as the TVs' rooms), `online` (false greys it out), `state`
+  (`on`, `level` 0-100, `value`: a reading such as "72°F"), `controls` (`onOff`, and `level`:
+  `true` or `{ label }`), `note` (one line). Up to 64 devices; `devices.set` replaces the list.
+- **Staff only get the controls you declare.** A sensor has none: it's shown, not switched.
+  An offline device can't be switched.
+- **Switches:** a `device` stream message, `{ deviceId, set: { on?, level? }, by: "staff" |
+  "scene" }`. The page shows the new state at once; your `update` confirms or corrects it.
+  If your stream is down, the box refuses the switch (409) rather than lose it.
+- **After a restart:** devices live in the box's memory, like reports. Send the list again on
+  every connect (`onCatalog`), or they disappear from the page until you do.
+- **Mics and speakers that carry sound** (a networked mic feeding live captions, audio to a
+  PA over the network) aren't part of this yet: devices here are switched and read, not
+  streamed. Ask for it as an "SDK request" if you need it.
+- **Pretend box:** `PUT`/`PATCH` work as on a box, and
+  `curl -X POST http://127.0.0.1:<port>/__bargames/dev/integration/device/<id> -d '{"on":true}'`
+  switches one as staff would.
 
 ## Members (SDK 0.22.0)
 

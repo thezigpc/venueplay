@@ -1,5 +1,5 @@
 import { bgUrl } from "@bargames/sdk";
-import type { BarGamesEvent, GameBranding, IntegrationReport, GameManifest, SpecialHours, VenueContext, VenueHours, VenueLocation, VenueTheme, WifiInfo } from "@bargames/sdk";
+import type { BarGamesEvent, GameBranding, IntegrationDevice, IntegrationReport, GameManifest, SpecialHours, VenueContext, VenueHours, VenueLocation, VenueTheme, WifiInfo } from "@bargames/sdk";
 
 export class ApiError extends Error {
   constructor(
@@ -206,6 +206,7 @@ export type SceneStep =
   | { do: "idle"; tvs: string[] }
   | { do: "captions"; tvs: string[]; on: boolean }
   | { do: "switch"; what: "mic" | "captions"; on: boolean }
+  | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number }
   | { do: "off"; tvs: string[] }
   | { do: "endRooms" }
   | { do: "announce"; text: string; minutes?: number }
@@ -536,6 +537,9 @@ export const api = {
   /** Box 0.42.0: caption TVs, the followed room, the style. */
   /** Box 0.42.3: what the box can do now (who supplies and who uses each feature). */
   capabilities: () => call<Capabilities>("GET", "/capabilities"),
+  /** Box 0.44.0: devices from integrations (lights, a PA…), and switching one. */
+  devices: () => call<{ groups: DeviceGroup[] }>("GET", "/devices"),
+  setDevice: (integration: string, device: string, set: { on?: boolean; level?: number }) => call<{ device: IntegrationDevice }>("POST", `/devices/${encodeURIComponent(integration)}/${encodeURIComponent(device)}`, set),
   /** Box 0.43.0: the microphone's hard mute. */
   setMic: (muted: boolean) => call<{ muted: boolean }>("PUT", "/mic", { muted }),
   captions: () => call<CaptionView>("GET", "/captions"),
@@ -768,4 +772,12 @@ export interface Capabilities {
   captions: { apps: AppRef[]; ready: boolean; off: boolean; on: boolean };
   captionRooms: { apps: AppRef[] };
   sound: { apps: AppRef[]; outputs: number };
+}
+
+/** Box 0.44.0: one integration's devices (GET /api/devices). */
+export interface DeviceGroup {
+  integration: { id: string; name: string };
+  connected: boolean;
+  devices: IntegrationDevice[];
+  at: string;
 }

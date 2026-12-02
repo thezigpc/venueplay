@@ -7,16 +7,26 @@
 //   PUT  /internal/integration/report             its own state for the admin (pairing QR…)
 //   POST /internal/integration/scenes/:id/run     "scenes"
 //   POST /internal/integration/tvs/:id/power      "tvs"
+//   PUT  /internal/integration/devices            "devices" (box 0.44.0): its devices for TVs and Devices
+//   PATCH /internal/integration/devices/:id       "devices": one device's state or online
+//
+// Devices live in memory, like reports: an integration sends its list again after the
+// stream reconnects (a core restart). Staff switches go to it as "device" stream messages.
 //
 // The admin side (/api/integrations…) lists them, approves permissions, keeps their
 // settings (owner-only, like secret settings) and turns them on and off.
 
 import { bearer, type Logger } from "@bargames/common";
 import {
+  cleanDevices,
+  cleanDeviceSet,
+  cleanDeviceState,
   INTEGRATION_PERMISSIONS,
   PERMISSION_TEXT,
   isIntegration,
   type BarGamesEvent,
+  type DeviceSet,
+  type IntegrationDevice,
   type IntegrationCatalog,
   type IntegrationGame,
   type IntegrationMessage,
@@ -136,9 +146,19 @@ export function cleanReport(r: unknown): IntegrationReport | string {
   return out;
 }
 
+/** Box 0.44.0: one integration's devices, as TVs and Devices shows them. */
+export interface DeviceGroupView {
+  integration: { id: string; name: string };
+  /** Its stream is up (switches would reach it). */
+  connected: boolean;
+  devices: IntegrationDevice[];
+  at: string;
+}
+
 export class IntegrationHub {
   private readonly streams = new Set<Stream>();
   private readonly reports = new Map<string, { report: IntegrationReport; at: string }>();
+  private readonly devices = new Map<string, { devices: IntegrationDevice[]; at: string }>();
   private poll?: NodeJS.Timeout;
   private pending?: NodeJS.Timeout;
 
@@ -232,6 +252,41 @@ export class IntegrationHub {
       s.res.end();
     }
     this.reports.delete(id);
+    this.devices.delete(id);
+  }
+
+  // ---------------------------------------------------------------- devices (box 0.44.0)
+
+  /** Every on integration's devices (with "devices" approved), for TVs and Devices. */
+  deviceGroups(): DeviceGroupView[] {
+    const out: DeviceGroupView[] = [];
+    for (const g of this.d.games.integrations()) {
+      const d = this.devices.get(g.id);
+      if (!d || !g.enabled || !effectivePermissions(g).includes("devices")) continue;
+      out.push({ integration: { id: g.id, name: g.manifest.name }, connected: [...this.streams].some((s) => s.id === g.id), devices: d.devices, at: d.at });
+    }
+    return out;
+  }
+
+  /**
+   * Staff or a scene switches a device: checked against what it declares, then handed to the
+   * integration on its stream. The state shown changes at once; the integration's PATCH
+   * confirms (or corrects) it.
+   */
+  setDevice(integrationId: string, deviceId: string, want: unknown, by: "staff" | "scene"): IntegrationDevice {
+    const g = this.d.games.get(integrationId);
+    const list = this.devices.get(integrationId);
+    const dev = list?.devices.find((x) => x.id === deviceId);
+    if (!g || !list || !dev || !g.enabled || !effectivePermissions(g).includes("devices")) throw new HttpError(404, "no such device (its integration is off, or hasn't sent it since the box started)");
+    const set = cleanDeviceSet(want, dev);
+    if (typeof set === "string") throw new HttpError(400, set);
+    const mine = [...this.streams].filter((s) => s.id === g.id);
+    if (!mine.length) throw new HttpError(409, `${g.manifest.name} isn't connected to the box right now.`);
+    const at = new Date().toISOString();
+    for (const s of mine) this.send(s, { type: "device", deviceId: dev.id, set, by, at });
+    dev.state = { ...dev.state, ...(set as DeviceSet) };
+    this.d.log.info("integrations", "device switched", { integration: g.id, device: dev.id, by, ...set });
+    return dev;
   }
 
   private startPolling(): void {
@@ -316,6 +371,35 @@ export class IntegrationHub {
         if (!scene) throw new HttpError(404, `no scene ${req.params.id}`);
         const steps = await this.d.runScene(scene, game.id);
         res.json({ ok: steps.every((s) => s.ok), steps });
+      }),
+    );
+
+    app.put(
+      "/internal/integration/devices",
+      h((req, res) => {
+        const { game } = this.auth(req, "devices");
+        const list = cleanDevices((req.body ?? {}).devices);
+        if (typeof list === "string") throw new HttpError(400, list);
+        const before = this.devices.get(game.id)?.devices.length;
+        this.devices.set(game.id, { devices: list, at: new Date().toISOString() });
+        if (before !== list.length) this.d.log.info("integrations", "devices", { integration: game.id, devices: list.length });
+        res.json({ ok: true, devices: list.length });
+      }),
+    );
+    app.patch(
+      "/internal/integration/devices/:id",
+      h((req, res) => {
+        const { game } = this.auth(req, "devices");
+        const dev = this.devices.get(game.id)?.devices.find((x) => x.id === req.params.id);
+        if (!dev) throw new HttpError(404, `no device ${req.params.id} (send the list first: PUT ${"/internal/integration/devices"})`);
+        const b = (req.body ?? {}) as { state?: unknown; online?: unknown };
+        if (b.online !== undefined && typeof b.online !== "boolean") throw new HttpError(400, "online: true or false");
+        const state = cleanDeviceState(b.state);
+        if (typeof state === "string") throw new HttpError(400, state);
+        if (b.state !== undefined) dev.state = { ...dev.state, ...state };
+        if (b.online === false) dev.online = false;
+        else if (b.online === true) delete dev.online;
+        res.json({ device: dev });
       }),
     );
 
@@ -459,6 +543,14 @@ export class IntegrationHub {
         this.d.log.info("integrations", "action", { integration: g.id, action: action.id });
         res.json({ ok: true });
       }),
+    );
+
+    /** Box 0.44.0: devices from integrations (TVs and Devices). */
+    app.get("/api/devices", (_req, res) => res.json({ groups: this.deviceGroups() }));
+    /** { on?, level? } */
+    app.post(
+      "/api/devices/:integration/:device",
+      h((req, res) => res.json({ device: this.setDevice(req.params.integration, req.params.device, req.body, "staff") })),
     );
 
     /** The pairing code it reported (e.g. Matter's "MT:…"), as a QR code. */
