@@ -3,7 +3,7 @@
 
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.29.1";
+export const SDK_VERSION = "0.29.2";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -918,6 +918,8 @@ export interface CaptionTarget {
   mine?: boolean;
   /** The TVs that get captions right now. */
   tvs: string[];
+  /** SDK 0.29.2: those TVs' names, by id (bg.tvs() is for media apps only). */
+  names?: Record<string, string>;
   /** An app is showing captions now (someone's speaking into a captioning app). */
   active: boolean;
   /** SDK 0.29.1: the venue's caption style, so an app's own caption views can match the TVs. */

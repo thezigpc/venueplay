@@ -21,6 +21,12 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.29.2
+
+- `bg.captions.target()` works for apps that declare only `"captions": { "show": true }`
+  (the pretend box asked for `follow` by mistake), and returns `names` (TV names by id) for
+  its `tvs`. `bg.tvs()` is for media apps only.
+
 ## What's new in SDK 0.29.1
 
 - `bg.captions.target()` also returns `style` `{ caps?, size? }`, the venue's caption style,

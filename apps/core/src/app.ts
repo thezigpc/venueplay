@@ -210,6 +210,7 @@ export function createApp(d: AppDeps) {
       return out;
     },
     status: (game) => gameStatusOf(game),
+    names: async () => Object.fromEntries(((await brokerCall("GET", "/displays")) as { id: string; name: string; label?: string }[]).map((x) => [x.id, x.label || x.name])),
   });
   listen.startFollowCheck();
   listen.mount(app, (req) => {

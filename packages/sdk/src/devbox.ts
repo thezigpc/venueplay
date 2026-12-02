@@ -871,18 +871,22 @@ export function mockBox(o: MockBoxOptions) {
     }
     // SDK 0.29.0: following a room. The mock box pretends the room is on the first TV.
     if (req.url === CAPTION_PATHS.follow || req.url?.startsWith(CAPTION_PATHS.target)) {
-      if (!o.manifest?.captions?.follow) {
+      // SDK 0.29.2: target() works with "show" or "follow" (as on a box); follow() needs "follow".
+      const isTarget = req.url.startsWith(CAPTION_PATHS.target);
+      if (!o.manifest?.captions?.follow && !(isTarget && o.manifest?.captions?.show)) {
         console.log(c.bad(`✗ ${req.method} ${req.url}: add "captions": { "follow": true } to bargames.json`));
         return json(403, { error: 'This game didn\'t ask for captions on its rooms: add "captions": { "follow": true } to bargames.json.' });
       }
-      const first = FAKE_TVS.find((t) => !t.unpaired)?.id;
+      const first = FAKE_TVS.find((t) => !t.unpaired);
       const target = (room?: string) => ({
         ...(captionFollow ? { following: captionFollow, mine: !room || room.toUpperCase() === captionFollow.room } : {}),
-        tvs: captionFollow && first ? [first] : [],
+        // Pretend: the followed room is on the first TV; with no room, captions go to every TV.
+        tvs: captionFollow ? (first ? [first.id] : []) : FAKE_TVS.filter((t) => !t.unpaired).map((t) => t.id),
+        names: Object.fromEntries(FAKE_TVS.filter((t) => !t.unpaired).map((t) => [t.id, t.name])),
         active: Boolean(captionsOnAt),
         style: {},
       });
-      if (req.url.startsWith(CAPTION_PATHS.target)) {
+      if (isTarget) {
         if (req.method !== "GET") return json(405, { error: "GET" });
         return json(200, target(new URL(req.url, "http://x").searchParams.get("room") ?? undefined));
       }

@@ -70,6 +70,8 @@ export class AppListen {
       settings: JsonStore<CaptionSettings>;
       /** Which game room each TV shows (tvWatch's view). */
       casting: () => Promise<{ id: string; gameId: string; room: string }[]>;
+      /** Box 0.42.2: TV names by id, for CaptionTarget.names. */
+      names?: () => Promise<Record<string, string>>;
       /** A game's status, for "is the followed room still open" (undefined: can't tell). */
       status?: (game: InstalledGame) => Promise<GameStatus | undefined>;
     },
@@ -105,6 +107,7 @@ export class AppListen {
       ...(f ? { following: f } : {}),
       ...(f && gameId ? { mine: f.gameId === gameId && (!room || f.room === room.toUpperCase()) } : {}),
       tvs,
+      names: Object.fromEntries(Object.entries(((await this.o.names?.().catch(() => ({}))) ?? {}) as Record<string, string>).filter(([id]) => tvs.includes(id))),
       active: Boolean(this.captioning),
       style: this.o.settings.get().style,
     };

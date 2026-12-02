@@ -209,7 +209,7 @@ test("box 0.42.0: captions go to the venue's caption TVs and the room a host cho
     await t.listen.roomClosed("bingo", "KQ7P");
     assert.deepEqual(t.calls.at(-1), { method: "POST", sub: "/captions/clear", body: { tvs: ["roku:1", "roku:2"] } });
     assert.equal(t.settings.get().follow, undefined);
-    assert.deepEqual((await t.call("GET", "/internal/captions/target", "tok-bingo")).json, { tvs: ["vb:bar"], active: true, style: { caps: true, size: "large" } });
+    assert.deepEqual((await t.call("GET", "/internal/captions/target", "tok-bingo")).json, { tvs: ["vb:bar"], names: {}, active: true, style: { caps: true, size: "large" } });
 
     // Following again, then the game stops listing the room (no room_closed): ends after two checks.
     await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "KQ7P", on: true });
