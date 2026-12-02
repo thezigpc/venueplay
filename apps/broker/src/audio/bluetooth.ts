@@ -123,6 +123,8 @@ export function btProblem(out: string): string {
 
 export class Bluetooth {
   private jobs = new Map<string, BtJob>();
+  /** Pair jobs running (the adapter stays pairable until the last one ends). */
+  private pairing = 0;
   private scanUntil = 0;
 
   constructor(
@@ -212,7 +214,14 @@ export class Bluetooth {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
-      const p = await this.run(["--agent", "NoInputNoOutput", "pair", address], 40_000);
+      // Box 0.41.4: the adapter must be pairable (the kernel's "bondable") while pairing, or
+      // Linux forces no-bonding and the key is never kept, even for a pair the box starts.
+      // Back off afterwards, so nothing pairs with the box unasked.
+      this.pairing++;
+      await this.run(["pairable", "on"], 5000);
+      const p = await this.run(["--agent", "NoInputNoOutput", "pair", address], 40_000).finally(() => {
+        if (--this.pairing === 0) void this.run(["pairable", "off"], 5000);
+      });
       if (p.code !== 0 && !/AlreadyExists|Pairing successful/.test(p.out)) {
         this.log?.warn("bluetooth", "pairing failed", { address, problem: btProblem(p.out) });
         return void this.jobs.set(address, { state: "failed", message: btProblem(p.out), at: Date.now() });

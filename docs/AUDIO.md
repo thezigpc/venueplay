@@ -216,6 +216,11 @@ and that one is gone at the next disconnect. Pair again untrusts it first, then 
 bonding, and checks the key was kept. Headsets use CVSD only (`bluealsa -c -mSBC`):
 mSBC's SCO link failed on the dev box's adapter.
 
+Box 0.41.4, the root cause: BlueZ leaves the adapter not pairable (`Pairable: no`, the
+kernel's "bondable" off), and then Linux forces no-bonding on every pairing, even one the
+box starts (btmon: `Store hint: No`). The broker turns pairable on for the pairing and off
+again afterwards.
+
 ### On the box (platform notes)
 
 - The broker captures with `arecord` from `plughw:CARD=<id>,DEV=<n>`; inputs are named by

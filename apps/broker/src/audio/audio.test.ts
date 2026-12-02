@@ -119,13 +119,13 @@ test("bluetooth pairing: pair, trust, connect in the background; failures explai
   const bt = new Bluetooth(run);
   bt.pair("11:22:33:44:55:66");
   await until(() => calls.includes("connect 11:22:33:44:55:66"));
-  assert.deepEqual(calls.slice(0, 4), ["info 11:22:33:44:55:66", "--agent NoInputNoOutput pair 11:22:33:44:55:66", "trust 11:22:33:44:55:66", "connect 11:22:33:44:55:66"]);
+  assert.deepEqual(calls.slice(0, 6), ["info 11:22:33:44:55:66", "pairable on", "--agent NoInputNoOutput pair 11:22:33:44:55:66", "pairable off", "trust 11:22:33:44:55:66", "connect 11:22:33:44:55:66"]);
   await tick();
   assert.equal((await bt.devices())[0].job?.state, "done");
 
   pairOut = { code: 1, out: "Failed to pair: org.bluez.Error.AuthenticationFailed" };
   bt.pair("11:22:33:44:55:66");
-  await until(() => calls.filter((c) => c.includes("pair")).length === 2);
+  await until(() => calls.filter((c) => c.includes(" pair ")).length === 2);
   await tick();
   const job = (await bt.devices())[0].job!;
   assert.equal(job.state, "failed");
@@ -340,7 +340,7 @@ test("box 0.41.1/0.41.3: a device that lost its pairing is untrusted and disconn
   const bt = new Bluetooth(run);
   bt.pair("50:C2:75:CC:C5:DB");
   await until(() => calls.includes("connect 50:C2:75:CC:C5:DB"), 5000);
-  assert.deepEqual(calls.slice(0, 4), ["info 50:C2:75:CC:C5:DB", "untrust 50:C2:75:CC:C5:DB", "disconnect 50:C2:75:CC:C5:DB", "--agent NoInputNoOutput pair 50:C2:75:CC:C5:DB"]);
+  assert.deepEqual(calls.slice(0, 6), ["info 50:C2:75:CC:C5:DB", "untrust 50:C2:75:CC:C5:DB", "disconnect 50:C2:75:CC:C5:DB", "pairable on", "--agent NoInputNoOutput pair 50:C2:75:CC:C5:DB", "pairable off"]);
   await tick();
   let job = (await bt.devices()).find((x) => x.address === "50:C2:75:CC:C5:DB")?.job;
   assert.deepEqual([job?.state, /didn't finish pairing/.test(job?.message ?? "")], ["failed", true], "pairing whose key wasn't kept: failed, says so");
