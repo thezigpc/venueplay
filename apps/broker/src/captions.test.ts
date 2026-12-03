@@ -100,7 +100,9 @@ test("caption state: finals keep 2 lines, a partial replaces the line in progres
   const st = new CaptionState(() => cleared++, 40);
   st.update("B 12", true);
   st.update("O", false);
-  assert.deepEqual(st.update("O 7", false), { lines: ["B 12"], partial: "O 7", at: st.frame().at });
+  // Without `at`: frame() reads the clock again, which can be a millisecond later.
+  const { at: _at, ...frame } = st.update("O 7", false);
+  assert.deepEqual(frame, { lines: ["B 12"], partial: "O 7" });
   st.update("O 71", true);
   st.update("N 40", true);
   assert.deepEqual(st.frame().lines, ["O 71", "N 40"]);
