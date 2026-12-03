@@ -319,7 +319,8 @@ for those.
   about 2.6% of the screen width (between 20 and 60 px), wrapping if it must, in the colours
   given (default `#101528` background, `#f4f6ff` text; accept only `#` hex colours).
 - **Over a video** (box 0.48.0): a client that can draw the bar in a layer above its video
-  player says `"announcementsOverVideo": true` in `hello` (with `"announcements": true`).
+  player says `"announcementsOverVideo": true` in `hello` (with `"announcements": true`;
+  the box ignores it on its own).
   The box then also sends announcements to a screen that's playing a video; without the
   flag it doesn't, and staff see "video playing". With the flag:
   - a video is playing when the announcement arrives: draw the bar above the player;
@@ -328,8 +329,9 @@ for those.
     always draw it there), still until `clear` or its end time;
   - same look, position and colours as in the page; it must not take focus, steal input,
     pause or resize the video;
-  - the player's own messages (volume, a seek bar) stay visible next to the bar: move them
-    out from under it if they'd share an edge;
+  - the player's own messages (volume, a seek or info bar) stay visible next to the bar:
+    move them out from under it if they'd share an edge. A menu the viewer opens (audio and
+    subtitles, settings) may cover the bar while it's open;
   - a video playing over your own status or black view (no page showing): draw the bar
     above the player all the same; nothing goes in the page until one loads.
   Captions are unchanged: never over a video.
