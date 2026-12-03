@@ -55,7 +55,7 @@ export function QuickTools({ onClose }: { onClose: () => void }) {
                 go("tvs");
               }}
             >
-              Open TVs and Devices
+              Open TVs &amp; Devices
             </button>
           </div>
           {msg && <p className="muted">{msg}</p>}

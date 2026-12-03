@@ -165,7 +165,7 @@ function StatusBar() {
   const items = status.data?.items ?? [];
   // The "N things need staff" chip only points at the Needs attention card right below.
   const chips = items.filter((i) => !(i.page === "tonight" && i.level === "warn"));
-  const open =(p: StatusItem["page"]) =>
+  const open = (p: StatusItem["page"]) =>
     p === "tvs" || p === "games" || p === "tonight" ? go(p) : go("settings", p === "scenes" ? "schedules" : p);
   if (status.error) return <div className="status-bar warn" role="status">Status: {status.error}</div>;
   if (!status.data) return null;
@@ -300,9 +300,11 @@ export function AnnouncementCard() {
         <div className="stack-gap announce-tvs">
           <div className="announce-tvs-head">
             <span className="list-label">Which TVs{chosen.length ? ` · ${chosen.length} chosen` : " · all of them"}</span>
-            <button type="button" className="ghost small" aria-expanded={picking || chosen.length > 0} onClick={() => setPicking(!picking)}>
-              {picking ? "Hide" : "Choose TVs"}
-            </button>
+            {chosen.length === 0 && (
+              <button type="button" className="ghost small" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+                {picking ? "Hide" : "Choose TVs"}
+              </button>
+            )}
           </div>
           {(picking || chosen.length > 0) && (
             <div className="chips" role="group" aria-label="Which TVs">
