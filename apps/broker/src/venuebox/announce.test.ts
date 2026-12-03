@@ -52,7 +52,14 @@ test("venuebox: an announcement aimed at a screen goes to its app once, again af
     assert.equal(await reg.overlay(a.id, "script", ann), undefined);
     assert.equal(await reg.overlay(a.id, "script 2", ann), undefined, "a repaint");
     await new Promise((r) => setTimeout(r, 40));
-    assert.deepEqual(a.sent(), [{ type: "announcement", screen: "hdmi", text: "Bingo at 9", position: "bottom", colors: { background: "#f2b33d", text: "#111111" } }], "sent once");
+    assert.deepEqual(
+      a.sent(),
+      [
+        { type: "announcement", screen: "hdmi", clear: true },
+        { type: "announcement", screen: "hdmi", text: "Bingo at 9", position: "bottom", colors: { background: "#f2b33d", text: "#111111" } },
+      ],
+      "a clear after welcome (nothing was aimed at it then), then the announcement once",
+    );
 
     assert.equal(await reg.overlay(old.id, "script", ann), "its Venuebox app needs an update");
     assert.equal(old.sent().length, 0);
@@ -62,7 +69,18 @@ test("venuebox: an announcement aimed at a screen goes to its app once, again af
     await reg.overlay(a.id, "script", null);
     assert.equal(await reg.overlay(old.id, "script", null), undefined, "nothing to take down there");
     await new Promise((r) => setTimeout(r, 40));
-    assert.deepEqual(a.sent().slice(1).map((m) => m.text ?? (m.clear ? "(clear)" : "?")), ["Last call", "(clear)"]);
+    assert.deepEqual(a.sent().slice(2).map((m) => m.text ?? (m.clear ? "(clear)" : "?")), ["Last call", "(clear)"]);
+
+    // Box 0.47.1: seconds left go with an end time; "off" makes the box send it again afterwards.
+    const timed = { ...ann, until: new Date(Date.now() + 600_000).toISOString() };
+    await reg.overlay(a.id, "script", timed);
+    await reg.show({ displayIds: [a.id] }, { kind: "off" });
+    await reg.show({ displayIds: [a.id] }, { kind: "url", url: "http://box.test/bingo/table" });
+    await reg.overlay(a.id, "script", timed);
+    await new Promise((r) => setTimeout(r, 40));
+    const again = a.sent().filter((m) => m.until === timed.until);
+    assert.equal(again.length, 2, "sent again after off");
+    assert.ok(typeof again[0].remaining === "number" && again[0].remaining > 590 && again[0].remaining <= 600);
     a.ws.close();
     old.ws.close();
   } finally {

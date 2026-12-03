@@ -281,14 +281,16 @@ Without it the app showing captions is told the screen's client is too old.
 
 - **Message:** `{ "type": "caption", "screen": "<id>", "lines": ["B 12", "O 71"], "partial"?: "N 4", "clear"?: true }`.
   Each message is the whole state: replace what's drawn. Box 0.42.0 adds
-  `"style"?: { "caps"?: true, "size"?: "small" | "large" }` (the venue's choice: ALL CAPS, and
-  about 0.75× or 1.4× the usual size). Clients that ignore it still work.
+  `"style"?: { "caps"?: true, "size"?: "small" | "medium" | "large" }` (the venue's choice:
+  ALL CAPS, and about 0.75× or 1.4× the usual size; `medium` or no size is the usual one).
+  Clients that ignore it still work.
 - **Draw** a bar over the bottom of the page, the page still visible above it: the last 2
   `lines`, or the last line and `partial` (the line in progress, a little dimmer). Large
   (about 3.3% of the screen width), white on near-black, centred, one line each (ellipsis).
   Not over a video the client is playing full screen.
 - **Remove** it on `clear`, on a message with no lines and no partial, on `off`, and 8 s
-  after the last caption message.
+  after the last caption message. When the screen moves to another page inside those 8 s,
+  draw the bar on the new page too; the 8 s still count from the last message.
 - **Pages that place captions themselves** mark `<html data-bargames-captions="place">`
   (SDK `watchCaptions`). For those, draw nothing and run in the page
   `dispatchEvent(new CustomEvent("bargames:caption", { detail: { lines, partial, clear, at: Date.now() } }))`.
@@ -305,16 +307,27 @@ Venuebox client to draw it on its own screens. A client that does says so in `he
 that screen. Ordinary announcements (every TV) are drawn by the pages, as before: do nothing
 for those.
 
-- **Show:** `{ "type": "announcement", "screen": "<id>", "text": "Bingo at 9", "position"?: "bottom", "until"?: "<ISO time>", "colors"?: { "background": "#f2b33d", "text": "#111111" } }`.
-  Each message is the whole state: replace what's drawn.
+- **Show:** `{ "type": "announcement", "screen": "<id>", "text": "Bingo at 9", "position"?: "bottom", "until"?: "<ISO time>", "remaining"?: 600, "colors"?: { "background": "#f2b33d", "text": "#111111" } }`.
+  Each message is the whole state: replace what's drawn. `text` is one line, already tidied,
+  up to 200 characters today (cope with 400).
+- **How long:** `remaining` (box 0.47.1) is the seconds left when the message was sent. Use
+  it when it's there: `until` needs the device's clock to be right. With neither, it stays
+  until cleared.
 - **Take down:** `{ "type": "announcement", "screen": "<id>", "clear": true }`.
 - **Draw** a bar across the full width, at the top of the screen (the bottom when `position`
   is `"bottom"`), over the page, the page still visible around it. `text` centred and bold,
   about 2.6% of the screen width (between 20 and 60 px), wrapping if it must, in the colours
   given (default `#101528` background, `#f4f6ff` text; accept only `#` hex colours). Not over
   a video the client is playing full screen.
-- **Remove** it on `clear`, when `until` passes (the box doesn't always send a clear then),
-  and on `off`. Keep it when the screen moves to another page.
+- **Remove** it on `clear`, when its time is up, and on `off`. The box also sends a clear
+  within a few seconds of the end time, but only while it's running: keep your own timer.
+  Keep the bar when the screen moves to another page. After an `off`, the box sends the
+  announcement again once the screen shows something, if it's still aimed there.
+- **Reconnecting:** keep the bar while the connection is down (your timer still ends it).
+  After every `welcome` the box sends a clear for each screen nothing is aimed at now; an
+  announcement that's still up comes again within a few seconds.
+- **No page showing** (still loading, or your own error view): draw nothing; draw it when a
+  page loads.
 - **The same message can arrive again** (after a reconnect): drawing it again must change
   nothing, with no flicker.
 - **With captions:** a bottom announcement sits at the very bottom, and the caption bar

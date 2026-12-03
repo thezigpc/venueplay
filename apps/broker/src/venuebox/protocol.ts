@@ -250,11 +250,13 @@ export type BoxMsg =
    * Box 0.47.0: an announcement staff aimed at this screen (only to clients whose hello said
    * announcements). Draw a bar across the top (or the bottom when `position` is "bottom") of
    * the screen, over the page: `text` centred, bold, in the colours given (`background`,
-   * `text`: hex), until a message with `clear: true`, or `until` (ISO time) passes, whichever
-   * is first. A new message replaces the bar. The same message may arrive again (after a
-   * reconnect): drawing it twice must change nothing. Captions sit above a bottom bar.
+   * `text`: hex), until a message with `clear: true`, or its time is up, whichever is first.
+   * Box 0.47.1: `remaining` is the seconds left when the message was sent; prefer it to `until`
+   * (ISO time), which needs the device's clock to be right. A new message replaces the bar. The
+   * same message may arrive again: drawing it twice must change nothing. After every welcome
+   * the box sends a clear for each screen nothing is aimed at. Captions sit above a bottom bar.
    */
-  | { type: "announcement"; screen: string; text?: string; position?: "top" | "bottom"; until?: string; colors?: { background?: string; text?: string }; clear?: boolean }
+  | { type: "announcement"; screen: string; text?: string; position?: "top" | "bottom"; until?: string; remaining?: number; colors?: { background?: string; text?: string }; clear?: boolean }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }
   | { type: "preview"; screen: string; requestId: string }

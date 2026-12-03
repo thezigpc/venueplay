@@ -196,6 +196,9 @@ export class VenueboxHub implements DisplayDriver {
 
   private welcome(s: Session) {
     this.post(s, { type: "welcome", v: CLIENT_PROTOCOL, deviceId: s.device.id, name: s.device.name, screens: s.screens.map((x) => ({ id: x.id, label: this.label(s.device, x) })) });
+    // Box 0.47.1: the app may still hold an announcement from before it dropped off. When none
+    // is aimed at a screen now, say so; one that is arrives with the next repaint (a few seconds).
+    if (s.announcements) for (const x of s.screens) if (!this.announcedNow?.(displayId(s.device.id, x.id))) this.post(s, { type: "announcement", screen: x.id, clear: true });
   }
 
   private onMessage(s: Session, msg: ClientMsg) {
@@ -418,6 +421,8 @@ export class VenueboxHub implements DisplayDriver {
     if (content.kind === "off") {
       this.shown.delete(device.id);
       this.post(s, { type: "off", screen: screen.id });
+      // The app drops its announcement on "off": send it again when the screen shows something.
+      s.announced.delete(screen.id);
       return { ok: true, delivery: "native-url" };
     }
     if (content.kind === "external") return { ok: false, message: "an app on the TV: nothing to send" };
@@ -561,6 +566,9 @@ export class VenueboxHub implements DisplayDriver {
    * draws it (hello.announcements). Called again every few seconds while it's up: only a change
    * is sent, and a reconnected app (a new session) gets it again.
    */
+  /** Set by the broker app: is an announcement aimed at this display right now? */
+  announcedNow?: (displayId: string) => boolean;
+
   async announce(device: DisplayDevice, a: TvAnnouncement | null): Promise<string | undefined> {
     const { s, screen } = this.find(device);
     if (!s || !screen) return "offline";
@@ -571,7 +579,9 @@ export class VenueboxHub implements DisplayDriver {
     const key = JSON.stringify(msg);
     if (s.announced.get(screen.id) === key) return undefined;
     if (!a && !s.announced.has(screen.id)) return undefined;
-    this.post(s, msg);
+    // `remaining` (seconds left) isn't part of the key: it changes every second, the announcement doesn't.
+    const left = a?.until ? Math.max(0, Math.round((Date.parse(a.until) - Date.now()) / 1000)) : undefined;
+    this.post(s, left === undefined ? msg : { ...msg, remaining: left });
     if (a) s.announced.set(screen.id, key);
     else s.announced.delete(screen.id);
     return undefined;
