@@ -359,6 +359,8 @@ export class DisplayRegistry {
     // Taking it down reaches the app whatever the screen shows now.
     if (drv?.announce && a === null) return drv.announce(d, null).catch(() => "error");
     if (!d.content || d.content.kind === "off") return "off";
+    // Box 0.48.0: a screen that draws the announcement itself may draw it over a video it plays.
+    if (drv?.announce && a !== undefined && d.content.kind === "external" && d.content.app === "video") return drv.announce(d, a, { video: true }).catch(() => "error");
     if (d.content.kind === "external") return d.content.app === "video" ? "video playing" : "TV app showing";
     if (drv?.announce && a !== undefined) return drv.announce(d, a).catch(() => "error");
     if (!drv?.caption || d.driver === "venuebox") return "this TV can't show it yet";

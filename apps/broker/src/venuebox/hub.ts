@@ -44,6 +44,8 @@ interface Session {
   captions: boolean;
   /** Box 0.47.0: it draws "announcement" messages (hello.announcements). */
   announcements: boolean;
+  /** Box 0.48.0: it draws the bar over a video it plays too (hello.announcementsOverVideo). */
+  announcementsOverVideo: boolean;
   /** The announcement last sent to each screen (as JSON), so a repaint doesn't resend it. */
   announced: Map<string, string>;
   remote: Map<string, VideoRemote[]>;
@@ -162,7 +164,7 @@ export class VenueboxHub implements DisplayDriver {
         if (!device) return fail(CLOSE.badToken, { type: "error", code: "bad-token", message: "not paired with this box (or revoked): pair again" });
         const screens = checkScreens(msg.screens) ?? device.screens;
         const deliveries = (Array.isArray(msg.deliveries) ? msg.deliveries : ["native-url"]).filter((x): x is Delivery => x === "native-url" || x === "hls");
-        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true, announcements: msg.announcements === true, announced: new Map() };
+        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true, announcements: msg.announcements === true, announcementsOverVideo: msg.announcements === true && msg.announcementsOverVideo === true, announced: new Map() };
         void this.connected(session, msg, req);
         return;
       }
@@ -569,10 +571,12 @@ export class VenueboxHub implements DisplayDriver {
   /** Set by the broker app: is an announcement aimed at this display right now? */
   announcedNow?: (displayId: string) => boolean;
 
-  async announce(device: DisplayDevice, a: TvAnnouncement | null): Promise<string | undefined> {
+  async announce(device: DisplayDevice, a: TvAnnouncement | null, on?: { video?: boolean }): Promise<string | undefined> {
     const { s, screen } = this.find(device);
     if (!s || !screen) return "offline";
     if (!s.announcements) return a ? "its Venuebox app needs an update" : undefined;
+    // Box 0.48.0: over a video the app plays, only when the app draws above its player.
+    if (a && on?.video && !s.announcementsOverVideo) return "video playing (its Venuebox app can't draw over a video yet)";
     const msg = a
       ? { type: "announcement" as const, screen: screen.id, text: a.text, ...(a.position ? { position: a.position } : {}), ...(a.until ? { until: a.until } : {}), ...(a.colors ? { colors: a.colors } : {}) }
       : { type: "announcement" as const, screen: screen.id, clear: true };

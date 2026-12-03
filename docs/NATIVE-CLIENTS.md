@@ -317,8 +317,18 @@ for those.
 - **Draw** a bar across the full width, at the top of the screen (the bottom when `position`
   is `"bottom"`), over the page, the page still visible around it. `text` centred and bold,
   about 2.6% of the screen width (between 20 and 60 px), wrapping if it must, in the colours
-  given (default `#101528` background, `#f4f6ff` text; accept only `#` hex colours). Not over
-  a video the client is playing full screen.
+  given (default `#101528` background, `#f4f6ff` text; accept only `#` hex colours).
+- **Over a video** (box 0.48.0): a client that can draw the bar in a layer above its video
+  player says `"announcementsOverVideo": true` in `hello` (with `"announcements": true`).
+  The box then also sends announcements to a screen that's playing a video; without the
+  flag it doesn't, and staff see "video playing". With the flag:
+  - a video is playing when the announcement arrives: draw the bar above the player;
+  - a video starts while a bar is up: move the bar above the player, without a gap;
+  - the video ends: the bar goes back to the page (or stays in your top layer, if you
+    always draw it there), still until `clear` or its end time;
+  - same look, position and colours as in the page; it must not take focus, steal input,
+    pause or resize the video.
+  Captions are unchanged: never over a video.
 - **Remove** it on `clear`, when its time is up, and on `off`. The box also sends a clear
   within a few seconds of the end time, but only while it's running: keep your own timer.
   Keep the bar when the screen moves to another page. After an `off`, the box sends the

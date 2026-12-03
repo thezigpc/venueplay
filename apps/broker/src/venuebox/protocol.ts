@@ -111,6 +111,12 @@ export interface HelloMsg {
    * messages). Without it, staff are told this screen can't show an announcement aimed at it.
    */
   announcements?: boolean;
+  /**
+   * Box 0.48.0: true when the client also draws that bar over a video it is playing (in a
+   * layer above its player). Without it the box doesn't send an announcement to a screen
+   * that's playing a video, and tells staff "video playing".
+   */
+  announcementsOverVideo?: boolean;
 }
 /** A screen was plugged in or unplugged (desktop): the full current list. */
 export interface ScreensMsg {

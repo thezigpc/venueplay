@@ -30,7 +30,7 @@ test("venuebox: an announcement aimed at a screen goes to its app once, again af
   await new Promise((r) => server.once("listening", r));
   const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   const screens = [{ id: "hdmi", name: "TV", w: 1920, h: 1080 }];
-  const connect = async (name: string, announcements: boolean) => {
+  const connect = async (name: string, announcements: boolean, overVideo = false) => {
     const start = (await (await fetch(base + "/pair/start", { method: "POST", body: JSON.stringify({ name, platform: "windows", screens }) })).json()) as { pairingId: string; code: string };
     const dev = await hub.approve(start.code);
     const { token } = (await (await fetch(`${base}/pair/status?id=${start.pairingId}`)).json()) as { token: string };
@@ -38,7 +38,7 @@ test("venuebox: an announcement aimed at a screen goes to its app once, again af
     const got: Record<string, unknown>[] = [];
     ws.on("message", (raw) => got.push(JSON.parse(String(raw)) as Record<string, unknown>));
     await new Promise((r) => ws.on("open", r));
-    ws.send(JSON.stringify({ type: "hello", v: 1, token, platform: "windows", screens, deliveries: ["native-url"], ...(announcements ? { announcements: true } : {}) }));
+    ws.send(JSON.stringify({ type: "hello", v: 1, token, platform: "windows", screens, deliveries: ["native-url"], ...(announcements ? { announcements: true } : {}), ...(overVideo ? { announcementsOverVideo: true } : {}) }));
     await new Promise((r) => setTimeout(r, 80));
     return { id: `venuebox:${dev.id}:hdmi`, ws, got, sent: () => got.filter((m) => m.type === "announcement") };
   };
@@ -81,8 +81,17 @@ test("venuebox: an announcement aimed at a screen goes to its app once, again af
     const again = a.sent().filter((m) => m.until === timed.until);
     assert.equal(again.length, 2, "sent again after off");
     assert.ok(typeof again[0].remaining === "number" && again[0].remaining > 590 && again[0].remaining <= 600);
+
+    // Box 0.48.0: over a video only for an app that draws above its player.
+    const v = await connect("Movie stick", true, true);
+    const dev = (id: string) => reg.get(id)!;
+    assert.equal(await hub.announce(dev(a.id), ann, { video: true }), "video playing (its Venuebox app can't draw over a video yet)");
+    assert.equal(await hub.announce(dev(v.id), ann, { video: true }), undefined);
+    await new Promise((r) => setTimeout(r, 40));
+    assert.equal(v.sent().filter((m) => m.text === "Bingo at 9").length, 1);
     a.ws.close();
     old.ws.close();
+    v.ws.close();
   } finally {
     hub.close();
     server.close();
