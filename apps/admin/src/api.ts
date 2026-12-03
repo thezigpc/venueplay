@@ -439,6 +439,8 @@ export interface Announcement {
   until?: string;
   show?: "everywhere" | "phones" | "tvs";
   position?: "top" | "bottom";
+  /** Box 0.46.0: only these TVs (display ids); none = every TV. */
+  tvs?: string[];
 }
 
 export const api = {
@@ -605,7 +607,7 @@ export const api = {
   },
   hostQrUrl: (gameId: string, code: string) => imgUrl(`/rooms/${encodeURIComponent(gameId)}/${encodeURIComponent(code)}/host.svg`),
   announcement: () => call<Announcement | null>("GET", "/announcement"),
-  announce: (text: string, minutes?: number, where: { show?: "everywhere" | "phones" | "tvs"; position?: "top" | "bottom" } = {}) => call<Announcement>("PUT", "/announcement", { text, minutes, ...where }),
+  announce: (text: string, minutes?: number, where: { show?: "everywhere" | "phones" | "tvs"; position?: "top" | "bottom"; tvs?: string[] } = {}) => call<Announcement>("PUT", "/announcement", { text, minutes, ...where }),
   clearAnnouncement: () => call<null>("DELETE", "/announcement"),
   idleTvs: (target: { displayIds?: string[]; group?: string } = {}) => call<Record<string, ShowResult>>("POST", "/tvs/idle", target),
   gameStatus: (id: string) => call<{ rooms: RoomSummary[] }>("GET", `/games/${encodeURIComponent(id)}/status`),

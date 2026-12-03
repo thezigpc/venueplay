@@ -493,3 +493,11 @@ button.tv-tile.selected { border-color: var(--primary); }
 .speaker-row .volume { flex: 2 1 220px; }
 .tv-captions { border-bottom: none; }
 .cc-mark { display: inline-block; margin-left: 8px; padding: 0 5px; border: 1.5px solid currentColor; border-radius: 4px; font-size: 0.7rem; font-weight: 700; line-height: 1.4; vertical-align: middle; color: #ffd27a; }
+
+/* Box 0.46.0: Quick tools, a drawer from any page (announcement, mic, captions, speakers, TVs to idle). */
+.quick-backdrop { position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.5); display: flex; justify-content: flex-end; }
+.quick-drawer { width: min(480px, 100%); height: 100%; overflow-y: auto; background: var(--bg); padding: 16px; box-sizing: border-box; display: flex; flex-direction: column; gap: 16px; box-shadow: -8px 0 24px rgba(0, 0, 0, 0.45); }
+.quick-drawer .page-head { margin: 0; }
+.quick-drawer .device-section { margin-top: 0; padding-top: 0; border-top: 0; }
+.announce-tvs { margin-top: 12px; }
+.announce-tvs .chips { margin: 0; }

@@ -11,6 +11,7 @@ import type { VenueboxHub } from "./venuebox/hub.js";
 import { mountAudio, type BoxAudio } from "./audio/index.js";
 import { BoxCaptions } from "./captions.js";
 import { scanNetwork, type ScanResult } from "./scan.js";
+import { TvAnnouncer, type TvAnnouncement } from "./tvAnnouncement.js";
 import type { DisplayRegistry } from "./registry.js";
 import { checkStreamSettings, checkVideo, checkVideoAction, type DeliveryMethod, type DisplayContent, type StreamSettings } from "./types.js";
 
@@ -24,7 +25,7 @@ const BACKUP_FILE = /^[a-z0-9-]+\.json$/;
 const httpErr = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Broker API. Only core calls it (bearer token); it never faces players. */
-export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; audio?: BoxAudio; captions?: BoxCaptions; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
+export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; audio?: BoxAudio; captions?: BoxCaptions; separate?: (tvs: string[]) => Promise<void>; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
   const app = express();
   app.disable("x-powered-by");
   // Settings restores (box 0.16.0) carry every TV pairing file; everything else is small.
@@ -563,6 +564,30 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       const tvs = tvList(req.body?.tvs);
       if (tvs === false) return void res.status(400).json({ error: "tvs: a list of TV ids" });
       res.json(await captions.clear(tvs));
+    }),
+  );
+
+  // Box 0.46.0: an announcement for some TVs only (core: a staff announcement with `tvs`).
+  const announcer = new TvAnnouncer({ overlay: (tv, script) => d.registry.overlay(tv, script), separate: d.separate });
+  app.get("/tv-announcement", (_req, res) => res.json(announcer.state));
+  app.put(
+    "/tv-announcement",
+    h(async (req, res) => {
+      const b = (req.body ?? {}) as Record<string, unknown>;
+      if (b.text === undefined || b.text === null || b.text === "") return void res.json(await announcer.set(null));
+      const tvs = tvList(b.tvs);
+      if (!tvs || !tvs.length) return void res.status(400).json({ error: "tvs: a list of TV ids" });
+      if (typeof b.text !== "string" || b.text.length > 400) return void res.status(400).json({ error: "text: up to 400 characters" });
+      if (b.until !== undefined && (typeof b.until !== "string" || Number.isNaN(Date.parse(b.until)))) return void res.status(400).json({ error: "until: an ISO time" });
+      const c = b.colors && typeof b.colors === "object" ? (b.colors as Record<string, unknown>) : {};
+      const a: TvAnnouncement = {
+        text: b.text,
+        tvs,
+        ...(b.position === "bottom" ? { position: "bottom" as const } : {}),
+        ...(typeof b.until === "string" ? { until: b.until } : {}),
+        colors: { ...(typeof c.background === "string" ? { background: c.background } : {}), ...(typeof c.text === "string" ? { text: c.text } : {}) },
+      };
+      res.json(await announcer.set(a));
     }),
   );
 

@@ -192,3 +192,28 @@ test("airplay: each TV's resolution and frame rate; same settings share an encod
   await s.startAirplay(tv(2), { url });
   assert.equal(runner.alive("doubletake").length, 1, "the 720p channel closed when its last TV left");
 });
+
+test("airplay: a TV-targeted announcement gives its TVs a channel of their own (box 0.46.0)", async () => {
+  const runner = new FakeRunner();
+  const s = make(runner);
+  const idle = { url: "data:text/html,idle" };
+  for (const n of [1, 2, 3]) await s.startAirplay(tv(n), idle);
+  assert.equal(runner.alive("doubletake").length, 1, "three idle TVs share one channel");
+
+  await s.separate(["roku:1", "roku:2"]);
+  assert.equal(runner.alive("doubletake").length, 2, "the chosen two move to their own channel");
+  assert.equal(s.state("roku:1")?.url, idle.url);
+  assert.equal(s.state("roku:3")?.state, "streaming");
+  await s.separate(["roku:1", "roku:2"]);
+  assert.equal(runner.alive("doubletake").length, 2, "nothing moves twice");
+
+  await s.startAirplay(tv(4), idle);
+  assert.equal(runner.alive("doubletake").length, 2, "a TV that isn't chosen joins the ordinary channel");
+  await s.startAirplay(tv(2), { url: "https://bingo.x/table" });
+  await s.startAirplay(tv(1), { url: "https://bingo.x/table" });
+  assert.equal(runner.alive("doubletake").length, 2, "chosen TVs stay together on a new page");
+
+  await s.separate([]);
+  await s.startAirplay(tv(5), { url: "https://bingo.x/table" });
+  assert.equal(runner.alive("doubletake").length, 3, "after it, new TVs use ordinary channels; the others stay put");
+});

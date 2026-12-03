@@ -9,7 +9,7 @@ import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeS
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
 import { Members } from "./members.js";
-import { cleanHours, CONTENT_LEVELS, hoursError, roomExtras, specialHoursError } from "@bargames/sdk";
+import { cleanHours, CONTENT_LEVELS, hoursError, onPrimary, roomExtras, specialHoursError } from "@bargames/sdk";
 import {
   checkTheme,
   HEADERS,
@@ -1321,7 +1321,7 @@ export function createApp(d: AppDeps) {
         } else if (a.do === "clearAnnouncement") {
           await d.state.announcement.set({});
           scheduleExpiry(undefined);
-          void refreshIdleTvs().catch(() => undefined);
+          void announcementChanged();
           steps.push({ step: "announcement cleared", ok: true });
         } else if (a.do === "clearCountdown") {
           await setCountdown({});
@@ -1873,25 +1873,52 @@ export function createApp(d: AppDeps) {
   scheduleExpiry(liveAnnouncement(d.state.announcement.get())?.until);
 
   app.get("/api/announcement", (_req, res) => res.json(liveAnnouncement(d.state.announcement.get()) ?? null));
-  const postAnnouncement = async (text: string, minutes?: number, show?: Announcement["show"], position?: Announcement["position"]) => {
+  /**
+   * Box 0.46.0: an announcement for some TVs is drawn by the broker on those TVs (pages only
+   * show it on phones). Sent on every change, and again every 30 s while one is up, so a
+   * broker restart gets it back.
+   */
+  let tvAnnounced = false;
+  const syncTvAnnouncement = async () => {
+    const a = liveAnnouncement(d.state.announcement.get());
+    if (!a?.tvs?.length && !tvAnnounced) return;
+    const c = d.state.venue.get().theme?.colors;
+    await brokerCall(
+      "PUT",
+      "/tv-announcement",
+      a?.tvs?.length ? { text: a.text, tvs: a.tvs, ...(a.position ? { position: a.position } : {}), ...(a.until ? { until: a.until } : {}), colors: { background: c?.primary, text: c ? onPrimary(c) : undefined } } : {},
+    );
+    tvAnnounced = Boolean(a?.tvs?.length);
+  };
+  setInterval(() => void syncTvAnnouncement().catch(() => undefined), 30_000).unref?.();
+  setTimeout(() => void syncTvAnnouncement().catch(() => undefined), 5000).unref?.();
+  const announcementChanged = async () => {
+    await refreshIdleTvs().catch(() => undefined);
+    await syncTvAnnouncement().catch((err: Error) => d.log.warn("announcement", "couldn't send it to the TVs", { err: err.message }));
+  };
+  const postAnnouncement = async (text: string, minutes?: number, show?: Announcement["show"], position?: Announcement["position"], tvs?: string[]) => {
     const a = {
       id: Date.now().toString(36),
       text,
       ...(minutes ? { until: new Date(Date.now() + minutes * 60_000).toISOString() } : {}),
       ...(show && show !== "everywhere" ? { show } : {}),
       ...(position === "bottom" ? { position } : {}),
+      ...(tvs?.length && show !== "phones" ? { tvs } : {}),
     };
     await d.state.announcement.set(a);
     scheduleExpiry(a.until);
-    d.log.info("announcement", "posted", { minutes: minutes ?? null });
-    await refreshIdleTvs().catch(() => undefined);
+    d.log.info("announcement", "posted", { minutes: minutes ?? null, tvs: tvs?.length ?? "all" });
+    tvAnnounced ||= Boolean(a.tvs);
+    await announcementChanged();
     return a;
   };
   /** { text, minutes? }: shown on every game page (SDK 0.4.0), the games list and idle TVs. */
   app.put(
     "/api/announcement",
     h(async (req, res) => {
-      const { text, minutes, show, position } = (req.body ?? {}) as { text?: unknown; minutes?: unknown; show?: unknown; position?: unknown };
+      const { text, minutes, show, position, tvs } = (req.body ?? {}) as { text?: unknown; minutes?: unknown; show?: unknown; position?: unknown; tvs?: unknown };
+      if (tvs !== undefined && tvs !== null && !(Array.isArray(tvs) && tvs.length <= 100 && tvs.every((t) => typeof t === "string" && t.length > 0 && t.length <= 200)))
+        throw new HttpError(400, "tvs: a list of TV ids (none: every TV)");
       if (show !== undefined && !["everywhere", "phones", "tvs"].includes(String(show))) throw new HttpError(400, "show: everywhere, phones or tvs");
       if (position !== undefined && !["top", "bottom"].includes(String(position))) throw new HttpError(400, "position: top or bottom");
       const t = typeof text === "string" ? text.trim().replace(/\s+/g, " ") : "";
@@ -1899,7 +1926,8 @@ export function createApp(d: AppDeps) {
       if (t.length > 200) throw new HttpError(400, "keep it under 200 characters");
       const mins = minutes === undefined || minutes === null || minutes === "" ? undefined : Number(minutes);
       if (mins !== undefined && !(Number.isFinite(mins) && mins > 0 && mins <= 24 * 60)) throw new HttpError(400, "minutes must be between 1 and 1440");
-      res.json(await postAnnouncement(t, mins, show as Announcement["show"], position as Announcement["position"]));
+      const chosen = Array.isArray(tvs) && tvs.length ? [...new Set(tvs as string[])] : undefined;
+      res.json(await postAnnouncement(t, mins, show as Announcement["show"], position as Announcement["position"], chosen));
     }),
   );
   app.delete(
@@ -1907,7 +1935,7 @@ export function createApp(d: AppDeps) {
     h(async (_req, res) => {
       await d.state.announcement.set({});
       scheduleExpiry(undefined);
-      await refreshIdleTvs().catch(() => undefined);
+      await announcementChanged();
       res.json(null);
     }),
   );

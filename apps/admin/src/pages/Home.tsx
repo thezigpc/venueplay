@@ -244,15 +244,31 @@ function PresetButtons({ busy, post }: { busy: boolean; post: (p: AnnouncementPr
   );
 }
 
-function AnnouncementCard() {
+/** Also in Quick tools (box 0.46.0). */
+export function AnnouncementCard() {
   const current = useLoad(api.announcement, 30_000);
+  const displays = useLoad(api.displays, 30_000);
   const { busy, run } = useAction(current.reload, current.setError);
   const [text, setText] = useState("");
   const [minutes, setMinutes] = useState(0);
   const [show, setShow] = useState<"everywhere" | "phones" | "tvs">("everywhere");
   const [position, setPosition] = useState<"top" | "bottom">("top");
+  // Box 0.46.0: [] = every TV.
+  const [tvs, setTvs] = useState<string[]>([]);
   const a = current.data;
   const WHERE = { everywhere: "Phones and TVs", phones: "Phones only", tvs: "TVs only" } as const;
+  const list = (displays.data ?? []).filter((d) => !d.ignored);
+  const tvName = (id: string) => {
+    const d = list.find((x) => x.id === id);
+    return d ? d.label || d.name : "a TV that's gone";
+  };
+  const chosen = tvs.filter((id) => list.some((d) => d.id === id));
+  const groups = [...new Set(list.map((d) => d.group).filter((g): g is string => Boolean(g)))].sort();
+  const toggle = (ids: string[]) => {
+    const all = ids.every((id) => chosen.includes(id));
+    setTvs(all ? chosen.filter((id) => !ids.includes(id)) : [...new Set([...chosen, ...ids])]);
+  };
+  const where = (s: "everywhere" | "phones" | "tvs" | undefined) => (s !== "phones" && chosen.length ? { tvs: chosen } : {});
   return (
     <section className="card">
       <h2>Announcement</h2>
@@ -263,7 +279,7 @@ function AnnouncementCard() {
             <b>{a.text}</b>
           </p>
           <small className="muted">
-            {WHERE[a.show ?? "everywhere"]} · {a.position === "bottom" ? "bottom" : "top"} ·{" "}
+            {a.tvs?.length ? `${a.show === "tvs" ? "On" : "Phones, and on"} ${a.tvs.map(tvName).join(", ")}` : WHERE[a.show ?? "everywhere"]} · {a.position === "bottom" ? "bottom" : "top"} ·{" "}
             {a.until ? `comes down at ${new Date(a.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "up until you take it down"}
           </small>
           <div className="buttons">
@@ -275,13 +291,38 @@ function AnnouncementCard() {
       ) : (
         <p className="muted">Shown on every game's pages and on idle TVs: pick phones, TVs or both, and the top or bottom of the screen. Taking it down clears it within a few seconds.</p>
       )}
-      <PresetButtons busy={busy} post={(p) => void run(() => api.announce(p.text, p.minutes, { show: p.show, position: p.position }))} />
+      <PresetButtons busy={busy} post={(p) => void run(() => api.announce(p.text, p.minutes, { show: p.show, position: p.position, ...where(p.show) }))} />
+      {show !== "phones" && list.length > 1 && (
+        <div className="stack-gap announce-tvs">
+          <span className="list-label">Which TVs{chosen.length ? ` · ${chosen.length} chosen` : " · all of them"}</span>
+          <div className="chips" role="group" aria-label="Which TVs">
+            <button type="button" className={`chip${chosen.length ? "" : " on"}`} aria-pressed={!chosen.length} onClick={() => setTvs([])}>
+              All TVs
+            </button>
+            {groups.map((g) => {
+              const ids = list.filter((d) => d.group === g).map((d) => d.id);
+              const on = ids.every((id) => chosen.includes(id));
+              return (
+                <button key={`g:${g}`} type="button" className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(ids)}>
+                  {g} · all
+                </button>
+              );
+            })}
+            {list.map((d) => (
+              <button key={d.id} type="button" className={`chip${chosen.includes(d.id) ? " on" : ""}`} aria-pressed={chosen.includes(d.id)} onClick={() => toggle([d.id])}>
+                {d.label || d.name}
+              </button>
+            ))}
+          </div>
+          {chosen.length > 0 && <small className="muted">The quick ones above go to these TVs too. A chosen TV that shares a stream with others gets its own, so its picture restarts once.</small>}
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!text.trim()) return;
           void run(async () => {
-            await api.announce(text, minutes || undefined, { show, position });
+            await api.announce(text, minutes || undefined, { show, position, ...where(show) });
             setText("");
           });
         }}

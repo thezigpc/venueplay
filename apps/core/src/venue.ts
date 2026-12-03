@@ -33,7 +33,7 @@ export function venueInfo(v: VenueSettings, extras: VenueExtras = {}): VenueInfo
   if (hours) info.hours = hours;
   const special = upcomingSpecial(v);
   if (hours && special.length) info.specialHours = special;
-  const a = liveAnnouncement(extras.announcement);
+  const a = forPages(liveAnnouncement(extras.announcement));
   if (a) info.announcement = a;
   const c = extras.countdown;
   if (c?.id && c.label && c.endsAt && Date.parse(c.endsAt) > Date.now()) info.countdown = c as Countdown;
@@ -48,11 +48,33 @@ export function upcomingSpecial(v: Pick<VenueSettings, "specialHours" | "timezon
   return today ? list.filter((e) => e.date >= today) : list;
 }
 
+/** Box 0.46.0: the staff's announcement; `tvs` (display ids) = only those TVs, drawn by the broker. */
+export type StaffAnnouncement = Announcement & { tvs?: string[] };
+
 /** The announcement, unless it's empty or past its time. */
-export function liveAnnouncement(a: Partial<Announcement> | undefined, now = Date.now()): Announcement | undefined {
+export function liveAnnouncement(a: Partial<StaffAnnouncement> | undefined, now = Date.now()): StaffAnnouncement | undefined {
   if (!a?.id || !a.text) return undefined;
   if (a.until && Date.parse(a.until) <= now) return undefined;
-  return { id: a.id, text: a.text, ...(a.until ? { until: a.until } : {}), ...(a.show ? { show: a.show } : {}), ...(a.position ? { position: a.position } : {}) };
+  return {
+    id: a.id,
+    text: a.text,
+    ...(a.until ? { until: a.until } : {}),
+    ...(a.show ? { show: a.show } : {}),
+    ...(a.position ? { position: a.position } : {}),
+    ...(a.tvs?.length && a.show !== "phones" ? { tvs: a.tvs } : {}),
+  };
+}
+
+/**
+ * Box 0.46.0: what pages (games, the hub, idle TVs) are told. A page can't tell which TV it's
+ * on, so an announcement for some TVs only reaches phones through them (none if "TVs only");
+ * the broker draws it on the chosen TVs.
+ */
+export function forPages(a: StaffAnnouncement | undefined): Announcement | undefined {
+  if (!a) return undefined;
+  const { tvs, ...rest } = a;
+  if (!tvs?.length) return rest;
+  return rest.show === "tvs" ? undefined : { ...rest, show: "phones" };
 }
 
 function gameLink(v: VenueSettings, g: InstalledGame): VenueGameLink {

@@ -344,6 +344,22 @@ export class DisplayRegistry {
     return { shown, skipped };
   }
 
+  /**
+   * Box 0.46.0: runs a TV-announcement script (tvAnnouncement.ts) in the page this TV shows,
+   * through the drivers' caption hook (the box's own Chromium; each run's script differs, so
+   * none is skipped). Venuebox apps only draw caption messages, so they're left out for now.
+   * Resolves undefined when drawn, or why not.
+   */
+  async overlay(id: string, script: string): Promise<string | undefined> {
+    const d = this.list().find((x) => x.id === id && !x.ignored);
+    if (!d) return "no such TV";
+    if (!d.content || d.content.kind === "off") return "off";
+    if (d.content.kind === "external") return d.content.app === "video" ? "video playing" : "TV app showing";
+    const drv = this.drivers.get(d.driver);
+    if (!drv?.caption || d.driver === "venuebox") return "this TV can't show it yet";
+    return drv.caption(d, { lines: [], at: Date.now() }, script).catch(() => "error");
+  }
+
   async preview(id: string): Promise<Buffer | undefined> {
     const d = this.get(id);
     if (!d) throw Object.assign(new Error(`no display ${id}`), { status: 404 });

@@ -205,7 +205,7 @@ export function openState(dataDir: string) {
     /** Box 0.42.0: caption TVs, the followed room, and the caption style. */
     captions: new JsonStore<CaptionSettings>(path.join(dataDir, "captions.json"), DEFAULT_CAPTIONS),
     /** The staff's current announcement (none: {}). */
-    announcement: new JsonStore<Partial<Announcement>>(path.join(dataDir, "announcement.json"), {}),
+    announcement: new JsonStore<Partial<Announcement & { tvs?: string[] }>>(path.join(dataDir, "announcement.json"), {}),
     /** The venue's lobby countdown (SDK 0.9.0; none: {}). */
     countdown: new JsonStore<Partial<Countdown>>(path.join(dataDir, "countdown.json"), {}),
     /** Saved scenes (SDK 0.9.0). */

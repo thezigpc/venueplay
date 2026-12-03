@@ -112,6 +112,8 @@ interface Channel {
   key: string;
   url: string;
   profile: Profile;
+  /** Box 0.46.0: "" normally; a TV-targeted announcement's own channels get one (separate()). */
+  variant: string;
   slot: number;
   socket: string;
   debugPort: number;
@@ -181,6 +183,8 @@ export class AirplayStreams implements StreamService {
   private readonly channels = new Map<string, Channel>();
   /** deviceId → key of the channel it belongs to. */
   private readonly member = new Map<string, string>();
+  /** Box 0.46.0: TVs kept on channels of their own while a TV-targeted announcement is up. */
+  private readonly variant = new Map<string, string>();
   private queue: Promise<unknown> = Promise.resolve();
   private timer?: NodeJS.Timeout;
   private readonly o: Required<Omit<AirplayOptions, "runner" | "log" | "hevc">> & Pick<AirplayOptions, "runner" | "log" | "hevc">;
@@ -215,11 +219,12 @@ export class AirplayStreams implements StreamService {
     // The AirPlay port comes from discovery (meta.port); a Roku's address is its ECP port, not AirPlay's.
     const port = Number(device.meta?.port) && Number(device.meta?.port) !== AIRPLAY_PORT ? Number(device.meta?.port) : undefined;
     const profile = this.profileFor(device.streamSettings);
-    const key = channelKey(content.url, profile);
     const ch = await this.locked(async () => {
+      const v = this.variant.get(device.id) ?? "";
+      const key = channelKey(content.url, profile, v);
       const current = this.member.get(device.id);
       if (current && current !== key) await this.leave(device.id);
-      const channel = this.channels.get(key) ?? (await this.open(content.url, profile));
+      const channel = this.channels.get(key) ?? (await this.open(content.url, profile, v));
       if (!channel.targets.has(device.id)) {
         const t: Target = { ip, port, name: device.name, state: "connecting", since: Date.now(), failures: 0, nextRetry: 0 };
         channel.targets.set(device.id, t);
@@ -281,6 +286,37 @@ export class AirplayStreams implements StreamService {
     return (await cdpEvaluate(ch.debugPort, script)) ? undefined : "page not ready";
   }
 
+  /**
+   * Box 0.46.0: the chosen TVs (a TV-targeted announcement) get channels of their own where
+   * they share one with TVs that aren't chosen, so only they show it. Moving a TV restarts its
+   * stream, so TVs whose channel is all chosen (or all not) stay put. [] forgets the choice;
+   * TVs stay where they are until their next show.
+   */
+  async separate(deviceIds: string[]): Promise<void> {
+    const want = new Set(deviceIds);
+    const v = deviceIds.length ? `tvs:${[...want].sort().join(",")}` : "";
+    await this.locked(async () => {
+      for (const id of [...this.variant.keys()]) if (!want.has(id)) this.variant.delete(id);
+      for (const id of want) this.variant.set(id, v);
+      if (!v) return;
+      for (const ch of [...this.channels.values()]) {
+        const members = [...ch.targets.keys()];
+        const chosen = members.filter((m) => want.has(m));
+        if (!chosen.length || chosen.length === members.length || ch.variant === v) continue;
+        for (const id of chosen) {
+          const t = ch.targets.get(id)!;
+          await this.leave(id);
+          const dest = this.channels.get(channelKey(ch.url, ch.profile, v)) ?? (await this.open(ch.url, ch.profile, v));
+          const moved: Target = { ...t, state: "connecting", since: Date.now(), failures: 0, nextRetry: 0 };
+          dest.targets.set(id, moved);
+          this.member.set(id, dest.key);
+          await this.connect(dest, moved);
+          this.o.log.info("airplay", "TV moved to its own channel for an announcement", { tv: t.name });
+        }
+      }
+    });
+  }
+
   /** The TV's settings, or the box default. */
   private profileFor(s?: StreamSettings): Profile {
     const [width, height] = s ? RESOLUTIONS[s.resolution] : [this.o.width, this.o.height];
@@ -303,7 +339,7 @@ export class AirplayStreams implements StreamService {
 
   // ---------------------------------------------------------------- internals
 
-  private async open(url: string, profile: Profile): Promise<Channel> {
+  private async open(url: string, profile: Profile, variant = ""): Promise<Channel> {
     const used = new Set([...this.channels.values()].map((c) => c.slot));
     let slot = 0;
     while (used.has(slot)) slot++;
@@ -336,7 +372,7 @@ export class AirplayStreams implements StreamService {
       ],
       env,
     );
-    const ch: Channel = { key: channelKey(url, profile), url, profile, slot, socket, debugPort, procs: { xvfb, chrome, daemon }, targets: new Map() };
+    const ch: Channel = { key: channelKey(url, profile, variant), url, profile, variant, slot, socket, debugPort, procs: { xvfb, chrome, daemon }, targets: new Map() };
     this.parkPointer(ch);
     // The daemon answers once its control socket is up.
     for (let i = 0; i < 25; i++) {
@@ -444,7 +480,7 @@ export class AirplayStreams implements StreamService {
         this.o.log.warn("airplay", "channel died, restarting", { url: logUrl(ch.url), dead });
         const targets = [...ch.targets.entries()];
         this.close(ch);
-        const fresh = await this.open(ch.url, ch.profile).catch((err: Error) => {
+        const fresh = await this.open(ch.url, ch.profile, ch.variant).catch((err: Error) => {
           this.o.log.error("airplay", "channel restart failed", { url: logUrl(ch.url), err: err.message });
           return undefined;
         });
@@ -473,8 +509,8 @@ export class AirplayStreams implements StreamService {
   }
 }
 
-function channelKey(url: string, p: Profile): string {
-  return `${p.width}x${p.height}@${p.fps}/${p.bitrateKbps}/${p.codec}|${url}`;
+function channelKey(url: string, p: Profile, variant = ""): string {
+  return `${p.width}x${p.height}@${p.fps}/${p.bitrateKbps}/${p.codec}${variant ? `/${variant}` : ""}|${url}`;
 }
 
 /** A page address for the log: data: pages (the idle screen) are kilobytes long. */

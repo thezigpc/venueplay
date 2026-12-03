@@ -168,7 +168,7 @@ if (venuebox) venuebox.listen(clientPort).on("listening", () => log.info("boot",
 const audio = audioFromEnv(registry, dataDir, log, { python: atvPython, script: atvScript });
 
 // restart: exit and let compose (restart: unless-stopped) start it with the restored files.
-const brokerApp = createBrokerApp({ registry, virtual, roku, airplay: airplayDriver, vizio, appletv, venuebox, audio, token, log, dataDir, setBoxName: boxName.set, restart: () => process.kill(process.pid, "SIGTERM") });
+const brokerApp = createBrokerApp({ registry, virtual, roku, airplay: airplayDriver, vizio, appletv, venuebox, audio, separate: airplay ? (tvs: string[]) => airplay.separate(tvs) : undefined, token, log, dataDir, setBoxName: boxName.set, restart: () => process.kill(process.pid, "SIGTERM") });
 let started = false;
 for (const host of listen.hosts) {
   brokerApp.listen(port, host, () => {

@@ -5,6 +5,7 @@ import { DisplaysPage } from "./pages/Displays";
 import { GamesPage } from "./pages/Games";
 import { HomePage } from "./pages/Home";
 import { SettingsPage } from "./pages/Settings";
+import { QuickTools } from "./pages/QuickTools";
 
 const NAV: { id: Section; label: string; icon: JSX.Element }[] = [
   { id: "tonight", label: "Tonight", icon: <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4L7 17M17 7l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z" /> },
@@ -16,6 +17,9 @@ const NAV: { id: Section; label: string; icon: JSX.Element }[] = [
 export function App() {
   const [auth, setAuth] = useState<{ setup: boolean; loggedIn: boolean; canSetup: boolean; title?: string } | null>(null);
   const route = useRoute();
+  // Box 0.46.0: the Quick tools drawer, from any page.
+  const [quick, setQuick] = useState(false);
+  const closeQuick = useCallback(() => setQuick(false), []);
 
   const refreshAuth = useCallback(() => api.authStatus().then(setAuth).catch(() => setAuth({ setup: true, loggedIn: false, canSetup: false })), []);
   useEffect(() => void refreshAuth(), [refreshAuth]);
@@ -53,6 +57,12 @@ export function App() {
             {n.label}
           </button>
         ))}
+        <button type="button" className={`rail-item quick-open${quick ? " active" : ""}`} aria-expanded={quick} onClick={() => setQuick(!quick)}>
+          <svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M13 2L4 14h7l-1 8 9-12h-7l1-8z" />
+          </svg>
+          Quick tools
+        </button>
         <span className="rail-gap" />
         <button type="button" className="ghost rail-logout" onClick={() => api.logout().then(refreshAuth)}>
           Log out
@@ -64,6 +74,7 @@ export function App() {
         {route.section === "games" && <GamesPage />}
         {route.section === "settings" && <SettingsPage page={route.rest[0]} />}
       </main>
+      {quick && <QuickTools onClose={closeQuick} />}
     </div>
   );
 }
