@@ -327,7 +327,11 @@ for those.
   - the video ends: the bar goes back to the page (or stays in your top layer, if you
     always draw it there), still until `clear` or its end time;
   - same look, position and colours as in the page; it must not take focus, steal input,
-    pause or resize the video.
+    pause or resize the video;
+  - the player's own messages (volume, a seek bar) stay visible next to the bar: move them
+    out from under it if they'd share an edge;
+  - a video playing over your own status or black view (no page showing): draw the bar
+    above the player all the same; nothing goes in the page until one loads.
   Captions are unchanged: never over a video.
 - **Remove** it on `clear`, when its time is up, and on `off`. The box also sends a clear
   within a few seconds of the end time, but only while it's running: keep your own timer.
