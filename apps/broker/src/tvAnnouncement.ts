@@ -17,7 +17,8 @@ export interface TvAnnouncement {
   colors?: { background?: string; text?: string };
 }
 
-export type Overlay = (tv: string, script: string) => Promise<string | undefined>;
+/** `a` is what the script draws (null = take it down), for screens that draw it themselves. */
+export type Overlay = (tv: string, script: string, a: TvAnnouncement | null) => Promise<string | undefined>;
 
 const ELEMENT = "bargames-tv-announcement";
 const COLOR = /^#[0-9a-f]{3,8}$/i;
@@ -75,7 +76,7 @@ export class TvAnnouncer {
     const live = a && a.tvs.length && a.text && !(a.until && Date.parse(a.until) <= Date.now()) ? a : null;
     this.current = live;
     const gone = [...this.drawn].filter((tv) => !live?.tvs.includes(tv));
-    await Promise.all(gone.map((tv) => this.o.overlay(tv, announcementScript(null, ++this.n)).catch(() => undefined)));
+    await Promise.all(gone.map((tv) => this.o.overlay(tv, announcementScript(null, ++this.n), null).catch(() => undefined)));
     for (const tv of gone) this.drawn.delete(tv);
     await this.o.separate?.(live?.tvs ?? []).catch(() => undefined);
     if (this.timer) clearInterval(this.timer);
@@ -98,7 +99,7 @@ export class TvAnnouncer {
     const skipped: { tv: string; reason: string }[] = [];
     await Promise.all(
       a.tvs.map(async (tv) => {
-        const why = await this.o.overlay(tv, announcementScript(a, ++this.n)).catch(() => "error");
+        const why = await this.o.overlay(tv, announcementScript(a, ++this.n), a).catch(() => "error");
         if (why) skipped.push({ tv, reason: why });
         else {
           shown.push(tv);

@@ -286,6 +286,11 @@ export function AnnouncementCard() {
             {a.tvs?.length ? `${a.show === "tvs" ? "On" : "Phones, and on"} ${a.tvs.map(tvName).join(", ")}` : WHERE[a.show ?? "everywhere"]} · {a.position === "bottom" ? "bottom" : "top"} ·{" "}
             {a.until ? `comes down at ${new Date(a.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}` : "up until you take it down"}
           </small>
+          {a.skipped?.length ? (
+            <p className="warn small-print">
+              Not showing on {a.skipped.map((x) => `${tvName(x.tv)} (${x.reason})`).join(", ")}.
+            </p>
+          ) : null}
           <div className="buttons">
             <button disabled={busy} onClick={() => run(() => api.clearAnnouncement())}>
               Take it down

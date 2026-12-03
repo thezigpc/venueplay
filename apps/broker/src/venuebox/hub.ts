@@ -2,6 +2,7 @@ import type { CaptionFrame } from "@bargames/sdk";
 // The broker side of Venuebox clients: the pairing HTTP endpoints, the WebSocket control
 // channel, and a DisplayDriver ("venuebox") so each paired screen is a display like a Roku.
 
+import type { TvAnnouncement } from "../tvAnnouncement.js";
 import type { Logger } from "@bargames/common";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
@@ -41,6 +42,10 @@ interface Session {
   keys: string[];
   /** Box 0.40.0: it draws "caption" messages (hello.captions). */
   captions: boolean;
+  /** Box 0.47.0: it draws "announcement" messages (hello.announcements). */
+  announcements: boolean;
+  /** The announcement last sent to each screen (as JSON), so a repaint doesn't resend it. */
+  announced: Map<string, string>;
   remote: Map<string, VideoRemote[]>;
   replies: Map<string, (r: VideoReplyMsg | undefined) => void>;
 }
@@ -157,7 +162,7 @@ export class VenueboxHub implements DisplayDriver {
         if (!device) return fail(CLOSE.badToken, { type: "error", code: "bad-token", message: "not paired with this box (or revoked): pair again" });
         const screens = checkScreens(msg.screens) ?? device.screens;
         const deliveries = (Array.isArray(msg.deliveries) ? msg.deliveries : ["native-url"]).filter((x): x is Delivery => x === "native-url" || x === "hls");
-        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true };
+        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true, announcements: msg.announcements === true, announced: new Map() };
         void this.connected(session, msg, req);
         return;
       }
@@ -548,6 +553,27 @@ export class VenueboxHub implements DisplayDriver {
     if (!s || !screen) return "offline";
     if (!s.captions) return "client too old";
     this.post(s, { type: "caption", screen: screen.id, lines: frame.lines, ...(frame.partial ? { partial: frame.partial } : {}), ...(frame.clear ? { clear: true } : {}), ...(frame.style ? { style: frame.style } : {}) });
+    return undefined;
+  }
+
+  /**
+   * Box 0.47.0: an announcement staff aimed at this screen, or null to take it down. The app
+   * draws it (hello.announcements). Called again every few seconds while it's up: only a change
+   * is sent, and a reconnected app (a new session) gets it again.
+   */
+  async announce(device: DisplayDevice, a: TvAnnouncement | null): Promise<string | undefined> {
+    const { s, screen } = this.find(device);
+    if (!s || !screen) return "offline";
+    if (!s.announcements) return a ? "its Venuebox app needs an update" : undefined;
+    const msg = a
+      ? { type: "announcement" as const, screen: screen.id, text: a.text, ...(a.position ? { position: a.position } : {}), ...(a.until ? { until: a.until } : {}), ...(a.colors ? { colors: a.colors } : {}) }
+      : { type: "announcement" as const, screen: screen.id, clear: true };
+    const key = JSON.stringify(msg);
+    if (s.announced.get(screen.id) === key) return undefined;
+    if (!a && !s.announced.has(screen.id)) return undefined;
+    this.post(s, msg);
+    if (a) s.announced.set(screen.id, key);
+    else s.announced.delete(screen.id);
     return undefined;
   }
 

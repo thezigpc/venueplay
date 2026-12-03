@@ -441,6 +441,8 @@ export interface Announcement {
   position?: "top" | "bottom";
   /** Box 0.46.0: only these TVs (display ids); none = every TV. */
   tvs?: string[];
+  /** Box 0.47.0: chosen TVs it isn't showing on right now, and why. */
+  skipped?: { tv: string; reason: string }[];
 }
 
 export const api = {

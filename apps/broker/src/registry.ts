@@ -1,4 +1,5 @@
 import type { CaptionFrame } from "@bargames/sdk";
+import type { TvAnnouncement } from "./tvAnnouncement.js";
 import type { JsonStore } from "@bargames/common";
 import type { Capabilities, DeliveryMethod, DisplayContent, DisplayDevice, DisplayDriver, Health, ShowResult, StreamSettings, StreamState, VideoAction, VideoInfo, VideoRequest, VideoResult, VideoStatus } from "./types.js";
 
@@ -347,15 +348,19 @@ export class DisplayRegistry {
   /**
    * Box 0.46.0: runs a TV-announcement script (tvAnnouncement.ts) in the page this TV shows,
    * through the drivers' caption hook (the box's own Chromium; each run's script differs, so
-   * none is skipped). Venuebox apps only draw caption messages, so they're left out for now.
-   * Resolves undefined when drawn, or why not.
+   * none is skipped). Box 0.47.0: a driver with `announce` (Venuebox apps) gets the
+   * announcement itself (`a`, null = take it down) and draws it. Resolves undefined when
+   * drawn, or why not.
    */
-  async overlay(id: string, script: string): Promise<string | undefined> {
+  async overlay(id: string, script: string, a?: TvAnnouncement | null): Promise<string | undefined> {
     const d = this.list().find((x) => x.id === id && !x.ignored);
     if (!d) return "no such TV";
+    const drv = this.drivers.get(d.driver);
+    // Taking it down reaches the app whatever the screen shows now.
+    if (drv?.announce && a === null) return drv.announce(d, null).catch(() => "error");
     if (!d.content || d.content.kind === "off") return "off";
     if (d.content.kind === "external") return d.content.app === "video" ? "video playing" : "TV app showing";
-    const drv = this.drivers.get(d.driver);
+    if (drv?.announce && a !== undefined) return drv.announce(d, a).catch(() => "error");
     if (!drv?.caption || d.driver === "venuebox") return "this TV can't show it yet";
     return drv.caption(d, { lines: [], at: Date.now() }, script).catch(() => "error");
   }

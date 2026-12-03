@@ -170,6 +170,12 @@ export interface DisplayDriver {
    * Never log the text.
    */
   caption?(device: DisplayDevice, frame: CaptionFrame, script: string): Promise<string | undefined>;
+  /**
+   * Box 0.47.0: for drivers whose screens draw the venue's announcement themselves (Venuebox
+   * apps): show it, or null to take it down. Resolves undefined when done, or why not.
+   * Drivers without it get the announcement drawn into their page through `caption`.
+   */
+  announce?(device: DisplayDevice, a: { text: string; position?: "top" | "bottom"; until?: string; tvs: string[]; colors?: { background?: string; text?: string } } | null): Promise<string | undefined>;
   /** TV apps this driver can start (media providers), e.g. ["youtube"]. */
   launchableApps?(device: DisplayDevice): string[];
   /** Starts a TV app. Returns once the TV accepted the request. */

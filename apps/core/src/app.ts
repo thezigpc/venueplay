@@ -1872,22 +1872,29 @@ export function createApp(d: AppDeps) {
   };
   scheduleExpiry(liveAnnouncement(d.state.announcement.get())?.until);
 
-  app.get("/api/announcement", (_req, res) => res.json(liveAnnouncement(d.state.announcement.get()) ?? null));
+  app.get("/api/announcement", (_req, res) => {
+    const a = liveAnnouncement(d.state.announcement.get());
+    res.json(a ? { ...a, ...(a.tvs?.length && tvSkipped.length ? { skipped: tvSkipped } : {}) } : null);
+  });
   /**
    * Box 0.46.0: an announcement for some TVs is drawn by the broker on those TVs (pages only
    * show it on phones). Sent on every change, and again every 30 s while one is up, so a
    * broker restart gets it back.
    */
   let tvAnnounced = false;
+  /** Box 0.47.0: chosen TVs the announcement isn't on, and why (the broker's last answer), for the admin. */
+  let tvSkipped: { tv: string; reason: string }[] = [];
   const syncTvAnnouncement = async () => {
     const a = liveAnnouncement(d.state.announcement.get());
+    if (!a?.tvs?.length) tvSkipped = [];
     if (!a?.tvs?.length && !tvAnnounced) return;
     const c = d.state.venue.get().theme?.colors;
-    await brokerCall(
+    const r = (await brokerCall(
       "PUT",
       "/tv-announcement",
       a?.tvs?.length ? { text: a.text, tvs: a.tvs, ...(a.position ? { position: a.position } : {}), ...(a.until ? { until: a.until } : {}), colors: { background: c?.primary, text: c ? onPrimary(c) : undefined } } : {},
-    );
+    )) as { skipped?: { tv: string; reason: string }[] };
+    tvSkipped = a?.tvs?.length && Array.isArray(r.skipped) ? r.skipped : [];
     tvAnnounced = Boolean(a?.tvs?.length);
   };
   setInterval(() => void syncTvAnnouncement().catch(() => undefined), 30_000).unref?.();

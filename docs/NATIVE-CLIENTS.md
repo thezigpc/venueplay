@@ -296,6 +296,34 @@ Without it the app showing captions is told the screen's client is too old.
   attribute is absent; it's what the box's own Chromium does.
 - **Never log or store the text.**
 
+## Announcements for chosen screens (box 0.47.0, still protocol v1)
+
+Staff can aim an announcement ("Bingo starts in 10 minutes") at some TVs only. Pages can't
+tell which TV they're on, so the box draws that bar itself on the TVs it renders, and asks a
+Venuebox client to draw it on its own screens. A client that does says so in `hello`:
+`"announcements": true`. Without it, staff see "its Venuebox app needs an update" next to
+that screen. Ordinary announcements (every TV) are drawn by the pages, as before: do nothing
+for those.
+
+- **Show:** `{ "type": "announcement", "screen": "<id>", "text": "Bingo at 9", "position"?: "bottom", "until"?: "<ISO time>", "colors"?: { "background": "#f2b33d", "text": "#111111" } }`.
+  Each message is the whole state: replace what's drawn.
+- **Take down:** `{ "type": "announcement", "screen": "<id>", "clear": true }`.
+- **Draw** a bar across the full width, at the top of the screen (the bottom when `position`
+  is `"bottom"`), over the page, the page still visible around it. `text` centred and bold,
+  about 2.6% of the screen width (between 20 and 60 px), wrapping if it must, in the colours
+  given (default `#101528` background, `#f4f6ff` text; accept only `#` hex colours). Not over
+  a video the client is playing full screen.
+- **Remove** it on `clear`, when `until` passes (the box doesn't always send a clear then),
+  and on `off`. Keep it when the screen moves to another page.
+- **The same message can arrive again** (after a reconnect): drawing it again must change
+  nothing, with no flicker.
+- **With captions:** a bottom announcement sits at the very bottom, and the caption bar
+  directly above it.
+- **Web-view clients** can draw it in the page, as the box does: element id
+  `bargames-tv-announcement`, and set `--bargames-announcement-bottom` on `<html>` to the
+  bar's height while a bottom bar is up (pages and the caption bar leave that room). Draw it
+  again after each page load, because a new page has no bar.
+
 ## Box side (when building starts)
 
 1. Core: pairing endpoints and the device registry (data/core/devices.json), LAN-only.

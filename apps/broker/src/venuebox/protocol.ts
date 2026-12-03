@@ -106,6 +106,11 @@ export interface HelloMsg {
    * the box reports the screen as "client too old" to the app showing captions.
    */
   captions?: boolean;
+  /**
+   * Box 0.47.0: true when the client draws the venue's announcement bar ("announcement"
+   * messages). Without it, staff are told this screen can't show an announcement aimed at it.
+   */
+  announcements?: boolean;
 }
 /** A screen was plugged in or unplugged (desktop): the full current list. */
 export interface ScreensMsg {
@@ -241,6 +246,15 @@ export type BoxMsg =
    */
   /** Box 0.42.0: `style` is the venue's caption style (caps: ALL CAPS; size small/medium/large); clients may ignore it. */
   | { type: "caption"; screen: string; lines: string[]; partial?: string; clear?: boolean; style?: { caps?: boolean; size?: "small" | "medium" | "large" } }
+  /**
+   * Box 0.47.0: an announcement staff aimed at this screen (only to clients whose hello said
+   * announcements). Draw a bar across the top (or the bottom when `position` is "bottom") of
+   * the screen, over the page: `text` centred, bold, in the colours given (`background`,
+   * `text`: hex), until a message with `clear: true`, or `until` (ISO time) passes, whichever
+   * is first. A new message replaces the bar. The same message may arrive again (after a
+   * reconnect): drawing it twice must change nothing. Captions sit above a bottom bar.
+   */
+  | { type: "announcement"; screen: string; text?: string; position?: "top" | "bottom"; until?: string; colors?: { background?: string; text?: string }; clear?: boolean }
   | { type: "reload"; screen: string }
   | { type: "identify"; screen: string; label: string }
   | { type: "preview"; screen: string; requestId: string }

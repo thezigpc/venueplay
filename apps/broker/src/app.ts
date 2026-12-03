@@ -568,7 +568,7 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
   );
 
   // Box 0.46.0: an announcement for some TVs only (core: a staff announcement with `tvs`).
-  const announcer = new TvAnnouncer({ overlay: (tv, script) => d.registry.overlay(tv, script), separate: d.separate });
+  const announcer = new TvAnnouncer({ overlay: (tv, script, a) => d.registry.overlay(tv, script, a), separate: d.separate });
   app.get("/tv-announcement", (_req, res) => res.json(announcer.state));
   app.put(
     "/tv-announcement",
