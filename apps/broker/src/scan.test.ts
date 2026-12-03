@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createCipheriv, createHash } from "node:crypto";
-import { broadcastAddresses, kasaDecrypt, kasaDevice, kasaEncrypt, lifxPacket, lifxReply, matterFabrics, parseHeaders, tuyaBroadcast } from "./scan.js";
+import { broadcastAddresses, kasaDecrypt, kasaDevice, kasaEncrypt, lifxPacket, lifxReply, matterDevices, parseHeaders, tuyaBroadcast } from "./scan.js";
 
 test("scan: Kasa's cipher round-trips and its sysinfo becomes a device", () => {
   const q = '{"system":{"get_sysinfo":{}}}';
@@ -53,8 +53,8 @@ test("scan: Tuya broadcasts, plain and encrypted", () => {
 test("scan: Yeelight headers, Matter controllers, broadcast addresses", () => {
   assert.equal(parseHeaders("HTTP/1.1 200 OK\r\nLocation: yeelight://192.0.2.10:55443\r\npower: on\r\n")?.power, "on");
   assert.equal(parseHeaders("M-SEARCH * HTTP/1.1\r\n"), null);
-  const svc = (name: string) => ({ name, fqdn: `${name}._matter._tcp.local`, txt: {} });
-  const rows = matterFabrics([svc("AAAABBBBCCCCDDDD-0000000000000001"), svc("AAAABBBBCCCCDDDD-0000000000000002"), svc("1111222233334444-0000000000000009"), svc("junk")]);
-  assert.deepEqual(rows.map((r) => r.count), [2, 1]);
+  const svc = (name: string, host: string) => ({ name, fqdn: `${name}._matter._tcp.local`, host, txt: {} });
+  const rows = matterDevices([svc("AAAABBBBCCCCDDDD-0000000000000001", "plug.local"), svc("1111222233334444-0000000000000009", "plug.local"), svc("AAAABBBBCCCCDDDD-0000000000000002", "lamp.local"), svc("junk", "x.local")]);
+  assert.deepEqual(rows.map((r) => [r.name, r.model]), [["Matter device plug", "shared with 2 apps"], ["Matter device lamp", "shared with 1 app"]]);
   for (const a of broadcastAddresses()) assert.match(a, /^\d+\.\d+\.\d+\.\d+$/);
 });

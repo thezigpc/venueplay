@@ -482,23 +482,30 @@ function nanoleaf(s: MdnsService): FoundDevice {
   };
 }
 
-/** The Matter devices already on a controller (Alexa, Google, Apple): one row per controller. */
-export function matterFabrics(services: MdnsService[]): FoundDevice[] {
-  const fabrics = new Map<string, number>();
+/**
+ * Matter devices already paired: one row per device (its host), however many apps (Alexa,
+ * Google Home, Apple Home…) it's shared with. Each app is a "fabric" with its own instance name.
+ */
+export function matterDevices(services: MdnsService[]): FoundDevice[] {
+  const devices = new Map<string, { address?: string; fabrics: Set<string> }>();
   for (const s of services) {
     const fabric = s.name.split("-")[0]?.toUpperCase();
-    if (fabric && /^[0-9A-F]{16}$/.test(fabric)) fabrics.set(fabric, (fabrics.get(fabric) ?? 0) + 1);
+    if (!fabric || !/^[0-9A-F]{16}$/.test(fabric)) continue;
+    const key = s.host ?? s.address ?? s.fqdn;
+    const d = devices.get(key) ?? { address: s.address, fabrics: new Set<string>() };
+    d.fabrics.add(fabric);
+    devices.set(key, d);
   }
-  return [...fabrics].map(([fabric, count], i) => ({
-    key: `matter:${fabric}`,
-    name: `Matter devices on controller ${i + 1}`,
+  return [...devices].map(([host, d]) => ({
+    key: `matter:${host}`,
+    name: `Matter device ${host.replace(/\.local\.?$/, "")}`,
     brand: "Matter",
     kind: "other" as const,
-    model: `fabric ${fabric.slice(0, 4)}…`,
+    model: `shared with ${d.fabrics.size} app${d.fabrics.size === 1 ? "" : "s"}`,
+    address: d.address,
     via: "mDNS _matter._tcp",
     control: "pairing" as const,
-    how: "Already paired to a Matter app (Alexa, Google Home, Apple Home…). In that app, turn on pairing for another app on a device; an add-on can then join with that code",
-    count,
+    how: "Already paired to Matter apps (Alexa, Google Home, Apple Home…). In one of them, turn on pairing for another app; an add-on can then join with that code",
   }));
 }
 
@@ -527,7 +534,7 @@ export async function scanNetwork(): Promise<ScanResult> {
       .catch(() => undefined),
   );
   const matter = mdnsBrowse("_matter._tcp.local", 3000)
-    .then((list) => matterFabrics(list).forEach(add))
+    .then((list) => matterDevices(list).forEach(add))
     .catch(() => undefined);
 
   // SSDP: WeMo, Hue and Sonos answer here too.
