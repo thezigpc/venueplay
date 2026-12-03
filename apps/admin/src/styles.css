@@ -508,3 +508,8 @@ button.tv-tile.selected { border-color: var(--primary); }
 .guest-fold[open] summary { margin-bottom: 8px; }
 .announce-tvs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .announce-tvs-head .list-label { margin: 0; }
+.guest-fold summary { list-style: none; gap: 8px; font-weight: 600; }
+.guest-fold summary::-webkit-details-marker { display: none; }
+.guest-fold summary::before { content: "▸"; color: var(--muted); }
+.guest-fold[open] summary::before { content: "▾"; }
+.card.guest-hosts:has(> .guest-fold:not([open])) { align-self: start; padding-top: 4px; padding-bottom: 4px; }
