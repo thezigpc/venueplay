@@ -540,6 +540,9 @@ export const api = {
   /** Box 0.44.0: devices from integrations (lights, a PA…), and switching one. */
   devices: () => call<{ groups: DeviceGroup[] }>("GET", "/devices"),
   setDevice: (integration: string, device: string, set: { on?: boolean; level?: number }) => call<{ device: IntegrationDevice }>("POST", `/devices/${encodeURIComponent(integration)}/${encodeURIComponent(device)}`, set),
+  /** Box 0.45.0 (test): a read-only look for smart-home devices on the network. */
+  lastScan: () => call<NetworkScan | null>("GET", "/devices/scan"),
+  scanNetwork: () => call<NetworkScan>("POST", "/devices/scan"),
   /** Box 0.43.0: the microphone's hard mute. */
   setMic: (muted: boolean) => call<{ muted: boolean }>("PUT", "/mic", { muted }),
   captions: () => call<CaptionView>("GET", "/captions"),
@@ -766,6 +769,29 @@ export interface AppRef {
   enabled: boolean;
   approved: boolean;
 }
+/** Box 0.45.0 (test): the broker's network scan (apps/broker/src/scan.ts). */
+export type FoundControl = "local" | "pairing" | "setup" | "cloud";
+export interface FoundDevice {
+  key: string;
+  name: string;
+  brand: string;
+  kind: "light" | "plug" | "switch" | "speaker" | "hub" | "sensor" | "tv" | "other";
+  model?: string;
+  address?: string;
+  via: string;
+  control: FoundControl;
+  how: string;
+  state?: string;
+  count?: number;
+}
+export interface NetworkScan {
+  at: string;
+  ms: number;
+  devices: FoundDevice[];
+  services: string[];
+  notes: string[];
+}
+
 export interface Capabilities {
   listen: { apps: AppRef[]; inputs: number; ready: boolean; muted: boolean };
   /** ready: show captions controls; on: captions can appear now (not switched off, mic not muted). */

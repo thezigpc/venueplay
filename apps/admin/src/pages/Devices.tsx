@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 import { api, type AudioInputView, type AudioOutputView, type AudioSessionView, type BluetoothDevice, type Game } from "../api";
 import { useLoad } from "../useLoad";
 import { SwitchRow } from "../Switch";
+import { NetworkScanCard } from "./NetworkScan";
 
 const KIND: Record<AudioOutputView["kind"], string> = { box: "Box", bluetooth: "Bluetooth", tv: "TV · AirPlay" };
 
@@ -64,6 +65,8 @@ export function DevicesPage() {
           <p className="muted">None installed. Apps that want to play sound say so, and appear here.</p>
         )}
       </section>
+
+      <NetworkScanCard />
     </div>
   );
 }

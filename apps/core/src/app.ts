@@ -1949,6 +1949,9 @@ export function createApp(d: AppDeps) {
       res.json({ muted: req.body.muted });
     }),
   );
+  /** Box 0.45.0 (test): the broker's read-only network scan for smart-home devices (Connected devices). */
+  app.get("/api/devices/scan", h(async (_req, res) => res.json(await brokerCall("GET", "/scan"))));
+  app.post("/api/devices/scan", h(async (_req, res) => res.json(await brokerCall("POST", "/scan"))));
   app.put(
     "/api/cast-settings",
     h(async (req, res) => {

@@ -10,6 +10,7 @@ import type { AppleTvDriver } from "./drivers/appletv/index.js";
 import type { VenueboxHub } from "./venuebox/hub.js";
 import { mountAudio, type BoxAudio } from "./audio/index.js";
 import { BoxCaptions } from "./captions.js";
+import { scanNetwork, type ScanResult } from "./scan.js";
 import type { DisplayRegistry } from "./registry.js";
 import { checkStreamSettings, checkVideo, checkVideoAction, type DeliveryMethod, type DisplayContent, type StreamSettings } from "./types.js";
 
@@ -237,6 +238,20 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
     return d.venuebox;
   };
   app.get("/venuebox", (_req, res) => res.json(hub().devicesView()));
+
+  // Box 0.45.0 (test): a read-only look for smart-home devices on the network (scan.ts).
+  // One scan at a time; the last one is kept in memory for the page.
+  let scanning: Promise<ScanResult> | undefined;
+  let lastScan: ScanResult | null = null;
+  app.get("/scan", (_req, res) => res.json(lastScan));
+  app.post(
+    "/scan",
+    h(async (_req, res) => {
+      scanning ??= scanNetwork().finally(() => (scanning = undefined));
+      lastScan = await scanning;
+      res.json(lastScan);
+    }),
+  );
   /** { code, name? }: the code a Venuebox app shows on its screen. */
   app.post(
     "/venuebox/pair",
