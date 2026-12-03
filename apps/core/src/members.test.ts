@@ -88,7 +88,11 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     assert.equal((await call("PUT", `/internal/members/${id}/pin`, { pin: "12" }, as("checkin"))).status, 400);
     assert.equal((await call("PUT", `/internal/members/${id}/pin`, { pin: "4821" }, as("checkin"))).status, 200);
     assert.equal(((await call("GET", `/internal/members/${id}`, undefined, as("checkin"))).body as unknown as { member: MemberView & { pin?: unknown } }).member.pin, undefined, "the PIN never leaves the box");
-    assert.ok(!readFileSync(path.join(dir, "members.json"), "utf8").includes("4821"), "nor is it stored as typed");
+    // No stored value is the PIN itself. (A plain text search for the digits fails by chance now
+    // and then: the file also holds random salts, hashes and timestamps.)
+    const stored: unknown[] = [];
+    JSON.parse(readFileSync(path.join(dir, "members.json"), "utf8"), (_k, v: unknown) => (stored.push(v), v));
+    assert.ok(!stored.some((v) => v === "4821" || v === 4821), "nor is it stored as typed");
     assert.equal((await call("POST", `/internal/members/${id}/visit`, {}, as("checkin"))).status, 401);
     assert.equal((await call("POST", `/internal/members/${id}/visit`, { pin: "0000" }, as("checkin"))).status, 403);
     assert.equal(((await call("POST", `/internal/members/${id}/visit`, { pin: "4821" }, as("checkin"))).body as unknown as { visit: number }).visit, 2);
