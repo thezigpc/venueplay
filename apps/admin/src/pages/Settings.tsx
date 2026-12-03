@@ -9,7 +9,7 @@ import { DevicesPage } from "./Devices";
 import { InternetPage } from "./Internet";
 import { MembersPage } from "./Members";
 import { BackupPage } from "./Backup";
-import { ClosingCard, SchedulesCard } from "./Scenes";
+import { ClosingCard, ScenesCard, SchedulesCard } from "./Scenes";
 import { SigninPage } from "./Signin";
 import { SmartHomePage } from "./SmartHome";
 import { SystemPage } from "./System";
@@ -23,7 +23,7 @@ const PAGES: Record<string, string> = {
   internet: "Internet address",
   wifi: "Box Wi-Fi",
   system: "Box and updates",
-  schedules: "Schedules and closing time",
+  schedules: "Scenes, schedules and closing time",
   backup: "Backup and restore",
   "smart-home": "Smart home",
   devices: "Connected devices",
@@ -128,7 +128,7 @@ function Hub() {
         />
         <Row
           to="schedules"
-          title="Schedules and closing time"
+          title="Scenes, schedules and closing time"
           detail={schedules.data ? (on.length ? `${on.length} on: ${on.slice(0, 2).map((x) => `${x.title ?? (x.kind === "scene" ? "a scene" : "a game")} at ${x.time}`).join(" · ")}` : "None: start a game or scene by the clock") : schedules.error || "…"}
         />
         <Row
@@ -167,6 +167,7 @@ function SchedulesPage() {
   const displays = useLoad(api.displays);
   return (
     <div className="grid">
+      <ScenesCard games={games.data ?? []} displays={displays.data ?? []} />
       <ClosingCard />
       <SchedulesCard games={games.data ?? []} displays={displays.data ?? []} />
     </div>

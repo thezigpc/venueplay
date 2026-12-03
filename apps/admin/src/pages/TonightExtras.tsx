@@ -129,6 +129,7 @@ export function LeaderboardCard() {
   const lb = useLoad(api.leaderboards, 30_000);
   const [allTime, setAllTime] = useState(false);
   const games = lb.data?.games ?? [];
+  if (!games.length) return null;
   return (
     <section className="card">
       <h2>
@@ -139,7 +140,6 @@ export function LeaderboardCard() {
           </button>
         </small>
       </h2>
-      {!games.length && <p className="muted">No results yet. Games that report results (SDK 0.9.0) show up here, on the games list and on idle TVs.</p>}
       {games.map((g) => {
         const rows = (allTime ? g.allTime : g.tonight).filter((r) => r.games > 0);
         return (
@@ -160,12 +160,9 @@ export function LeaderboardCard() {
           </div>
         );
       })}
-      {games.length > 0 && (
-        <button className="danger" onClick={() => window.confirm("Clear all leaderboards (tonight and all time)?") && void api.resetLeaderboards().then(() => lb.reload())}>
-          Reset leaderboards
-        </button>
-      )}
-      <p className="muted">Rewards (prizes for winners) are coming soon.</p>
+      <button type="button" className="ghost small" onClick={() => window.confirm("Clear all leaderboards (tonight and all time)?") && void api.resetLeaderboards().then(() => lb.reload())}>
+        Reset leaderboards…
+      </button>
     </section>
   );
 }

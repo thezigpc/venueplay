@@ -41,7 +41,6 @@ export function HomePage() {
       </div>
       <StatusBar />
       <AttentionCard />
-      <GuestHostsCard />
 
       <div className="tonight">
         <div className="tonight-main">
@@ -90,13 +89,14 @@ export function HomePage() {
         </div>
 
         <aside className="tonight-side">
+          <ScenesCard manage={false} games={games.data ?? []} displays={list} />
           <AnnouncementCard />
           <CountdownCard games={games.data ?? []} />
-          <ScenesCard games={games.data ?? []} displays={list} />
         </aside>
       </div>
 
       <div className="grid stack-gap-top">
+        <GuestHostsCard collapsed />
         <PlansCard />
         <LeaderboardCard />
         <section className="card wide">
@@ -163,14 +163,17 @@ function HostView({ url, title }: { url: string; title: string }) {
 function StatusBar() {
   const status = useLoad(api.status, 30_000);
   const items = status.data?.items ?? [];
-  const open = (p: StatusItem["page"]) =>
+  // The "N things need staff" chip only points at the Needs attention card right below.
+  const chips = items.filter((i) => !(i.page === "tonight" && i.level === "warn"));
+  const open =(p: StatusItem["page"]) =>
     p === "tvs" || p === "games" || p === "tonight" ? go(p) : go("settings", p === "scenes" ? "schedules" : p);
   if (status.error) return <div className="status-bar warn" role="status">Status: {status.error}</div>;
   if (!status.data) return null;
   if (!items.length) return <div className="status-bar ok" role="status">✓ All good: TVs online, games running, nothing waiting.</div>;
+  if (!chips.length) return null;
   return (
     <div className="status-bar" role="status">
-      {items.map((i, n) => (
+      {chips.map((i, n) => (
         <button key={n} type="button" className={`status-item ${i.level}`} onClick={() => open(i.page)}>
           {i.level === "error" ? "⚠ " : i.level === "warn" ? "! " : ""}
           {i.text}
@@ -255,6 +258,7 @@ export function AnnouncementCard() {
   const [position, setPosition] = useState<"top" | "bottom">("top");
   // Box 0.46.0: [] = every TV.
   const [tvs, setTvs] = useState<string[]>([]);
+  const [picking, setPicking] = useState(false);
   const a = current.data;
   const WHERE = { everywhere: "Phones and TVs", phones: "Phones only", tvs: "TVs only" } as const;
   const list = (displays.data ?? []).filter((d) => !d.ignored);
@@ -294,26 +298,33 @@ export function AnnouncementCard() {
       <PresetButtons busy={busy} post={(p) => void run(() => api.announce(p.text, p.minutes, { show: p.show, position: p.position, ...where(p.show) }))} />
       {show !== "phones" && list.length > 1 && (
         <div className="stack-gap announce-tvs">
-          <span className="list-label">Which TVs{chosen.length ? ` · ${chosen.length} chosen` : " · all of them"}</span>
-          <div className="chips" role="group" aria-label="Which TVs">
-            <button type="button" className={`chip${chosen.length ? "" : " on"}`} aria-pressed={!chosen.length} onClick={() => setTvs([])}>
-              All TVs
+          <div className="announce-tvs-head">
+            <span className="list-label">Which TVs{chosen.length ? ` · ${chosen.length} chosen` : " · all of them"}</span>
+            <button type="button" className="ghost small" aria-expanded={picking || chosen.length > 0} onClick={() => setPicking(!picking)}>
+              {picking ? "Hide" : "Choose TVs"}
             </button>
-            {groups.map((g) => {
-              const ids = list.filter((d) => d.group === g).map((d) => d.id);
-              const on = ids.every((id) => chosen.includes(id));
-              return (
-                <button key={`g:${g}`} type="button" className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(ids)}>
-                  {g} · all
-                </button>
-              );
-            })}
-            {list.map((d) => (
-              <button key={d.id} type="button" className={`chip${chosen.includes(d.id) ? " on" : ""}`} aria-pressed={chosen.includes(d.id)} onClick={() => toggle([d.id])}>
-                {d.label || d.name}
-              </button>
-            ))}
           </div>
+          {(picking || chosen.length > 0) && (
+            <div className="chips" role="group" aria-label="Which TVs">
+              <button type="button" className={`chip${chosen.length ? "" : " on"}`} aria-pressed={!chosen.length} onClick={() => setTvs([])}>
+                All TVs
+              </button>
+              {groups.map((g) => {
+                const ids = list.filter((d) => d.group === g).map((d) => d.id);
+                const on = ids.every((id) => chosen.includes(id));
+                return (
+                  <button key={`g:${g}`} type="button" className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(ids)}>
+                    {g} · all
+                  </button>
+                );
+              })}
+              {list.map((d) => (
+                <button key={d.id} type="button" className={`chip${chosen.includes(d.id) ? " on" : ""}`} aria-pressed={chosen.includes(d.id)} onClick={() => toggle([d.id])}>
+                  {d.label || d.name}
+                </button>
+              ))}
+            </div>
+          )}
           {chosen.length > 0 && <small className="muted">The quick ones above go to these TVs too. A chosen TV that shares a stream with others gets its own, so its picture restarts once.</small>}
         </div>
       )}

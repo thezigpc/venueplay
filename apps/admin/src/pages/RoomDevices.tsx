@@ -167,15 +167,24 @@ function CaptionsSwitchCard({ caps, view, games, name, reload }: { caps: Capabil
 
 /** Where the box plays sound: volume, and what's playing with a Stop. */
 function SpeakersCard({ outputs, appName, reload }: { outputs: AudioOutputView[]; appName: (owner: string) => string; reload: () => Promise<void> }) {
+  const [all, setAll] = useState(false);
+  // The short list: the default output and whatever has sound going.
+  const main = outputs.filter((o) => o.default || (o.session && ["starting", "playing", "paused"].includes(o.session.state)));
+  const rows = all ? outputs : main;
   return (
     <div className="device-card wide">
       <div className="device-head">
-        <span className={`dot ${outputs.some((o) => o.session?.state === "playing") ? "on" : "off"}`} aria-hidden="true" />
+        <span className={`dot ${outputs.some((o) => o.session?.state === "playing") ? "on" : "idle"}`} aria-hidden="true" />
         <b>Speakers</b>
       </div>
-      {outputs.map((o) => (
+      {rows.map((o) => (
         <SpeakerRow key={o.id} o={o} appName={appName} reload={reload} />
       ))}
+      {main.length < outputs.length && (
+        <button type="button" className="ghost small" onClick={() => setAll(!all)}>
+          {all ? "Show fewer" : `Show all ${outputs.length} speakers`}
+        </button>
+      )}
     </div>
   );
 }

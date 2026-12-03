@@ -8,7 +8,7 @@ import { useAction, useLoad } from "../useLoad";
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-export function GuestHostsCard({ gameId, embedded = false }: { gameId?: string; embedded?: boolean }) {
+export function GuestHostsCard({ gameId, embedded = false, collapsed = false }: { gameId?: string; embedded?: boolean; collapsed?: boolean }) {
   const data = useLoad(() => api.guests(), 30_000);
   const { busy, run } = useAction(data.reload, data.setError);
   const apps = (data.data?.apps ?? []).filter((a) => !gameId || a.gameId === gameId);
@@ -28,6 +28,18 @@ export function GuestHostsCard({ gameId, embedded = false }: { gameId?: string; 
         <h3>Guest hosts</h3>
         {body}
       </div>
+    );
+  }
+  if (collapsed) {
+    // Tonight: folded away until someone is guest-hosting. Live links, counted as GuestApp does.
+    const live = (data.data?.links ?? []).filter((l) => l.active && apps.some((a) => a.gameId === l.gameId)).length;
+    return (
+      <section className="card guest-hosts">
+        <details className="guest-fold" open={live > 0}>
+          <summary>Guest hosts{live > 0 ? ` · ${live} active` : ""}</summary>
+          {body}
+        </details>
+      </section>
     );
   }
   return (

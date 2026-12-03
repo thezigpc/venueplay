@@ -112,19 +112,29 @@ function ProviderOnTv({ provider, target, displayId, reload }: { provider: Media
 export function PlansCard() {
   const media = useLoad(api.media, 15_000);
   const providers = media.data?.providers ?? [];
-  if (!providers.length) return null;
+  // Each provider's items are loaded here, once, so the card can hide when nobody has a plan.
+  const [loaded, setLoaded] = useState<Record<string, { items?: MediaItem[]; error?: string }>>({});
+  const ids = providers.map((p) => p.gameId).join(",");
+  useEffect(() => {
+    for (const gameId of ids ? ids.split(",") : []) {
+      api.mediaItems(gameId).then(
+        (r) => setLoaded((l) => ({ ...l, [gameId]: { items: r.items } })),
+        (e: Error) => setLoaded((l) => ({ ...l, [gameId]: { error: e.message } })),
+      );
+    }
+  }, [ids]);
+  if (!providers.some((p) => loaded[p.gameId]?.items?.some((i) => i.kind === "plan"))) return null;
   return (
     <section className="card">
       <h2>Plans</h2>
       {providers.map((p) => (
-        <ProviderPlans key={p.gameId} provider={p} />
+        <ProviderPlans key={p.gameId} provider={p} items={loaded[p.gameId]?.items} error={loaded[p.gameId]?.error ?? ""} />
       ))}
     </section>
   );
 }
 
-function ProviderPlans({ provider }: { provider: MediaProvider }) {
-  const { items, error } = useMediaItems(provider.gameId);
+function ProviderPlans({ provider, items, error }: { provider: MediaProvider; items: MediaItem[] | undefined; error: string }) {
   const [msg, setMsg] = useState("");
   const plans = (items ?? []).filter((i) => i.kind === "plan");
   return (

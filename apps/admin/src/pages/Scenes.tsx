@@ -183,7 +183,7 @@ function templates(displays: Display[], castable: Game[], preset?: Scene): { id:
 }
 
 /** Saved TV layouts, applied with one tap. "Closing time" is a built-in preset. */
-export function ScenesCard({ games, displays: allDisplays }: { games: Game[]; displays: Display[] }) {
+export function ScenesCard({ games, displays: allDisplays, manage = true }: { games: Game[]; displays: Display[]; manage?: boolean }) {
   const displays = allDisplays.filter((d) => !d.ignored);
   const scenes = useLoad(api.scenes);
   const [msg, setMsg] = useState("");
@@ -237,14 +237,16 @@ export function ScenesCard({ games, displays: allDisplays }: { games: Game[]; di
                 {s.name}
               </button>
               <span className="muted small-print">{sceneSummary(s)}</span>
-              <span className="scene-row-tools">
-                <button type="button" className="ghost small" onClick={() => setEditing({ scene: structuredClone(s), isNew: false })}>
-                  Edit
-                </button>
-                <button type="button" className="ghost small" onClick={() => setEditing({ scene: { ...structuredClone(s), id: "", name: `${s.name} copy`.slice(0, 40) }, isNew: true })}>
-                  Copy
-                </button>
-              </span>
+              {manage && (
+                <span className="scene-row-tools">
+                  <button type="button" className="ghost small" onClick={() => setEditing({ scene: structuredClone(s), isNew: false })}>
+                    Edit
+                  </button>
+                  <button type="button" className="ghost small" onClick={() => setEditing({ scene: { ...structuredClone(s), id: "", name: `${s.name} copy`.slice(0, 40) }, isNew: true })}>
+                    Copy
+                  </button>
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -263,6 +265,14 @@ export function ScenesCard({ games, displays: allDisplays }: { games: Game[]; di
             if (saved && run) void apply(saved);
           }}
         />
+      ) : !manage ? (
+        // Tonight only runs scenes: with no Edit, Copy or "New scene", the editor can't open.
+        <>
+          {scenes.data && !list.length && <p className="muted">No scenes yet. Make them in Settings → Scenes and schedules.</p>}
+          <button type="button" className="ghost link" onClick={() => go("settings", "schedules")}>
+            Edit scenes
+          </button>
+        </>
       ) : (
         <label className="inline">
           <span>+ New scene</span>

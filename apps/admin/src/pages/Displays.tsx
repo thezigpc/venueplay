@@ -66,7 +66,7 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
     <div className={`tv-layout${sel ? " has-panel" : ""}`}>
       <div className="tv-main">
         <div className="page-head">
-          <h1>TVs and Devices</h1>
+          <h1>TVs &amp; Devices</h1>
           <button type="button" disabled={busy || !list.length} onClick={() => run(async () => void (await api.idleTvs(), setNote("Every TV is on the idle screen.")))}>
             All to idle screen
           </button>

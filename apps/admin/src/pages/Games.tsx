@@ -63,7 +63,7 @@ export function GamesPage() {
   return (
     <div>
       <div className="page-head">
-        <h1>Games and apps</h1>
+        <h1>Games &amp; apps</h1>
         <button type="button" className="primary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
           Add a game or app
         </button>

@@ -108,6 +108,7 @@ main { flex: 1; min-width: 0; padding: 20px 24px 32px; max-width: 1280px; margin
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .dot.on { background: var(--ok); }
 .dot.off { background: var(--danger); }
+.dot.idle { background: #5c6690; }
 .swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 8px; }
 .swatch { text-transform: capitalize; }
 .preview { border-radius: 10px; padding: 12px; margin-top: 8px; }
@@ -501,3 +502,9 @@ button.tv-tile.selected { border-color: var(--primary); }
 .quick-drawer .device-section { margin-top: 0; padding-top: 0; border-top: 0; }
 .announce-tvs { margin-top: 12px; }
 .announce-tvs .chips { margin: 0; }
+
+/* Admin UI batch 1: Guest hosts folded on Tonight; the announcement's TV choice on one line. */
+.guest-fold summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; color: #c3cae6; }
+.guest-fold[open] summary { margin-bottom: 8px; }
+.announce-tvs-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.announce-tvs-head .list-label { margin: 0; }

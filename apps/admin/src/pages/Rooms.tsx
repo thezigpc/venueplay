@@ -75,20 +75,22 @@ export function RoomsPage() {
           <Stat n={totals.claims} label="claims waiting" warn={totals.claims > 0} />
           {totals.review > 0 && <Stat n={totals.review} label="to review" warn />}
         </div>
-        <div className="buttons">
-          <select value={filter} onChange={(e) => setFilter(e.target.value)}>
-            <option value="">All games</option>
-            {games.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name} ({g.rooms.length})
-              </option>
-            ))}
-          </select>
-          <label className="switch">
-            <input type="checkbox" checked={claimsOnly} onChange={(e) => setClaimsOnly(e.target.checked)} />
-            <span>Only rooms with claims</span>
-          </label>
-        </div>
+        {all.length > 0 && (
+          <div className="buttons">
+            <select value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="">All games</option>
+              {games.map((g) => (
+                <option key={g.id} value={g.id}>
+                  {g.name} ({g.rooms.length})
+                </option>
+              ))}
+            </select>
+            <label className="switch">
+              <input type="checkbox" checked={claimsOnly} onChange={(e) => setClaimsOnly(e.target.checked)} />
+              <span>Only rooms with claims</span>
+            </label>
+          </div>
+        )}
         {overview.error && <p className="error">{overview.error}</p>}
         {games.filter((g) => g.error).map((g) => (
           <p key={g.id} className="warn">

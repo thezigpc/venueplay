@@ -41,7 +41,6 @@ export function QuickTools({ onClose }: { onClose: () => void }) {
             Close
           </button>
         </div>
-        <AnnouncementCard />
         <RoomDevices displays={displays.data ?? []} />
         <section className="card stack-gap">
           <h2>TVs</h2>
@@ -61,6 +60,7 @@ export function QuickTools({ onClose }: { onClose: () => void }) {
           </div>
           {msg && <p className="muted">{msg}</p>}
         </section>
+        <AnnouncementCard />
       </aside>
     </div>
   );
