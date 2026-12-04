@@ -22,6 +22,14 @@ export interface RoomAction {
   danger?: boolean;
 }
 
+/** SDK 0.27.0: a button in the box admin to one of your staff pages. */
+export interface AdminLink {
+  path: string;
+  name: string;
+  /** SDK 0.32.0: offered right after staff cast you; "{tv}" in the path is the TV's id. */
+  onCast?: boolean;
+}
+
 /** SDK 0.21.0: a ready-made setup staff can pick when the box starts a room (create_room's args.preset). */
 export interface RoomPreset {
   id: string;
@@ -203,8 +211,12 @@ export interface GameManifest {
    * to patrons. Views never go on idle TVs. bg.screen(req).view tells you which one a screen shows.
    */
   views?: ManifestView[];
-  /** SDK 0.27.0: more links to your pages in the box admin's entry for you, besides routes.admin (at most 6). */
-  adminLinks?: { path: string; name: string }[];
+  /**
+   * SDK 0.27.0: more links to your pages in the box admin's entry for you, besides routes.admin (at most 6).
+   * `onCast` (SDK 0.32.0): the admin also offers the link right after staff put you on a TV, one per TV;
+   * "{tv}" in its path (only with `onCast`) becomes that TV's id.
+   */
+  adminLinks?: AdminLink[];
   /** SDK 0.21.0: buttons for your own room commands on the box's Rooms page. */
   actions?: RoomAction[];
   /** SDK 0.21.0: setups staff can pick for a new room ("Chaos", "Family night"). Needs create_room. */
@@ -455,12 +467,15 @@ export function validateManifest(input: unknown): ManifestResult {
       if (out.length) views = out;
     }
   }
-  let adminLinks: { path: string; name: string }[] | undefined;
+  let adminLinks: AdminLink[] | undefined;
   if (m.adminLinks !== undefined) {
     if (!Array.isArray(m.adminLinks) || m.adminLinks.length > 6) errors.push("adminLinks: a list of at most 6 { path, name }");
     else {
-      const out = (m.adminLinks as unknown[]).filter((l): l is { path: string; name: string } => isObj(l) && typeof l.path === "string" && l.path.startsWith("/") && !l.path.startsWith("//") && typeof l.name === "string" && Boolean(l.name.trim()) && l.name.length <= 60).map((l) => ({ path: l.path, name: l.name.trim() }));
-      if (out.length !== m.adminLinks.length) errors.push('adminLinks[]: { "path": "/counter", "name": "Counter screen" }');
+      const out = (m.adminLinks as unknown[])
+        .filter((l): l is AdminLink => isObj(l) && typeof l.path === "string" && l.path.startsWith("/") && !l.path.startsWith("//") && typeof l.name === "string" && Boolean(l.name.trim()) && l.name.length <= 60 && (l.onCast === undefined || typeof l.onCast === "boolean"))
+        .map((l) => ({ path: l.path, name: l.name.trim(), ...(l.onCast ? { onCast: true } : {}) }));
+      if (out.length !== m.adminLinks.length) errors.push('adminLinks[]: { "path": "/counter", "name": "Counter screen", "onCast"?: true }');
+      else if (out.some((l) => l.path.includes("{tv}") && !l.onCast)) errors.push('adminLinks[]: {tv} needs "onCast": true');
       else if (out.length) adminLinks = out;
     }
   }

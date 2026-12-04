@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, type Display, type RoomsOverview } from "../api";
 import { useLoad } from "../useLoad";
+import { OnCastLinks } from "./OnCastLinks";
 
 type Game = RoomsOverview["games"][number];
 type Room = Game["rooms"][number];
@@ -329,6 +330,8 @@ function Hosting({ g, r }: { g: Game; r: Room }) {
 /** Which TVs show this room, plus one-tap "put it on" / "take it off". */
 function RoomTvs({ g, r, displays, busy, act }: { g: Game; r: Room; displays: Display[]; busy: boolean; act: (fn: () => Promise<string>) => Promise<void> }) {
   const [pick, setPick] = useState("");
+  // SDK 0.32.0: the TVs the last "Show" reached, for the game's own links.
+  const [cast, setCast] = useState<string[]>([]);
   const others = displays.filter((d) => !r.tvs.some((t) => t.id === d.id));
   return (
     <div className="tvs">
@@ -353,6 +356,7 @@ function RoomTvs({ g, r, displays, busy, act }: { g: Game; r: Room; displays: Di
                   const res = await api.cast({ gameId: g.id, roomCode: r.code, displayIds: ids });
                   const failed = Object.entries(res.results).filter(([, v]) => !v.ok);
                   setPick("");
+                  setCast(Object.entries(res.results).filter(([, v]) => v.ok).map(([id]) => id));
                   return failed.length ? failed.map(([id, v]) => `${id}: ${v.message ?? "failed"}`).join("\n") : `${g.name} ${r.code} on ${ids.length} TV(s).`;
                 })
               }
@@ -367,6 +371,13 @@ function RoomTvs({ g, r, displays, busy, act }: { g: Game; r: Room; displays: Di
           </button>
         )}
       </div>
+      {cast.length > 0 && <CastRoomLinks gameId={g.id} tvs={cast.map((id) => ({ id, name: displays.find((d) => d.id === id)?.label || displays.find((d) => d.id === id)?.name || id }))} />}
     </div>
   );
+}
+
+/** The Rooms page doesn't carry manifests: asked for only after a cast. */
+function CastRoomLinks({ gameId, tvs }: { gameId: string; tvs: { id: string; name: string }[] }) {
+  const games = useLoad(api.games);
+  return <OnCastLinks game={games.data?.find((x) => x.id === gameId)} tvs={tvs} />;
 }

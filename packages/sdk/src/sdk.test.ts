@@ -1501,6 +1501,18 @@ test("SDK 0.24.0: onSiteVia says how the visitor is on site; venueOpen on the se
   assert.deepEqual(await off.venueOpen(), { known: false, open: false }, "off a box");
 });
 
+test("SDK 0.32.0: manifest adminLinks onCast and {tv}", () => {
+  const base = { id: "movies", name: "Movies", kind: "app", version: "0.1.0", image: "ghcr.io/acme/movies:0.1.0", port: 3000, sdk: { version: "0.32.0", level: 2 }, routes: { player: "/" } };
+  const ok = validateManifest({ ...base, adminLinks: [{ path: "/staff#tv={tv}", name: "Remote", onCast: true }, { path: "/lists", name: "Lists", onCast: false }] });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(ok.manifest.adminLinks, [{ path: "/staff#tv={tv}", name: "Remote", onCast: true }, { path: "/lists", name: "Lists" }]);
+  for (const adminLinks of [[{ path: "/staff#tv={tv}", name: "Remote" }], [{ path: "/staff?tv={tv}", name: "Remote", onCast: false }]]) {
+    const no = validateManifest({ ...base, adminLinks });
+    assert.ok(!no.ok && no.errors.includes('adminLinks[]: {tv} needs "onCast": true'), JSON.stringify(no));
+  }
+  assert.ok(!validateManifest({ ...base, adminLinks: [{ path: "/staff", name: "x", onCast: "yes" }] }).ok);
+});
+
 test("SDK 0.27.0: manifest views and adminLinks; bg.screen(req).view", async () => {
   const base = { id: "checkin", name: "Check-in", version: "1.0.0", kind: "app", image: "x", port: 3000, routes: { player: "/", table: "/kiosk", admin: "/admin" }, sdk: { level: 2, version: "0.27.0" } };
   const ok = validateManifest({ ...base, views: [{ id: "counter", name: "Counter (staff)", path: "/counter", touch: true, staff: true }], adminLinks: [{ path: "/counter", name: "Counter screen" }] });

@@ -113,6 +113,13 @@ TV page (TVs page, "When a video ends"). You pass nothing: keep stopping through
 video keeps the TV, and it does nothing if something else has taken the TV meanwhile. A video
 that finishes by itself counts once `videoStatus` has read stopped or error twice in a row.
 
+**Admin links (SDK 0.27.0):** `"adminLinks": [{ "path": "/counter", "name": "Counter screen" }]`
+(at most 6) adds buttons to your entry in the box admin that open those pages signed in as
+staff. SDK 0.32.0 (box 0.50.0): with `"onCast": true` the admin also offers the link right
+after staff put you on a TV, one button per TV, and `{tv}` in the path (only with `onCast`)
+becomes that TV's id, URL-encoded: `{ "path": "/staff#tv={tv}", "name": "Remote", "onCast": true }`.
+A link with `{tv}` isn't shown anywhere else.
+
 **Guest hosts (SDK 0.16.0, box 0.19.0):** an app that declares
 `"guests": { "path"?: "/kj", "cohosts"?: true }` can be handed to a guest: staff make a guest
 link in the box admin (Tonight → Guest hosts, or the app's details), and the gateway gives

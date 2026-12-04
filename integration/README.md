@@ -27,6 +27,9 @@ the SDK or the platform, write it under "SDK requests" in your report (step 9).
   stopped (back to what was showing, nothing, the idle screen, an app's TV page). Apps pass
   nothing: stop through `bg.videoControl(displayId, "stop")` as today. The box waits a few
   seconds, so playing the next video keeps the TV.
+- **Staff links right after a cast.** An `adminLinks` entry with `"onCast": true` is offered
+  after staff put you on a TV, one button per TV; `{tv}` in its path becomes the TV's id:
+  `{ "path": "/staff#tv={tv}", "name": "Remote", "onCast": true }`.
 
 ## What's new in SDK 0.31.0 (box 0.49.0: the Captions switch starts the captioning app)
 

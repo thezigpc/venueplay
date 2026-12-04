@@ -259,6 +259,8 @@ function OpenStaffPage({ game, long = false }: { game: Game; long?: boolean }) {
  */
 function OpenSettings({ game, compact = false }: { game: Game; compact?: boolean }) {
   const [note, setNote] = useState("");
+  // SDK 0.32.0: a link that needs a TV is only offered right after a cast (OnCastLinks).
+  const links = (game.manifest.adminLinks ?? []).filter((l) => !(l.onCast && l.path.includes("{tv}")));
   const open = (path?: string) => {
     // Open the tab now (inside the tap), or iPad Safari blocks it as a pop-up.
     const tab = window.open("about:blank", "_blank");
@@ -280,7 +282,7 @@ function OpenSettings({ game, compact = false }: { game: Game; compact?: boolean
         <button type="button" onClick={() => open()} title={note || `Open ${game.context.game.displayName}'s own settings`}>
           Settings
         </button>
-        {(game.manifest.adminLinks ?? []).map((l) => (
+        {links.map((l) => (
           <button key={l.path} type="button" onClick={() => open(l.path)} title={`Open ${game.context.game.displayName}: ${l.name}`}>
             {l.name}
           </button>
@@ -293,7 +295,7 @@ function OpenSettings({ game, compact = false }: { game: Game; compact?: boolean
         Settings: {game.context.game.displayName} ↗
       </button>
       {/* Box 0.38.0: the app's other staff pages (manifest adminLinks). */}
-      {(game.manifest.adminLinks ?? []).map((l) => (
+      {links.map((l) => (
         <button key={l.path} type="button" onClick={() => open(l.path)}>
           {l.name} ↗
         </button>

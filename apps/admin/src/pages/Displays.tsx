@@ -3,6 +3,7 @@ import { isApp } from "@bargames/sdk";
 import { MediaControls, useMediaItems } from "./MediaControls";
 import { Remote, TvApps } from "./Remote";
 import { RoomDevices, TvCaptions } from "./RoomDevices";
+import { OnCastLinks, castLinks } from "./OnCastLinks";
 import { go } from "../nav";
 import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings, type VideoEnds } from "../api";
 
@@ -544,6 +545,8 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
   const [pick, setPick] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState("");
+  // SDK 0.32.0: what was just put on the TV, for its own links, and the room's host screen when we stay here.
+  const [shown, setShown] = useState<{ game: Game; hostUrl?: string }>();
   // Box 0.31.0: kiosk apps (pages people tap) only for touch screens.
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table && (isApp(g.manifest) || g.manifest.commands.includes("create_room")) && (!g.manifest.kiosk || d.touch));
   // Box 0.24.0: players' pages, for touch screens used as kiosks or host screens.
@@ -552,6 +555,7 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
   const views = games.filter((g) => g.enabled).flatMap((g) => (g.manifest.views ?? []).filter((v) => !v.touch || d.touch).map((v) => ({ g, v })));
   if (!castable.length && !pages.length && !views.length) return null;
   const show = async () => {
+    setShown(undefined);
     if (pick.startsWith("view:")) {
       const [, gameId, view] = pick.split(":");
       setBusy(true);
@@ -560,6 +564,8 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
         const r = await api.castPage({ page: "view", gameId, view, displayIds: [d.id] });
         const res = r.results[d.id];
         setMsg(res && !res.ok ? (res.message ?? "The screen didn't start.") : "On the screen.");
+        const g = games.find((x) => x.id === gameId);
+        if (g && res?.ok !== false) setShown({ game: g });
       } catch (e) {
         setMsg((e as Error).message);
       } finally {
@@ -593,7 +599,7 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
       // Box 0.30.0: whoever started the room hosts it. This device goes to the room's host
       // screen (that also closes the first-scanner-hosts offer). Same tab: a new tab opened
       // after an await is blocked as a popup on iPhones and iPads.
-      if (res?.ok && r.created && r.hostUrl) {
+      if (res?.ok && r.created && r.hostUrl && !castLinks(g).length) {
         setMsg(`Room ${r.roomCode} is on the TV. Opening the host screen…`);
         window.location.assign(r.hostUrl);
         return;
@@ -605,6 +611,7 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
             ? `Room ${r.roomCode} is on the TV. The first person to scan its QR code hosts.`
             : `${g.context.game.displayName} is on the TV.`,
       );
+      if (res?.ok !== false) setShown({ game: g, ...(r.created && r.hostUrl ? { hostUrl: r.hostUrl } : {}) });
     } catch (e) {
       setMsg((e as Error).message);
     } finally {
@@ -652,6 +659,12 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
         </span>
       </label>
       {msg && <p className="muted">{msg}</p>}
+      {shown?.hostUrl && (
+        <p>
+          <a href={shown.hostUrl}>Open the host screen for this room</a>
+        </p>
+      )}
+      {shown && <OnCastLinks game={shown.game} tvs={[{ id: d.id, name: d.label || d.name }]} />}
     </div>
   );
 }

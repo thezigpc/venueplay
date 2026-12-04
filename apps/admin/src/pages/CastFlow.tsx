@@ -5,12 +5,13 @@ import { isApp } from "@bargames/sdk";
 import { useEffect, useState } from "react";
 import { api, type Display, type Game, type MediaProvider, type RoomSummary } from "../api";
 import { useMediaItems } from "./MediaControls";
+import { OnCastLinks, castLinks } from "./OnCastLinks";
 
 const NEW = "__new__";
 const TYPED = "__typed__";
 const IDLE = "__idle__";
 
-type Result = { lines: string[]; hostUrl?: string; pairHint?: boolean; ok: boolean };
+type Result = { lines: string[]; hostUrl?: string; pairHint?: boolean; ok: boolean; cast?: { game: Game; tvs: string[] } };
 
 export function CastFlow({ games, displays, media, preselect, onClose }: { games: Game[]; displays: Display[]; media: MediaProvider[]; preselect?: string; onClose: () => void }) {
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table);
@@ -93,7 +94,8 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
         const entries = Object.entries(r.results);
         const failed = entries.filter(([, v]) => !v.ok);
         // Box 0.30.0: whoever started a new room hosts it: this device opens its host screen.
-        if (r.created && r.hostUrl && entries.some(([, v]) => v.ok)) {
+        // SDK 0.32.0: with links to offer after the cast, stay here (the host link is below them).
+        if (r.created && r.hostUrl && !castLinks(game).length && entries.some(([, v]) => v.ok)) {
           setResult({ ok: true, lines: [`New room ${r.roomCode} is on the TV. Opening the host screen…`] });
           window.location.assign(r.hostUrl);
           return;
@@ -102,7 +104,7 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
         const lines = [`${head} on ${entries.length - failed.length} of ${entries.length} TV(s).`];
         if (r.created) lines.push("The first person to scan the TV's QR code hosts.");
         for (const [id, v] of entries) if (!v.ok || v.message) lines.push(`${nameOf(id)}: ${v.message ?? "failed"}`);
-        setResult({ ok: !failed.length, lines, hostUrl: r.hostUrl, pairHint: failed.some(([, v]) => v.needsCode) });
+        setResult({ ok: !failed.length, lines, hostUrl: r.hostUrl, pairHint: failed.some(([, v]) => v.needsCode), cast: { game, tvs: entries.filter(([, v]) => v.ok).map(([id]) => id) } });
       }
     } catch (e) {
       setResult({ ok: false, lines: [(e as Error).message] });
@@ -214,6 +216,7 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
               {result.lines.map((l, i) => (
                 <p key={i}>{l}</p>
               ))}
+              {result.cast && <OnCastLinks game={result.cast.game} tvs={result.cast.tvs.map((id) => ({ id, name: nameOf(id) }))} />}
               {result.pairHint && <p>A TV needs pairing once: open it under TVs, Setup, and type the code it shows.</p>}
               {result.hostUrl && (
                 <p>
