@@ -64,7 +64,7 @@ class SpyRuntime extends NoopRuntime {
   }
 }
 
-async function boot(extraFetch?: (url: string, init?: RequestInit) => Response | undefined, opts: { showDelayMs?: number; castAnswerMs?: number } = {}) {
+async function boot(extraFetch?: (url: string, init?: RequestInit) => Response | undefined, opts: { showDelayMs?: number; castAnswerMs?: number; videoGraceMs?: number } = {}) {
   const dir = mkdtempSync(path.join(tmpdir(), "bg-menus-"));
   const state = openState(dir);
   const games = new GameRegistry(state.games);
@@ -102,7 +102,7 @@ async function boot(extraFetch?: (url: string, init?: RequestInit) => Response |
     auth: new AdminAuth(state.auth, "secret"),
     cloudflare: new CloudflareService({ store: state.cloudflare, connector: new NoopRuntime(), desiredHosts: () => [], tunnelName: () => "t", origin: "http://gw", log: createLogger("test", "error") }),
     log: createLogger("test", "error"),
-    config: { gatewayToken: "gw", brokerUrl: "http://broker", brokerToken: "b", internalUrl: "http://core:7100", adminDist: path.join(dir, "none"), boxVersion: "0.5.0", opsToken: "ops-secret", castAnswerMs: opts.castAnswerMs, dataDir: dir, oldImageWaitMs: 300, oldImagePollMs: 10 },
+    config: { gatewayToken: "gw", brokerUrl: "http://broker", brokerToken: "b", internalUrl: "http://core:7100", adminDist: path.join(dir, "none"), boxVersion: "0.5.0", opsToken: "ops-secret", castAnswerMs: opts.castAnswerMs, dataDir: dir, oldImageWaitMs: 300, oldImagePollMs: 10, videoGraceMs: opts.videoGraceMs },
     fetch: fakeFetch,
   });
   const server = app.listen(0);
@@ -1068,6 +1068,49 @@ test("0.17.0 video links: video.play apps only; forwarded to the broker; the lin
     assert.deepEqual(brokerBodies[1].body, { seek: 90 });
     assert.deepEqual(await (await b.json("GET", "/internal/video/status?displayId=tv1", undefined, g)).json(), { state: "playing", position: 5, duration: 60 });
     assert.equal((await b.json("POST", "/internal/video/play", { url: link, title: "x" }, g)).status, 400, "displayId required");
+  } finally {
+    b.close();
+  }
+});
+
+test("box 0.50.0: after an app's video the TV goes where the venue chose", async () => {
+  let tv: { content?: { kind: string; url?: string; app?: string } } | undefined;
+  const b = await boot(
+    (url, init) => {
+      if (!url.startsWith("http://broker/displays/tv1/video")) return undefined;
+      if (url.endsWith("/video") && init?.method === "POST") tv!.content = { kind: "external", app: "video" };
+      return reply({ ok: true });
+    },
+    { videoGraceMs: 10 },
+  );
+  try {
+    tv = b.displays[0];
+    const movies = { id: "movies", name: "Movies", kind: "app", version: "0.1.0", image: "ghcr.io/x/movies:0.1.0", port: 3017, sdk: { version: "0.17.0", level: 3 }, routes: { player: "/", table: "/tv" }, commands: ["media_stop"], events: [], video: { play: true } };
+    assert.equal((await b.json("POST", "/api/games/install", { manifest: movies, devTarget: "http://movies" }, b.authed)).status, 200);
+    await b.json("PATCH", "/api/games/movies", { enabled: true }, b.authed);
+    const g = { authorization: `Bearer ${b.games.get("movies")!.token}` };
+
+    const put = (body: unknown) => b.json("PUT", "/api/cast-settings", body, b.authed);
+    for (const bad of [{ videoEnds: "elsewhere" }, { videoEnds: { app: 3 } }, { videoEndsByTv: [] }, { videoEndsByTv: { tv1: "x" } }, { videoEndsByTv: { ["t".repeat(201)]: "off" } }]) assert.equal((await put(bad)).status, 400, JSON.stringify(bad));
+    assert.equal(((await (await put({ videoEnds: "previous" })).json()) as { videoEnds?: unknown }).videoEnds, undefined, "the default is stored as absent");
+
+    const film = async () => {
+      await b.json("POST", "/internal/video/play", { displayId: "tv1", url: "http://media.example/v", title: "A movie" }, g);
+      b.shows.length = 0;
+      await b.json("POST", "/internal/video/control", { displayId: "tv1", action: "stop" }, g);
+      await new Promise((r) => setTimeout(r, 150));
+      assert.equal(b.shows.length, 1);
+      return b.shows[0]!.content;
+    };
+    b.displays[0].content = { kind: "url", url: "http://somewhere.example/page" };
+    assert.deepEqual(await film(), { kind: "url", url: "http://somewhere.example/page" }, "previous");
+    await put({ videoEnds: "off" });
+    assert.deepEqual(await film(), { kind: "off" });
+    await put({ videoEndsByTv: { tv1: { app: "movies" } } });
+    assert.match((await film()).url ?? "", /^http:\/\/movies\..*\/tv$/, "this TV's own choice beats the venue's");
+    await put({ videoEndsByTv: { tv1: { app: "gone" } } });
+    assert.equal((await film()).kind, "idle", "an app that isn't installed: the idle screen");
+    assert.equal(((await (await put({ videoEndsByTv: {} })).json()) as { videoEndsByTv?: unknown }).videoEndsByTv, undefined);
   } finally {
     b.close();
   }

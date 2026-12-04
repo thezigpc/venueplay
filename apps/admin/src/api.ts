@@ -311,6 +311,8 @@ export interface Display {
   health?: { online: boolean; powerMode?: string; detail?: string };
   content?: { kind: string; url?: string; title?: string; app?: string; provider?: string };
   stream?: { delivery: string; url: string; state: string; needsCode: boolean; detail?: string; settings?: string };
+  /** Box 0.27.0: the TV can be handed a video to play. */
+  video?: { kind: string; model: string };
   /** Box 0.15.2: set aside (at the other site…): not contacted, not used. */
   ignored?: boolean;
 }
@@ -332,7 +334,11 @@ export interface CastSettings {
   pin: string;
   /** Box 0.34.0: a video nobody touched for two hours: "off" (default) or "idle". */
   videoLeftOn?: "off" | "idle";
+  /** Box 0.50.0: where a TV goes after an app's video; absent = "previous". */
+  videoEnds?: VideoEnds;
+  videoEndsByTv?: Record<string, VideoEnds>;
 }
+export type VideoEnds = "previous" | "off" | "idle" | { app: string };
 export interface RoomSummary {
   code: string;
   kind: string;
@@ -647,7 +653,7 @@ export const api = {
   cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean; preset?: string }) =>
     call<{ roomCode?: string; created?: boolean; hostUrl?: string; url: string; results: Record<string, ShowResult> }>("POST", "/cast", body),
   castSettings: () => call<CastSettings>("GET", "/cast-settings"),
-  saveCastSettings: (s: CastSettings) => call<CastSettings>("PUT", "/cast-settings", s),
+  saveCastSettings: (s: Partial<CastSettings>) => call<CastSettings>("PUT", "/cast-settings", s),
   cloudflare: () => call<CfStatus>("GET", "/cloudflare"),
   cloudflareToken: (token: string) => call<{ zones: CfZone[] }>("POST", "/cloudflare/token", { token }),
   cloudflareZones: () => call<CfZone[]>("GET", "/cloudflare/zones"),

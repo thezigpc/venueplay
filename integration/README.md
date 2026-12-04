@@ -21,6 +21,13 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.32.0 (box 0.50.0: after a video, cast links, scene actions)
+
+- **When your video ends.** The venue chooses where the TV goes once your video ends or is
+  stopped (back to what was showing, nothing, the idle screen, an app's TV page). Apps pass
+  nothing: stop through `bg.videoControl(displayId, "stop")` as today. The box waits a few
+  seconds, so playing the next video keeps the TV.
+
 ## What's new in SDK 0.31.0 (box 0.49.0: the Captions switch starts the captioning app)
 
 - Manifest `"captions": { "show": true, "switch": true }` (`switch` needs `show`): when staff

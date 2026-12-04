@@ -106,6 +106,13 @@ events either. The standard events are `video_started { tv, title }` and
 `video_stopped { tv }`. In the mock box, fake-bar is a Roku 3930X and fake-patio is an
 Apple TV 4K; a video "plays" for 90 s.
 
+**When your video ends (box 0.50.0):** the venue chooses where the TV goes once your video
+ends or you stop it: back to what the box showed before, nothing, the idle screen or an app's
+TV page (TVs page, "When a video ends"). You pass nothing: keep stopping through
+`bg.videoControl(displayId, "stop")`. The box waits a few seconds first, so playing the next
+video keeps the TV, and it does nothing if something else has taken the TV meanwhile. A video
+that finishes by itself counts once `videoStatus` has read stopped or error twice in a row.
+
 **Guest hosts (SDK 0.16.0, box 0.19.0):** an app that declares
 `"guests": { "path"?: "/kj", "cohosts"?: true }` can be handed to a guest: staff make a guest
 link in the box admin (Tonight → Guest hosts, or the app's details), and the gateway gives

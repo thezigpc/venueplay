@@ -4,7 +4,7 @@ import { MediaControls, useMediaItems } from "./MediaControls";
 import { Remote, TvApps } from "./Remote";
 import { RoomDevices, TvCaptions } from "./RoomDevices";
 import { go } from "../nav";
-import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings } from "../api";
+import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings, type VideoEnds } from "../api";
 
 const PREVIEWS_KEY = "bargames.tvPreviews";
 export const readPreviews = () => {
@@ -488,6 +488,7 @@ function TvPanel({
             {saved && <span className="ok">{saved}</span>}
           </div>
           <StartupChoice d={d} rule={startup} games={games} run={run} busy={busy} media={media.filter((p) => p.targets.some((t) => t.displayId === d.id))} />
+          {d.video && <TvVideoEnds d={d} games={games} />}
           {d.capabilities?.control && <ControlPairing d={d} paired={d.capabilities.control.paired} reload={reload} />}
           {d.capabilities?.moviePairing && <ControlPairing d={d} paired={d.capabilities.moviePairing.paired} reload={reload} movies />}
           {canPair && <Pairing d={d} needsCode={Boolean(stream?.needsCode)} reload={reload} />}
@@ -1032,9 +1033,56 @@ function Pairing({ d, needsCode, reload }: { d: Display; needsCode: boolean; rel
   );
 }
 
+/** Box 0.50.0: "When a video ends", as a select's value. */
+const endsValue = (v: VideoEnds | undefined) => (v === undefined ? "" : typeof v === "string" ? v : `app:${v.app}`);
+const endsOf = (v: string): VideoEnds => (v.startsWith("app:") ? { app: v.slice(4) } : (v as "previous" | "off" | "idle"));
+function VideoEndsOptions({ games, chosen }: { games: Game[]; chosen: string }) {
+  // Everything with a TV view; a game gets a new room each time.
+  const pages = games.filter((g) => g.enabled && g.manifest.routes.table && (isApp(g.manifest) || g.manifest.commands.includes("create_room")));
+  return (
+    <>
+      <option value="previous">Back to what was showing (default)</option>
+      <option value="off">Let go of the TV</option>
+      <option value="idle">Idle screen</option>
+      {pages.map((g) => (
+        <option key={g.id} value={`app:${g.id}`}>
+          Show {g.context.game.displayName}
+          {isApp(g.manifest) ? "" : " (new room)"}
+        </option>
+      ))}
+      {chosen.startsWith("app:") && !pages.some((g) => `app:${g.id}` === chosen) && <option value={chosen}>Show {chosen.slice(4)} (not available: idle screen)</option>}
+    </>
+  );
+}
+
+/** One TV's own choice, over the venue's (saved right away). */
+function TvVideoEnds({ d, games }: { d: Display; games: Game[] }) {
+  const settings = useLoad(api.castSettings);
+  const { busy, run } = useAction(settings.reload, settings.setError);
+  const value = endsValue(settings.data?.videoEndsByTv?.[d.id]);
+  const choose = (v: string) =>
+    run(async () => {
+      const map = { ...((await api.castSettings()).videoEndsByTv ?? {}) };
+      if (v) map[d.id] = endsOf(v);
+      else delete map[d.id];
+      await api.saveCastSettings({ videoEndsByTv: map });
+    });
+  return (
+    <label>
+      When a video ends
+      <select value={value} disabled={busy || !settings.data} onChange={(e) => choose(e.target.value)}>
+        <option value="">Same as the venue</option>
+        <VideoEndsOptions games={games} chosen={value} />
+      </select>
+      {settings.error && <span className="error">{settings.error}</span>}
+    </label>
+  );
+}
+
 /** Whether game hosts may cast their rooms to these TVs from inside the game. */
 function CastFromGames() {
   const settings = useLoad(api.castSettings);
+  const games = useLoad(api.games);
   const [s, setS] = useState<CastSettings>({ fromGames: false, pin: "" });
   const [saved, setSaved] = useState("");
   const { busy, run } = useAction(settings.reload, settings.setError);
@@ -1062,13 +1110,21 @@ function CastFromGames() {
           <option value="idle">End it and show the idle screen</option>
         </select>
       </label>
+      <label>
+        When a video ends
+        <select value={endsValue(s.videoEnds) || "previous"} onChange={(e) => setS({ ...s, videoEnds: endsOf(e.target.value) })}>
+          <VideoEndsOptions games={games.data ?? []} chosen={endsValue(s.videoEnds)} />
+        </select>
+      </label>
+      <p className="muted small-print">Applies when a movie or video an app started ends or is stopped. TVs running their own app before the video can't be put back on it.</p>
       <div className="buttons">
         <button
           className="primary"
           disabled={busy}
           onClick={() =>
             run(async () => {
-              await api.saveCastSettings(s);
+              // Not the per-TV choices: those are saved from each TV's panel.
+              await api.saveCastSettings({ fromGames: s.fromGames, pin: s.pin, videoLeftOn: s.videoLeftOn ?? "off", videoEnds: s.videoEnds ?? "previous" });
               setSaved("Saved.");
             })
           }

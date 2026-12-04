@@ -59,6 +59,7 @@ app.listen(config.port, () => {
   cloudflare.start();
   (app.locals.tvWatch as { start(): void }).start();
   (app.locals.videoWatch as { start(): void }).start();
+  (app.locals.videoAfter as { start(): void }).start();
   (app.locals.roomCache as { start(): void }).start();
   (app.locals.updates as { start(): void }).start();
   // TV startup choices: only when the machine itself just booted, never on a core restart (deploys).

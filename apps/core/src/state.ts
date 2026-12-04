@@ -143,6 +143,19 @@ export interface CastSettings {
   pin: string;
   /** Box 0.34.0: a video nobody touched for two hours: "off" = the box lets go of the TV (default), "idle" = the idle screen. */
   videoLeftOn?: "off" | "idle";
+  /** Box 0.50.0: where a TV goes when an app's video ends or is stopped. Absent = "previous". */
+  videoEnds?: VideoEnds;
+  /** The same for single TVs (by display id), over the venue's. */
+  videoEndsByTv?: Record<string, VideoEnds>;
+}
+/** "previous": what the box showed before the video; "off": the box lets go; "idle": the idle screen; { app }: its TV page. */
+export type VideoEnds = "previous" | "off" | "idle" | { app: string };
+
+/** A VideoEnds from a request, or undefined when it isn't one. */
+export function videoEndsOf(v: unknown): VideoEnds | undefined {
+  if (v === "previous" || v === "off" || v === "idle") return v;
+  const app = typeof v === "object" && v !== null ? (v as { app?: unknown }).app : undefined;
+  return typeof app === "string" && app.length > 0 && app.length <= 64 ? { app } : undefined;
 }
 export const DEFAULT_CAST: CastSettings = { fromGames: false, pin: "" };
 

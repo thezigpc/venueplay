@@ -58,8 +58,9 @@ import { fetchManifest } from "./manifestSource.js";
 import { RoomCache } from "./roomCache.js";
 import { TvWatch } from "./tvWatch.js";
 import { VideoWatch, type VideoDisplay } from "./videoWatch.js";
+import { VideoAfter, type BrokerContent } from "./videoAfter.js";
 import type { GameRuntime } from "./runtime/types.js";
-import type { AccessSettings, CastSettings, InstalledGame, State, VenueSettings } from "./state.js";
+import { videoEndsOf, type AccessSettings, type CastSettings, type InstalledGame, type State, type VenueSettings, type VideoEnds } from "./state.js";
 import { allHosts, buildContext, buildGatewayConfig, gameHost, gameTarget, liveAnnouncement, upcomingSpecial, venueInfo } from "./venue.js";
 
 export interface AppDeps {
@@ -92,6 +93,8 @@ export interface AppDeps {
     /** After a game update: how long to wait for it to be healthy before dropping the old image (tests shorten it). */
     oldImageWaitMs?: number;
     oldImagePollMs?: number;
+    /** Box 0.50.0: how long after an app's video before the TV is returned (tests; default 8 s). */
+    videoGraceMs?: number;
   };
   fetch?: typeof fetch;
 }
@@ -441,6 +444,39 @@ export function createApp(d: AppDeps) {
     stop: (id) => brokerCall("POST", "/displays/" + encodeURIComponent(id) + "/video/control", { action: "stop" }),
     show: (displayIds, content) => brokerCall("POST", "/show", { displayIds, content }),
     after: async () => (d.state.cast.get().videoLeftOn === "idle" ? await idleContent() : { kind: "off" }),
+    log: d.log,
+  });
+  /** Box 0.50.0: an app's TV page as TV content; a game's needs a new room (see `videoAfter.show`). */
+  const videoEndsPage = (id: string) => {
+    const g = d.games.get(id);
+    const table = g?.enabled ? g.manifest.routes.table : undefined;
+    if (!g || !table) return undefined;
+    if (table.includes("{code}")) return g.manifest.sdk.level >= 3 && g.manifest.commands.includes("create_room") ? { kind: "game" as const, gameId: g.id } : undefined;
+    const ctx = buildContext(d.state.venue.get(), g);
+    return ctx.game.publicUrl ? { kind: "url" as const, url: joinUrl(ctx.game.publicUrl, table), title: ctx.game.displayName } : undefined;
+  };
+  // Box 0.50.0: when an app's video ends or is stopped, the TV goes where the venue chose.
+  const videoAfter = new VideoAfter({
+    content: async (id) => ((await brokerCall("GET", "/displays")) as { id: string; content?: BrokerContent }[]).find((x) => x.id === id)?.content,
+    status: async (id) => (await brokerCall("GET", "/displays/" + encodeURIComponent(id) + "/video")) as { state: string },
+    show: async (displayIds, content) => {
+      const game = content as { kind: string; gameId?: string };
+      if (game.kind !== "game") return brokerCall("POST", "/show", { displayIds, content });
+      return castGame(game.gameId!, { displayIds }, { firstJoinerHosts: true }).catch(async (err: Error) => {
+        d.log.warn("video", "couldn't open a room after the video; idle screen instead", { game: game.gameId, err: err.message });
+        return brokerCall("POST", "/show", { displayIds, content: await idleContent() });
+      });
+    },
+    choice: async (id) => {
+      const s: CastSettings = d.state.cast.get();
+      const want: VideoEnds = s.videoEndsByTv?.[id] ?? s.videoEnds ?? "previous";
+      if (want === "previous") return { kind: "previous" };
+      if (want === "off") return { kind: "show", content: { kind: "off" }, to: "off" };
+      const page = want === "idle" ? undefined : videoEndsPage(want.app);
+      if (page && want !== "idle") return { kind: "show", content: page, to: `app:${want.app}` };
+      return { kind: "show", content: await idleContent(), to: "idle" };
+    },
+    graceMs: d.config.videoGraceMs,
     log: d.log,
   });
 
@@ -846,8 +882,13 @@ export function createApp(d: AppDeps) {
       const game = videoAuth(req);
       const { displayId, url, mime, title, poster, startAt, tracks } = (req.body ?? {}) as Record<string, unknown>;
       const id = tvId(displayId);
+      // Box 0.50.0: what the TV shows now, for after the video.
+      await videoAfter.started(id);
       const r = (await videoBroker(id, "POST", "", { url, mime, title, poster, startAt, tracks, provider: game.id })) as { ok?: boolean; reason?: string; message?: string };
-      if (r.ok) videoWatch.started(id);
+      if (r.ok) {
+        videoWatch.started(id);
+        videoAfter.playing(id);
+      } else videoAfter.failed(id);
       // The broker's message has its links redacted already: it says why a TV refused.
       d.log.info("video", "play", { game: game.id, display: id, title: typeof title === "string" ? title.slice(0, 80) : undefined, ok: r.ok, reason: r.reason, ...(r.ok ? {} : { message: typeof r.message === "string" ? r.message.replace(/[a-z][a-z0-9+.-]*:\/\/\S+/gi, "<link>").slice(0, 200) : undefined }) });
       res.json(r);
@@ -862,6 +903,7 @@ export function createApp(d: AppDeps) {
       // Box 0.29.0: audio / subtitle switch a track (subtitle null: off).
       const body = typeof seek === "number" ? { seek } : typeof audio === "string" ? { audio } : subtitle !== undefined ? { subtitle } : { action };
       const r = (await videoBroker(id, "POST", "/control", body)) as { ok?: boolean };
+      if (r.ok && "action" in body && body.action === "stop") videoAfter.stopped(id);
       d.log.info("video", "control", { game: game.id, display: id, action: typeof seek === "number" ? "seek" : typeof audio === "string" ? "audio" : subtitle !== undefined ? "subtitle" : action, ok: r.ok });
       res.json(r);
     }),
@@ -1993,9 +2035,28 @@ export function createApp(d: AppDeps) {
     "/api/cast-settings",
     h(async (req, res) => {
       const b = (req.body ?? {}) as Partial<CastSettings>;
-      const next: CastSettings = { ...d.state.cast.get(), ...pick(b, ["fromGames", "pin", "videoLeftOn"]) };
+      const next: CastSettings = { ...d.state.cast.get(), ...pick(b, ["fromGames", "pin", "videoLeftOn", "videoEnds", "videoEndsByTv"]) };
       next.fromGames = Boolean(next.fromGames);
       if (next.videoLeftOn !== "idle") delete next.videoLeftOn;
+      // Box 0.50.0: where a TV goes after an app's video.
+      const WANT = 'videoEnds: "previous", "off", "idle" or { app }';
+      if (next.videoEnds !== undefined) {
+        const v = videoEndsOf(next.videoEnds);
+        if (!v) throw new HttpError(400, WANT);
+        if (v === "previous") delete next.videoEnds;
+        else next.videoEnds = v;
+      }
+      if (next.videoEndsByTv !== undefined) {
+        const m = next.videoEndsByTv as unknown;
+        if (typeof m !== "object" || m === null || Array.isArray(m) || Object.keys(m).length > 100) throw new HttpError(400, "videoEndsByTv: { display id: choice }, 100 TVs at most");
+        const out: [string, VideoEnds][] = Object.entries(m).map(([id, raw]) => {
+          const v = videoEndsOf(raw);
+          if (!id || id.length > 200 || !v) throw new HttpError(400, `videoEndsByTv: ${WANT} per display id`);
+          return [id, v];
+        });
+        if (out.length) next.videoEndsByTv = Object.fromEntries(out);
+        else delete next.videoEndsByTv;
+      }
       next.pin = String(next.pin ?? "").trim();
       if (next.pin && !/^\d{4,8}$/.test(next.pin)) throw new HttpError(400, "TV PIN must be 4-8 digits (or empty for none)");
       await d.state.cast.set(next);
@@ -3080,6 +3141,7 @@ export function createApp(d: AppDeps) {
 
   app.locals.tvWatch = tvWatch;
   app.locals.videoWatch = videoWatch;
+  app.locals.videoAfter = videoAfter;
   app.locals.roomCache = roomCache;
   return app;
 }
