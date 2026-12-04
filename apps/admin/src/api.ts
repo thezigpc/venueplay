@@ -207,6 +207,7 @@ export type SceneStep =
   | { do: "captions"; tvs: string[]; on: boolean }
   | { do: "switch"; what: "mic" | "captions"; on: boolean }
   | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number }
+  | { do: "appAction"; gameId: string; command: string; tvs: string[]; args: Record<string, number | boolean | string>; label?: string }
   | { do: "off"; tvs: string[] }
   | { do: "endRooms" }
   | { do: "announce"; text: string; minutes?: number }

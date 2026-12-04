@@ -1116,6 +1116,41 @@ test("box 0.50.0: after an app's video the TV goes where the venue chose", async
   }
 });
 
+test("box 0.50.0: apps' scene steps are checked against the manifest and sent as commands", async () => {
+  const sent: { command: string; args?: Record<string, unknown> }[] = [];
+  const b = await boot((url, init) => {
+    if (url !== "http://movies/__bargames/command") return undefined;
+    const body = JSON.parse(String(init!.body)) as (typeof sent)[number];
+    sent.push(body);
+    return reply(body.args?.displayId === "tv2" ? { ok: false, message: "No vote on that TV." } : { ok: true });
+  });
+  try {
+    const movies = { id: "movies", name: "Movies", kind: "app", version: "0.1.0", image: "ghcr.io/x/movies:0.1.0", port: 3017, sdk: { version: "0.32.0", level: 3 }, routes: { player: "/" }, commands: ["x-vote-open", "x-reset"], events: [], sceneActions: [{ command: "x-vote-open", label: "Open the vote", tv: true, args: [{ id: "minutes", label: "Minutes", type: "number", min: 1, max: 30, default: 5 }] }, { command: "x-reset", label: "Reset" }] };
+    const inst = await b.json("POST", "/api/games/install", { manifest: movies, devTarget: "http://movies" }, b.authed);
+    assert.equal(inst.status, 200, await inst.clone().text());
+    await b.json("PATCH", "/api/games/movies", { enabled: true }, b.authed);
+
+    const save = (step: object) => b.json("PUT", "/api/scenes/vote", { name: "Vote", steps: [{ do: "appAction", gameId: "movies", command: "x-vote-open", tvs: ["tv1", "tv2"], ...step }] }, b.authed);
+    for (const bad of [{ gameId: "gone" }, { command: "x-nope" }, { tvs: [] }, { tvs: ["tv9"] }, { args: { minutes: 31 } }, { command: "x-reset" }]) assert.equal((await save(bad)).status, 400, JSON.stringify(bad));
+    const saved = (await (await save({})).json()) as { steps: unknown[] };
+    assert.deepEqual(saved.steps, [{ do: "appAction", gameId: "movies", command: "x-vote-open", tvs: ["tv1", "tv2"], args: { minutes: 5 }, label: "Open the vote" }]);
+
+    const run = async (id: string) => ((await (await b.json("POST", `/api/scenes/${id}/apply`, {}, b.authed)).json()) as { steps: { step: string; ok: boolean; message?: string }[] }).steps;
+    assert.deepEqual(await run("vote"), [
+      { step: "Open the vote (tv1)", ok: true },
+      { step: "Open the vote (tv2)", ok: false, message: "No vote on that TV." },
+    ]);
+    assert.deepEqual(sent.map((x) => [x.command, x.args]), [["x-vote-open", { minutes: 5, displayId: "tv1" }], ["x-vote-open", { minutes: 5, displayId: "tv2" }]]);
+
+    assert.equal((await b.json("PUT", "/api/scenes/reset", { name: "Reset", steps: [{ do: "appAction", gameId: "movies", command: "x-reset", tvs: [] }] }, b.authed)).status, 200);
+    assert.deepEqual(await run("reset"), [{ step: "Reset", ok: true }]);
+    await b.json("PATCH", "/api/games/movies", { enabled: false }, b.authed);
+    assert.deepEqual(await run("reset"), [{ step: "Reset", ok: false, message: "Movies is turned off" }]);
+  } finally {
+    b.close();
+  }
+});
+
 test("box 0.38.3: a touch-only app view goes on a screen whose Touch is on", async () => {
   const list = [
     { id: "kiosk1", name: "Counter", touch: true },

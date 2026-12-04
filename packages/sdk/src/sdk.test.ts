@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { checkTheme, contrastRatio, DEFAULT_THEME, roomFromTableUrl, tableUrl, themeToCss, validateManifest, wifiQrPayload } from "./index.js";
+import { checkTheme, contrastRatio, DEFAULT_THEME, roomFromTableUrl, tableUrl, themeToCss, cleanSceneArgs, validateManifest, wifiQrPayload } from "./index.js";
 import { createBarGames } from "./server.js";
 
 const base = {
@@ -1499,6 +1499,47 @@ test("SDK 0.24.0: onSiteVia says how the visitor is on site; venueOpen on the se
   assert.equal(bg.onSiteVia(req({})), undefined, "older box");
   const off = createBarGames({ gameId: "g", coreUrl: "", token: "" });
   assert.deepEqual(await off.venueOpen(), { known: false, open: false }, "off a box");
+});
+
+test("SDK 0.32.0: manifest sceneActions and cleanSceneArgs", () => {
+  const base = { id: "movies", name: "Movies", kind: "app", version: "0.1.0", image: "ghcr.io/acme/movies:0.1.0", port: 3000, sdk: { version: "0.32.0", level: 3 }, routes: { player: "/" }, commands: ["x-vote-open"] };
+  const action = {
+    command: "x-vote-open",
+    label: "Open the vote",
+    tv: "one",
+    args: [
+      { id: "minutes", label: "Minutes", type: "number", min: 1, max: 30, default: 5 },
+      { id: "quiet", label: "Quietly", type: "boolean", default: false },
+      { id: "title", label: "Title", type: "text", max: 20 },
+    ],
+  };
+  const ok = validateManifest({ ...base, sceneActions: [action] });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(ok.manifest.sceneActions, [action]);
+  const low = validateManifest({ ...base, sdk: { version: "0.32.0", level: 2 }, sceneActions: [action] });
+  assert.ok(low.ok && low.manifest.sceneActions === undefined && low.warnings.some((w) => w.startsWith("sceneActions")), JSON.stringify(low));
+  const num = { id: "n", label: "N", type: "number", min: 1, max: 3, default: 2 };
+  for (const bad of [
+    { ...action, command: "start" },
+    { ...action, command: "x-other" },
+    { ...action, label: "" },
+    { ...action, label: "x".repeat(61) },
+    { ...action, tv: "two" },
+    { ...action, args: [{ ...num, id: "displayId" }] },
+    { ...action, args: [{ ...num, id: "Nope" }] },
+    { ...action, args: [num, num] },
+    { ...action, args: [{ ...num, default: 4 }] },
+    { ...action, args: [{ id: "t", label: "T", type: "text", max: 201 }] },
+    { ...action, args: [{ id: "t", label: "T", type: "colour" }] },
+    { ...action, args: Array.from({ length: 7 }, (_, i) => ({ ...num, id: `n${i}` })) },
+  ])
+    assert.ok(!validateManifest({ ...base, sceneActions: [bad] }).ok, JSON.stringify(bad));
+  assert.ok(!validateManifest({ ...base, sceneActions: [action, action] }).ok, "the same command twice");
+
+  const a = ok.manifest.sceneActions![0]!;
+  assert.deepEqual(cleanSceneArgs(a, undefined), { minutes: 5, quiet: false, title: "" });
+  assert.deepEqual(cleanSceneArgs(a, { minutes: 30, quiet: true, title: "Tonight", extra: 1 }), { minutes: 30, quiet: true, title: "Tonight" });
+  for (const bad of [{ minutes: 31 }, { minutes: "5" }, { quiet: "yes" }, { title: "x".repeat(21) }, [], "no"]) assert.equal(typeof cleanSceneArgs(a, bad), "string", JSON.stringify(bad));
 });
 
 test("SDK 0.32.0: manifest adminLinks onCast and {tv}", () => {

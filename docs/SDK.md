@@ -120,6 +120,28 @@ after staff put you on a TV, one button per TV, and `{tv}` in the path (only wit
 becomes that TV's id, URL-encoded: `{ "path": "/staff#tv={tv}", "name": "Remote", "onCast": true }`.
 A link with `{tv}` isn't shown anywhere else.
 
+**Scene steps (SDK 0.32.0, box 0.50.0):** staff can add your own steps to their scenes.
+Each is one of your `x-` commands (needs `sdk.level` 3), at most 8:
+
+```json
+"commands": ["x-vote-open"],
+"sceneActions": [{
+  "command": "x-vote-open",
+  "label": "Open the movie vote",
+  "tv": "one",
+  "args": [
+    { "id": "minutes", "label": "Minutes", "type": "number", "min": 1, "max": 30, "default": 5 },
+    { "id": "announce", "label": "Announce it", "type": "boolean", "default": true }
+  ]
+}]
+```
+
+`tv`: leave it out for no TVs, `"one"` for exactly one, `true` for any number (you get one
+command per TV, in order, with `args.displayId`). Args are `number` (`min`, `max`,
+`default`), `boolean` (`default`) or `text` (`max` 1-200, `default?`), at most 6. The box
+checks them when the scene is saved (`cleanSceneArgs`). Answer `ok: false` with a message
+if you can't do it; staff see it in the scene's result.
+
 **Guest hosts (SDK 0.16.0, box 0.19.0):** an app that declares
 `"guests": { "path"?: "/kj", "cohosts"?: true }` can be handed to a guest: staff make a guest
 link in the box admin (Tonight → Guest hosts, or the app's details), and the gateway gives

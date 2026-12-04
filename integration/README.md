@@ -31,6 +31,24 @@ the SDK or the platform, write it under "SDK requests" in your report (step 9).
   after staff put you on a TV, one button per TV; `{tv}` in its path becomes the TV's id:
   `{ "path": "/staff#tv={tv}", "name": "Remote", "onCast": true }`.
 
+- **Scene steps.** Manifest `sceneActions` lets staff put your own `x-` commands in their
+  scenes (`sdk.level` 3). The box sends the command with the args staff set, once per TV
+  with `args.displayId` when the action takes TVs:
+
+  ```json
+  "commands": ["x-vote-open"],
+  "sceneActions": [{ "command": "x-vote-open", "label": "Open the movie vote", "tv": "one",
+    "args": [{ "id": "minutes", "label": "Minutes", "type": "number", "min": 1, "max": 30, "default": 5 },
+             { "id": "announce", "label": "Announce it", "type": "boolean", "default": true }] }]
+  ```
+
+  ```ts
+  bg.onCommand("x-vote-open", async ({ args }) => {
+    openVote(String(args?.displayId), Number(args?.minutes), args?.announce === true);
+    return { ok: true };
+  });
+  ```
+
 ## What's new in SDK 0.31.0 (box 0.49.0: the Captions switch starts the captioning app)
 
 - Manifest `"captions": { "show": true, "switch": true }` (`switch` needs `show`): when staff

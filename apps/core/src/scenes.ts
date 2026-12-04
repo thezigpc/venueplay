@@ -4,6 +4,8 @@
 // applied with one tap or on a schedule. A scheduled session starts a game room on TVs at a
 // time ("Bingo every day at 8 PM"), with an optional countdown before it.
 
+import { cleanSceneArgs, type SceneAction as AppSceneAction } from "@bargames/sdk";
+
 /**
  * Box 0.20.0: after a game step, where its host controls go. "open": the device that
  * applied the scene opens them; "ask": it offers a button first. Scenes run by a schedule,
@@ -41,6 +43,8 @@ export type SceneStep =
   | { do: "stopSound" }
   /** Box 0.43.0: the microphone (a hard mute at the box) or captions box-wide, on or off. */
   | { do: "switch"; what: "mic" | "captions"; on: boolean }
+  /** Box 0.50.0 (SDK 0.32.0): a step an app added (manifest sceneActions), sent as its command. */
+  | { do: "appAction"; gameId: string; command: string; tvs: string[]; args: Record<string, number | boolean | string>; label?: string }
   /** Box 0.44.0: switch a device an integration added (lights, a PA). */
   | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number };
 export type TvStep = Extract<SceneStep, { tvs: string[] }>;
@@ -187,7 +191,16 @@ export function upgradeScene(v: Record<string, unknown>): Record<string, unknown
 /** A saved scene, whatever box wrote it. */
 export const sceneOf = (v: Scene | Record<string, unknown>): Scene => upgradeScene(v as Record<string, unknown>) as unknown as Scene;
 
-export function cleanScene(v: unknown, exists: { game: (id: string) => boolean; display: (id: string) => boolean; caps?: (id: string) => TvCaps | undefined; scene?: (id: string) => boolean }): Scene | string {
+export interface SceneExists {
+  game: (id: string) => boolean;
+  display: (id: string) => boolean;
+  caps?: (id: string) => TvCaps | undefined;
+  scene?: (id: string) => boolean;
+  /** Box 0.50.0: an installed app's scene step (manifest sceneActions). */
+  sceneAction?: (gameId: string, command: string) => AppSceneAction | undefined;
+}
+
+export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
   if (typeof v !== "object" || v === null) return "scene: { id, name, steps, next? }";
   const s = upgradeScene(v as Record<string, unknown>);
   const id = typeof s.id === "string" && ID.test(s.id) ? s.id : undefined;
@@ -205,6 +218,21 @@ export function cleanScene(v: unknown, exists: { game: (id: string) => boolean; 
       waited += seconds;
       if (waited > MAX_TOTAL_WAIT_SECONDS) return `waits: ${MAX_TOTAL_WAIT_SECONDS / 60} minutes in all at most`;
       steps.push({ do: "wait", seconds });
+      continue;
+    }
+    if (a.do === "appAction") {
+      if (typeof a.gameId !== "string" || !exists.game(a.gameId)) return "app step: an installed app";
+      const spec = typeof a.command === "string" ? exists.sceneAction?.(a.gameId, a.command) : undefined;
+      if (!spec) return `${a.gameId} has no scene step "${String(a.command)}"`;
+      const tvs = [...new Set((Array.isArray(a.tvs) ? (a.tvs as unknown[]) : []).filter((t): t is string => typeof t === "string" && t.length > 0))];
+      if (!spec.tv && tvs.length) return `${spec.label}: takes no TVs`;
+      if (spec.tv === "one" && tvs.length !== 1) return `${spec.label}: pick exactly one TV`;
+      if (spec.tv === true && !tvs.length) return `${spec.label}: pick at least one TV`;
+      if (tvs.length > 64) return "a step: 64 TVs at most";
+      for (const t of tvs) if (!exists.display(t)) return `unknown TV ${t}`;
+      const args = cleanSceneArgs(spec, a.args);
+      if (typeof args === "string") return args;
+      steps.push({ do: "appAction", gameId: a.gameId, command: spec.command, tvs, args, label: spec.label });
       continue;
     }
     if (a.do === "device") {

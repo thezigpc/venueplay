@@ -30,6 +30,80 @@ export interface AdminLink {
   onCast?: boolean;
 }
 
+/** SDK 0.32.0: a step staff can add to a scene, sent as one of your own commands. */
+export interface SceneAction {
+  /** One of your "commands", starting with "x-". */
+  command: string;
+  /** 1-60 characters, shown in the scene editor. */
+  label: string;
+  /** true: staff choose TVs, one command per TV with args.displayId; "one": exactly one TV. */
+  tv?: boolean | "one";
+  /** At most 6. */
+  args?: SceneActionArg[];
+}
+export type SceneActionArg =
+  | { id: string; label: string; type: "number"; min: number; max: number; default: number }
+  | { id: string; label: string; type: "boolean"; default: boolean }
+  | { id: string; label: string; type: "text"; max: number; default?: string };
+
+const SCENE_ARG_ID = /^[a-z][A-Za-z0-9]{0,23}$/;
+
+function cleanSceneAction(a: unknown): SceneAction | string {
+  if (!isObj(a) || !isStr(a.command) || !/^x-[a-z0-9-]+$/.test(a.command)) return 'each needs a "command" of your own, "x-…"';
+  const at = a.command;
+  if (!isStr(a.label) || a.label.trim().length > 60) return `${at}: "label", 1-60 characters`;
+  if (a.tv !== undefined && typeof a.tv !== "boolean" && a.tv !== "one") return `${at}: "tv" is true or "one"`;
+  const list = a.args === undefined ? [] : a.args;
+  if (!Array.isArray(list) || list.length > 6) return `${at}: "args", at most 6`;
+  const args: SceneActionArg[] = [];
+  for (const x of list as unknown[]) {
+    if (!isObj(x) || typeof x.id !== "string" || !SCENE_ARG_ID.test(x.id) || x.id === "displayId") return `${at}: arg ids like "seconds" (not "displayId")`;
+    const id = x.id;
+    if (args.some((y) => y.id === id)) return `${at}: arg "${id}" twice`;
+    if (!isStr(x.label) || x.label.trim().length > 60) return `${at}.${id}: "label", 1-60 characters`;
+    const label = x.label.trim();
+    if (x.type === "number") {
+      const { min, max, default: def } = x;
+      if (![min, max, def].every((n) => typeof n === "number" && Number.isFinite(n)) || !((min as number) <= (def as number) && (def as number) <= (max as number))) return `${at}.${id}: numbers "min" <= "default" <= "max"`;
+      args.push({ id, label, type: "number", min: min as number, max: max as number, default: def as number });
+    } else if (x.type === "boolean") {
+      if (typeof x.default !== "boolean") return `${at}.${id}: "default" true or false`;
+      args.push({ id, label, type: "boolean", default: x.default });
+    } else if (x.type === "text") {
+      const max = x.max;
+      if (typeof max !== "number" || !Number.isInteger(max) || max < 1 || max > 200) return `${at}.${id}: "max" 1-200`;
+      if (x.default !== undefined && (typeof x.default !== "string" || x.default.length > max)) return `${at}.${id}: "default", text of at most ${max} characters`;
+      args.push({ id, label, type: "text", max, ...(x.default !== undefined ? { default: x.default as string } : {}) });
+    } else return `${at}.${id}: "type" is "number", "boolean" or "text"`;
+  }
+  return { command: at, label: a.label.trim(), ...(a.tv === true || a.tv === "one" ? { tv: a.tv } : {}), ...(args.length ? { args } : {}) };
+}
+
+/**
+ * SDK 0.32.0: the args for one scene action: defaults filled in, nothing clamped. Answers an
+ * error text for a wrong type or a value out of range. Args the action doesn't list are dropped.
+ */
+export function cleanSceneArgs(action: SceneAction, given: unknown): Record<string, number | boolean | string> | string {
+  if (given !== undefined && given !== null && !isObj(given)) return `${action.label}: args must be an object`;
+  const from = (given ?? {}) as Record<string, unknown>;
+  const out: Record<string, number | boolean | string> = {};
+  for (const a of action.args ?? []) {
+    const v = from[a.id];
+    if (v === undefined) out[a.id] = a.type === "text" ? (a.default ?? "") : a.default;
+    else if (a.type === "number") {
+      if (typeof v !== "number" || !Number.isFinite(v) || v < a.min || v > a.max) return `${a.label}: a number from ${a.min} to ${a.max}`;
+      out[a.id] = v;
+    } else if (a.type === "boolean") {
+      if (typeof v !== "boolean") return `${a.label}: true or false`;
+      out[a.id] = v;
+    } else {
+      if (typeof v !== "string" || v.length > a.max) return `${a.label}: text, at most ${a.max} characters`;
+      out[a.id] = v;
+    }
+  }
+  return out;
+}
+
 /** SDK 0.21.0: a ready-made setup staff can pick when the box starts a room (create_room's args.preset). */
 export interface RoomPreset {
   id: string;
@@ -219,6 +293,8 @@ export interface GameManifest {
   adminLinks?: AdminLink[];
   /** SDK 0.21.0: buttons for your own room commands on the box's Rooms page. */
   actions?: RoomAction[];
+  /** SDK 0.32.0: steps staff can add to a scene, each sent as one of your own commands (at most 8). Needs sdk.level 3. */
+  sceneActions?: SceneAction[];
   /** SDK 0.21.0: setups staff can pick for a new room ("Chaos", "Family night"). Needs create_room. */
   presets?: RoomPreset[];
   /**
@@ -494,6 +570,23 @@ export function validateManifest(input: unknown): ManifestResult {
       actions = (list as RoomAction[]).map((a) => ({ command: a.command, label: a.label.trim(), ...(a.confirm ? { confirm: a.confirm.trim() } : {}), ...(a.danger ? { danger: true } : {}) }));
     }
   }
+  let sceneActions: SceneAction[] | undefined;
+  if (m.sceneActions !== undefined) {
+    if (!Array.isArray(m.sceneActions) || m.sceneActions.length > 8) errors.push('sceneActions: a list of at most 8 { "command": "x-…", "label", "tv"?, "args"? }');
+    else if (level < 3) warnings.push("sceneActions: needs sdk.level 3; ignored");
+    else {
+      const declared = strArray(commands) ? commands : [];
+      const out: SceneAction[] = [];
+      for (const raw of m.sceneActions as unknown[]) {
+        const a = cleanSceneAction(raw);
+        if (typeof a === "string") errors.push(`sceneActions: ${a}`);
+        else if (!declared.includes(a.command)) errors.push(`sceneActions: "${a.command}" isn't in commands`);
+        else if (out.some((x) => x.command === a.command)) errors.push(`sceneActions: "${a.command}" twice`);
+        else out.push(a);
+      }
+      sceneActions = out;
+    }
+  }
   let presets: RoomPreset[] | undefined;
   if (m.presets !== undefined) {
     const list = Array.isArray(m.presets) ? (m.presets as unknown[]) : undefined;
@@ -587,6 +680,7 @@ export function validateManifest(input: unknown): ManifestResult {
     ...(views ? { views } : {}),
     ...(adminLinks ? { adminLinks } : {}),
     ...(actions?.length ? { actions } : {}),
+    ...(sceneActions?.length ? { sceneActions } : {}),
     ...(presets?.length ? { presets } : {}),
     ...(results ? { results } : {}),
     ...(members ? { members } : {}),

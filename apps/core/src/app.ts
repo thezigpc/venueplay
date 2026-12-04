@@ -1323,6 +1323,8 @@ export function createApp(d: AppDeps) {
     return steps;
   };
   app.locals.pendingSequences = () => [...pendingNext.entries()].map(([from, p]) => ({ from, sceneId: p.sceneId, at: p.at }));
+  /** What a running (or failed) step is called. */
+  const stepName = (a: SceneStep) => (a.do === "appAction" ? (a.label ?? a.command) : isTvStep(a) ? `${a.tvs.join(", ")}: ${a.do}` : a.do);
   /**
    * Box 0.26.0: a scene's steps, top to bottom. A TV step runs on all its TVs at once; a
    * game step on several TVs is one room shown on all of them.
@@ -1345,7 +1347,7 @@ export function createApp(d: AppDeps) {
         steps.push({ step: `waited ${a.seconds} s`, ok: true });
         continue;
       }
-      run.current = isTvStep(a) ? `${a.tvs.join(", ")}: ${a.do}` : a.do;
+      run.current = stepName(a);
       try {
         if (a.do === "endRooms") {
           for (const g of d.games.list().filter((x) => x.enabled && x.manifest.sdk.level >= 3 && x.manifest.commands.includes("end"))) {
@@ -1387,6 +1389,19 @@ export function createApp(d: AppDeps) {
             const url = r.hostUrl ?? (game && ctx?.game.publicUrl && isApp(game.manifest) && game.manifest.routes.host ? joinUrl(ctx.game.publicUrl, game.manifest.routes.host) : undefined);
             if (url && ctx) run.host = { gameId: a.gameId, name: ctx.game.displayName, ...(r.roomCode ? { code: r.roomCode } : {}), url, mode: a.host };
             else steps.push({ step: `${a.gameId}: host controls`, ok: false, message: "this game has no host page to open" });
+          }
+        } else if (a.do === "appAction") {
+          // Box 0.50.0: a step an app added: its command, once per TV (or once without TVs).
+          const label = a.label ?? a.command;
+          const game = d.games.get(a.gameId);
+          for (const tv of a.tvs.length ? a.tvs : [undefined]) {
+            const step = tv ? `${label} (${tv})` : label;
+            if (!game?.enabled) {
+              steps.push({ step, ok: false, message: `${game ? buildContext(d.state.venue.get(), game).game.displayName : a.gameId} is ${game ? "turned off" : "not installed"}` });
+              continue;
+            }
+            const r = await gameCommand(game, { command: a.command, args: { ...a.args, ...(tv ? { displayId: tv } : {}) } }).catch((err: Error) => ({ result: { ok: false, message: err.message } }));
+            steps.push({ step, ok: r.result.ok, message: r.result.message });
           }
         } else if (a.do === "device") {
           // Box 0.44.0: a device an integration added.
@@ -1447,7 +1462,7 @@ export function createApp(d: AppDeps) {
           steps.push(...results);
         }
       } catch (err) {
-        steps.push({ step: isTvStep(a) ? `${a.tvs.join(", ")}: ${a.do}` : a.do, ok: false, message: (err as Error).message });
+        steps.push({ step: stepName(a), ok: false, message: (err as Error).message });
       }
     }
     return steps;
@@ -1462,7 +1477,7 @@ export function createApp(d: AppDeps) {
     h(async (req, res) => {
       const tvs = ((await brokerCall("GET", "/displays").catch(() => [])) as { id: string; capabilities?: TvCaps }[]) ?? [];
       const byId = new Map(tvs.map((t) => [t.id, t]));
-      const scene = cleanScene({ ...(req.body ?? {}), id: req.params.id }, { game: (id) => Boolean(d.games.get(id)), display: (id) => byId.has(id), caps: (id) => byId.get(id)?.capabilities, scene: (id) => d.state.scenes.get().scenes.some((x) => x.id === id) });
+      const scene = cleanScene({ ...(req.body ?? {}), id: req.params.id }, { game: (id) => Boolean(d.games.get(id)), display: (id) => byId.has(id), caps: (id) => byId.get(id)?.capabilities, scene: (id) => d.state.scenes.get().scenes.some((x) => x.id === id), sceneAction: (gameId, command) => d.games.get(gameId)?.manifest.sceneActions?.find((x) => x.command === command) });
       if (typeof scene === "string") throw new HttpError(400, scene);
       await d.state.scenes.update((s) => {
         s.scenes = [...s.scenes.filter((x) => x.id !== scene.id), scene];

@@ -1,12 +1,13 @@
 // Scenes ("Game night", "Closing time") and scheduled sessions (SDK 0.9.0 box features).
 // Box 0.26.0: a scene is a list of steps; a TV step acts on several TVs at once.
 
-import { isApp, levelLabel, type IntegrationDevice } from "@bargames/sdk";
+import { cleanSceneArgs, isApp, levelLabel, type IntegrationDevice, type SceneAction } from "@bargames/sdk";
 import { useEffect, useState } from "react";
 import { api, type Closing, type DeviceGroup, type Display, type Game, type HostMode, type Scene, type SceneRun, type SceneStep, type Schedule } from "../api";
 import { go } from "../nav";
 import { inputLabel } from "./Displays";
 import { useLoad } from "../useLoad";
+import { SwitchRow } from "../Switch";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "scene";
@@ -20,6 +21,10 @@ const tvName = (displays: Display[], id: string) => {
 };
 const duration = (s: number) => (s < 60 ? `${s} s` : s % 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s / 60} min`);
 const WAITS = [1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 300, 600];
+
+type AppStep = Extract<SceneStep, { do: "appAction" }>;
+/** SDK 0.32.0: what an app says one of its scene steps takes. */
+const actionOf = (games: Game[], step: AppStep): SceneAction | undefined => games.find((g) => g.id === step.gameId)?.manifest.sceneActions?.find((a) => a.command === step.command);
 
 /** Which TVs can take a step (power needs the TV's remote, an input needs that input…). */
 function canTake(d: Display, step: SceneStep): boolean {
@@ -38,6 +43,8 @@ export function describeStep(step: SceneStep, displays: Display[], games: Game[]
   switch (step.do) {
     case "wait":
       return `Wait ${duration(step.seconds)}`;
+    case "appAction":
+      return `${gameName(step.gameId)}: ${actionOf(games, step)?.label ?? step.label ?? step.command}${step.tvs.length ? `: ${on}` : ""}`;
     case "power":
       return `Turn ${step.on ? "on" : "off"}: ${on}`;
     case "input":
@@ -107,7 +114,13 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "stopSound", label: "Stop all sound" },
 ];
 
-function newStep(kind: string, displays: Display[], castable: Game[], devices: DeviceGroup[] = []): SceneStep {
+function newStep(kind: string, displays: Display[], castable: Game[], devices: DeviceGroup[] = [], games: Game[] = []): SceneStep {
+  if (kind.startsWith("app-action:")) {
+    const [, gameId, command] = kind.split(":");
+    const spec = games.find((g) => g.id === gameId)?.manifest.sceneActions?.find((a) => a.command === command);
+    const args = spec ? cleanSceneArgs(spec, {}) : {};
+    return { do: "appAction", gameId, command, tvs: [], args: typeof args === "string" ? {} : args, ...(spec ? { label: spec.label } : {}) };
+  }
   const inputs = displays.flatMap((d) => d.capabilities?.inputs ?? []);
   switch (kind) {
     case "power-on":
@@ -149,7 +162,14 @@ function newStep(kind: string, displays: Display[], castable: Game[], devices: D
 }
 
 /** What's missing before a step can be saved ("" when it's fine). */
-function stepProblem(step: SceneStep): string {
+function stepProblem(step: SceneStep, games: Game[]): string {
+  if (step.do === "appAction") {
+    const spec = actionOf(games, step);
+    if (!spec) return "That app no longer offers this step.";
+    if (spec.tv && !step.tvs.length) return spec.tv === "one" ? "Pick a TV." : "Pick at least one TV.";
+    const args = cleanSceneArgs(spec, step.args);
+    return typeof args === "string" ? args : "";
+  }
   if (isTvStep(step) && !step.tvs.length) return "Pick at least one TV.";
   if (step.do === "game" && !step.gameId) return "Pick a game or app.";
   if (step.do === "app" && !step.appId) return "Pick an app.";
@@ -345,7 +365,7 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
     [next[i], next[j]] = [next[j], next[i]];
     setSteps(next);
   };
-  const problems = steps.map(stepProblem);
+  const problems = steps.map((s) => stepProblem(s, games));
   const id = isNew ? (() => {
     const base = slug(name);
     let out = base;
@@ -390,7 +410,9 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
                 </button>
               </span>
             </div>
-            {step.do === "device" ? (
+            {step.do === "appAction" ? (
+              <AppStepFields step={step} spec={actionOf(games, step)} onChange={(s) => change(i, s)} displays={displays} />
+            ) : step.do === "device" ? (
               <DeviceStepFields step={step} onChange={(s) => change(i, s)} choices={deviceChoices} />
             ) : (
               <StepFields step={step} onChange={(s) => change(i, s)} displays={displays} castable={castable} apps={apps} games={games} />
@@ -402,7 +424,7 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
       {!steps.length && <p className="muted">No steps yet. Add the first one below.</p>}
       <label>
         Add a step
-        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable, devices.data?.groups)])}>
+        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable, devices.data?.groups, games)])}>
           <option value="">Pick what happens next…</option>
           {/* Box 0.42.3: captions steps only when a captioning app is installed. */}
           {ADD.filter(
@@ -415,6 +437,16 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
               {a.label}
             </option>
           ))}
+          {/* SDK 0.32.0: the steps apps add. */}
+          {games
+            .filter((g) => g.enabled)
+            .flatMap((g) =>
+              (g.manifest.sceneActions ?? []).map((a) => (
+                <option key={`${g.id}:${a.command}`} value={`app-action:${g.id}:${a.command}`}>
+                  {g.context.game.displayName}: {a.label}
+                </option>
+              )),
+            )}
         </select>
       </label>
       <label>
@@ -847,6 +879,47 @@ export function SchedulesCard({ games, displays }: { games: Game[]; displays: Di
         </div>
       )}
     </section>
+  );
+}
+
+/** SDK 0.32.0: an app's own step: its TVs (if it takes them) and its args. */
+function AppStepFields({ step, spec, onChange, displays }: { step: AppStep; spec?: SceneAction; onChange: (s: SceneStep) => void; displays: Display[] }) {
+  if (!spec) return null;
+  const one = spec.tv === "one";
+  const set = (id: string, v: number | boolean | string) => onChange({ ...step, args: { ...step.args, [id]: v } });
+  const toggle = (id: string, on: boolean) => onChange({ ...step, tvs: one ? (on ? [id] : []) : on ? [...step.tvs.filter((t) => t !== id), id] : step.tvs.filter((t) => t !== id) });
+  return (
+    <>
+      {(spec.args ?? []).map((a) => {
+        const v = step.args[a.id] ?? (a.type === "text" ? (a.default ?? "") : a.default);
+        if (a.type === "boolean") return <SwitchRow key={a.id} label={a.label} checked={v === true} onChange={(on) => set(a.id, on)} />;
+        return (
+          <label key={a.id} className="inline">
+            {a.label}
+            {a.type === "number" ? (
+              <input type="number" min={a.min} max={a.max} value={Number.isNaN(v) ? "" : String(v)} onChange={(e) => set(a.id, e.target.value === "" ? NaN : Number(e.target.value))} />
+            ) : (
+              <input value={String(v)} maxLength={a.max} onChange={(e) => set(a.id, e.target.value)} />
+            )}
+          </label>
+        );
+      })}
+      {spec.tv && (
+        <div className="tv-chips" role="group" aria-label="TVs">
+          {displays.map((d) => (
+            <label key={d.id} className={`tv-chip${step.tvs.includes(d.id) ? " on" : ""}`}>
+              <input type="checkbox" checked={step.tvs.includes(d.id)} onChange={(e) => toggle(d.id, e.target.checked)} />
+              {d.label || d.name}
+            </label>
+          ))}
+          {!one && displays.length > 1 && (
+            <button type="button" className="ghost small" onClick={() => onChange({ ...step, tvs: step.tvs.length === displays.length ? [] : displays.map((d) => d.id) })}>
+              {step.tvs.length === displays.length ? "None" : "All"}
+            </button>
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
