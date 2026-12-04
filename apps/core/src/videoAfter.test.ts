@@ -141,3 +141,31 @@ test("videoafter: a video still being handed over isn't judged", async () => {
   await wait();
   assert.deepEqual(shown, [PAGE]);
 });
+
+test("videoafter: a staff pick marks the TV as the app's first; keep remembers the page, also for a second pick during a film", async () => {
+  const { after, tvs, shown, play } = setup();
+  const APP: BrokerContent = { kind: "external", app: "movies", provider: "movies" };
+  await after.keep("tv1");
+  tvs.set("tv1", APP);
+  assert.equal(after.tracking("tv1"), false);
+  await play();
+  assert.equal(after.tracking("tv1"), true);
+  // A second pick while the film plays: the sweep must not lose the page from before the first.
+  await after.keep("tv1");
+  tvs.set("tv1", APP);
+  await after.sweep();
+  await play();
+  after.stopped("tv1");
+  await wait();
+  assert.deepEqual(shown, [PAGE]);
+  assert.equal(after.tracking("tv1"), false);
+});
+
+test("videoafter: without keep, a TV marked as an app's before the play is let go", async () => {
+  const { after, tvs, shown, play } = setup();
+  tvs.set("tv1", { kind: "external", app: "movies", provider: "movies" });
+  await play();
+  after.stopped("tv1");
+  await wait();
+  assert.deepEqual(shown, [{ kind: "off" }]);
+});

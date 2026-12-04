@@ -946,6 +946,8 @@ export function createApp(d: AppDeps) {
       // Stop the box's own cast to that TV first: an AirPlay mirror (the idle screen) would
       // reconnect over the app while it opens. Put the idle screen back if the play fails.
       const onTv = typeof displayId === "string" && displayId ? displayId : undefined;
+      // Box 0.50.0: so "back to what was showing" still knows what that was.
+      if (onTv && game.manifest.video?.play) await videoAfter.keep(onTv);
       if (onTv) await brokerCall("POST", "/displays/" + encodeURIComponent(onTv) + "/external", { app: game.manifest.media!.launch[0] ?? game.id, provider: game.id }).catch(() => undefined);
       const backToIdle = async () => {
         if (onTv) await brokerCall("POST", "/show", { displayIds: [onTv], content: await idleContent() }).catch(() => undefined);
@@ -994,7 +996,8 @@ export function createApp(d: AppDeps) {
       if (typeof displayId !== "string" || !displayId) throw new HttpError(400, "displayId required");
       const r = await gameCommand(game, { command: "media_stop", args: { displayId } });
       const target = roomCache.mediaTargets(game.id).find((t) => t.displayId === displayId);
-      if (r.result.ok && target?.state !== "local") {
+      // Box 0.50.0: a video the app handed the TV goes where the venue chose (videoAfter), not always to idle.
+      if (r.result.ok && target?.state !== "local" && !videoAfter.tracking(displayId)) {
         await brokerCall("POST", "/show", { displayIds: [displayId], content: await idleContent() }).catch(() => undefined);
       }
       void roomCache.refresh(game.id).catch(() => undefined);

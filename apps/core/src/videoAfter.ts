@@ -45,12 +45,16 @@ interface Tv {
   gen: number;
 }
 
+/** How long what `keep` saw waits for the app's play (an Apple TV can take most of a minute). */
+const KEPT_MS = 3 * 60_000;
 const isVideo = (c: BrokerContent | undefined) => c?.kind === "external" && c.app === "video";
 /** Only what the box itself put there can be put back. */
 const restorable = (c: BrokerContent | undefined) => (c?.kind === "url" || c?.kind === "idle" ? c : undefined);
 
 export class VideoAfter {
   private readonly tvs = new Map<string, Tv>();
+  /** What `keep` saw on a TV staff are handing to a media app, until its play arrives. */
+  private readonly kept = new Map<string, { before?: BrokerContent; at: number }>();
   private sweeper?: NodeJS.Timeout;
   private sweeping = false;
 
@@ -84,7 +88,29 @@ export class VideoAfter {
     }
     tv.hadVideo = isVideo(now);
     // A second film keeps what was there before the first one.
-    if (!tv.hadVideo) tv.before = restorable(now);
+    if (tv.hadVideo) return;
+    // Staff's pick marked the TV as the app's before the app asked to play: use what `keep` saw.
+    const kept = this.kept.get(displayId);
+    this.kept.delete(displayId);
+    if (now?.kind === "external" && kept && Date.now() - kept.at < KEPT_MS) tv.before = kept.before;
+    else tv.before = restorable(now);
+  }
+
+  /**
+   * Staff picked something for a media app to play on this TV, and the box is about to mark
+   * the TV as that app's (so its own cast lets go): remember what it shows now, for the play
+   * that follows. During a film, that is what was on before the film.
+   */
+  async keep(displayId: string): Promise<void> {
+    const known = this.tvs.get(displayId);
+    if (known) return void this.kept.set(displayId, { before: known.before, at: Date.now() });
+    const now = await this.d.content(displayId).catch(() => undefined);
+    if (now && !isVideo(now) && now.kind !== "external") this.kept.set(displayId, { before: restorable(now), at: Date.now() });
+  }
+
+  /** Is this TV's return being looked after here (a video an app handed it, not yet returned)? */
+  tracking(displayId: string): boolean {
+    return this.tvs.has(displayId);
   }
 
   /** The broker took the video. */
