@@ -209,8 +209,12 @@ export type SceneStep =
   | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number }
   | { do: "appAction"; gameId: string; command: string; tvs: string[]; args: Record<string, number | boolean | string>; label?: string }
   | { do: "off"; tvs: string[] }
-  | { do: "endRooms" }
-  | { do: "announce"; text: string; minutes?: number }
+  | { do: "endRooms"; gameId?: string }
+  | { do: "announce"; text: string; minutes?: number; show?: "phones" | "tvs"; tvs?: string[] }
+  | { do: "keys"; tvs: string[]; keys: string[]; gapMs?: number }
+  | { do: "tvVolume"; tvs: string[]; change: "up" | "down" | "mute"; steps?: number }
+  | { do: "speakerVolume"; output: string; name?: string; volume: number }
+  | { do: "scene"; sceneId: string; name?: string }
   | { do: "clearAnnouncement" }
   | { do: "countdown"; label: string; minutes: number }
   | { do: "clearCountdown" }

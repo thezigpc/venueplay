@@ -3,6 +3,7 @@ import { api, type AnnouncementPreset, type StatusItem } from "../api";
 import { go, useRoute } from "../nav";
 import { useAction, useLoad } from "../useLoad";
 import { CastFlow } from "./CastFlow";
+import { ChooseTvs } from "./ChooseTvs";
 import { GuestHostsCard } from "./GuestHosts";
 import { readPreviews, TvTile } from "./Displays";
 import { PlansCard } from "./MediaControls";
@@ -258,7 +259,6 @@ export function AnnouncementCard() {
   const [position, setPosition] = useState<"top" | "bottom">("top");
   // Box 0.46.0: [] = every TV.
   const [tvs, setTvs] = useState<string[]>([]);
-  const [picking, setPicking] = useState(false);
   const a = current.data;
   const WHERE = { everywhere: "Phones and TVs", phones: "Phones only", tvs: "TVs only" } as const;
   const list = (displays.data ?? []).filter((d) => !d.ignored);
@@ -267,11 +267,6 @@ export function AnnouncementCard() {
     return d ? d.label || d.name : "a TV that's gone";
   };
   const chosen = tvs.filter((id) => list.some((d) => d.id === id));
-  const groups = [...new Set(list.map((d) => d.group).filter((g): g is string => Boolean(g)))].sort();
-  const toggle = (ids: string[]) => {
-    const all = ids.every((id) => chosen.includes(id));
-    setTvs(all ? chosen.filter((id) => !ids.includes(id)) : [...new Set([...chosen, ...ids])]);
-  };
   const where = (s: "everywhere" | "phones" | "tvs" | undefined) => (s !== "phones" && chosen.length ? { tvs: chosen } : {});
   return (
     <section className="card">
@@ -302,38 +297,9 @@ export function AnnouncementCard() {
       )}
       <PresetButtons busy={busy} post={(p) => void run(() => api.announce(p.text, p.minutes, { show: p.show, position: p.position, ...where(p.show) }))} />
       {show !== "phones" && list.length > 1 && (
-        <div className="stack-gap announce-tvs">
-          <div className="announce-tvs-head">
-            <span className="list-label">Which TVs{chosen.length ? ` · ${chosen.length} chosen` : " · all of them"}</span>
-            {chosen.length === 0 && (
-              <button type="button" className="ghost small" aria-expanded={picking} onClick={() => setPicking(!picking)}>
-                {picking ? "Hide" : "Choose TVs"}
-              </button>
-            )}
-          </div>
-          {(picking || chosen.length > 0) && (
-            <div className="chips" role="group" aria-label="Which TVs">
-              <button type="button" className={`chip${chosen.length ? "" : " on"}`} aria-pressed={!chosen.length} onClick={() => setTvs([])}>
-                All TVs
-              </button>
-              {groups.map((g) => {
-                const ids = list.filter((d) => d.group === g).map((d) => d.id);
-                const on = ids.every((id) => chosen.includes(id));
-                return (
-                  <button key={`g:${g}`} type="button" className={`chip${on ? " on" : ""}`} aria-pressed={on} onClick={() => toggle(ids)}>
-                    {g} · all
-                  </button>
-                );
-              })}
-              {list.map((d) => (
-                <button key={d.id} type="button" className={`chip${chosen.includes(d.id) ? " on" : ""}`} aria-pressed={chosen.includes(d.id)} onClick={() => toggle([d.id])}>
-                  {d.label || d.name}
-                </button>
-              ))}
-            </div>
-          )}
+        <ChooseTvs list={list} chosen={chosen} onChange={setTvs}>
           {chosen.length > 0 && <small className="muted">The quick ones above go to these TVs too. A chosen TV that shares a stream with others gets its own, so its picture restarts once.</small>}
-        </div>
+        </ChooseTvs>
       )}
       <form
         onSubmit={(e) => {

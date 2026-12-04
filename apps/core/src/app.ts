@@ -5,7 +5,7 @@ import { HostSampler } from "./systemStats.js";
 import { createBackup, packBackup, resumePendingRestore, unpackBackup, writeCoreFiles } from "./backup.js";
 import { cleanMatchStart, Matches } from "./matches.js";
 import { activeGuests, cleanGuestRequest, closingTonight, DEFAULT_GUEST_HOURS, guestActive, MAX_COHOSTS, pruneGuests, type GuestLink } from "./guests.js";
-import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeScene, dueNow, isTvStep, sceneRunsLong, WAKE_RETRY_MS, WAKE_TRIES, type HostMode, type Scene, type SceneStep, type Schedule, type TvCaps } from "./scenes.js";
+import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeScene, dueNow, isTvStep, sceneRunsLong, MAX_SCENE_DEPTH, VOLUME_KEYS, WAKE_RETRY_MS, WAKE_TRIES, type HostMode, type Scene, type SceneStep, type Schedule, type TvCaps } from "./scenes.js";
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
 import { Members } from "./members.js";
@@ -1329,18 +1329,24 @@ export function createApp(d: AppDeps) {
    * Box 0.26.0: a scene's steps, top to bottom. A TV step runs on all its TVs at once; a
    * game step on several TVs is one room shown on all of them.
    */
-  const runSceneSteps = async (scene: Scene, run: SceneRun) => {
-    const steps = run.steps;
+  const runSceneSteps = async (
+    scene: Scene,
+    run: SceneRun,
+    // Box 0.50.0: inside a "run another scene" step: how deep, and what its lines start with.
+    depth = 0,
+    prefix = "",
+    /** TVs this run just switched on: their next step retries while they wake up. */
+    waking = new Set<string>(),
+  ): Promise<SceneRun["steps"]> => {
+    const steps = { push: (...lines: SceneRun["steps"]) => void run.steps.push(...(prefix ? lines.map((l) => ({ ...l, step: prefix + l.step })) : lines)) };
     const idle = scene.steps.some((a) => a.do === "idle") ? await idleContent() : undefined;
-    /** TVs this scene just switched on: their next step retries while they wake up. */
-    const waking = new Set<string>();
     const endReason = scene.steps.find((a): a is Extract<SceneStep, { do: "announce" }> => a.do === "announce")?.text ?? "The venue closed this room.";
     for (const a of scene.steps) {
       if (run.cancelled) {
-        steps.push({ step: "cancelled: the rest was skipped", ok: false });
+        if (!depth) steps.push({ step: "cancelled: the rest was skipped", ok: false });
         break;
       }
-      run.done++;
+      if (!depth) run.done++;
       if (a.do === "wait") {
         run.current = `waiting ${a.seconds} s`;
         await pause(run, a.seconds);
@@ -1350,7 +1356,7 @@ export function createApp(d: AppDeps) {
       run.current = stepName(a);
       try {
         if (a.do === "endRooms") {
-          for (const g of d.games.list().filter((x) => x.enabled && x.manifest.sdk.level >= 3 && x.manifest.commands.includes("end"))) {
+          for (const g of d.games.list().filter((x) => x.enabled && x.manifest.sdk.level >= 3 && x.manifest.commands.includes("end") && (!a.gameId || x.id === a.gameId))) {
             const st = await gameStatusOf(g).catch(() => undefined);
             for (const room of st?.rooms ?? []) {
               const r = await gameCommand(g, { command: "end", roomCode: room.code, args: { reason: endReason } }).catch((err: Error) => ({ result: { ok: false, message: err.message } }));
@@ -1358,7 +1364,7 @@ export function createApp(d: AppDeps) {
             }
           }
         } else if (a.do === "announce") {
-          await postAnnouncement(a.text, a.minutes);
+          await postAnnouncement(a.text, a.minutes, a.show, undefined, a.tvs);
           steps.push({ step: "announcement", ok: true });
         } else if (a.do === "countdown") {
           await setCountdown(newCountdown({ label: a.label, minutes: a.minutes }));
@@ -1390,6 +1396,38 @@ export function createApp(d: AppDeps) {
             if (url && ctx) run.host = { gameId: a.gameId, name: ctx.game.displayName, ...(r.roomCode ? { code: r.roomCode } : {}), url, mode: a.host };
             else steps.push({ step: `${a.gameId}: host controls`, ok: false, message: "this game has no host page to open" });
           }
+        } else if (a.do === "scene") {
+          const target = d.state.scenes.get().scenes.find((x) => x.id === a.sceneId);
+          const name = target?.name ?? a.name ?? a.sceneId;
+          if (!target) steps.push({ step: `${name}: that scene is gone`, ok: false });
+          else if (depth >= MAX_SCENE_DEPTH) steps.push({ step: `${name}: would loop`, ok: false });
+          else await runSceneSteps(target, run, depth + 1, `${prefix}${name}: `, waking);
+        } else if (a.do === "speakerVolume") {
+          const what = `${a.name ?? a.output}: volume ${a.volume}`;
+          // The broker answers the output; just { ok } when it has no such one.
+          const r = (await brokerCall("PATCH", `/audio/outputs/${encodeURIComponent(a.output)}`, { volume: a.volume })) as { id?: string };
+          steps.push(r.id ? { step: what, ok: true } : { step: what, ok: false, message: "that speaker isn't there now" });
+        } else if (a.do === "keys" || a.do === "tvVolume") {
+          // Per TV all at once; each TV's presses in order. Its first failure ends its sequence.
+          const keys = a.do === "keys" ? a.keys : Array<string>(a.change === "mute" ? 1 : (a.steps ?? 1)).fill(VOLUME_KEYS[a.change]);
+          const gap = a.do === "keys" ? (a.gapMs ?? 600) : 300;
+          const what = a.do === "keys" ? `remote ${a.keys.join(", ")}` : a.change === "mute" ? "mute / unmute" : `volume ${a.change} ×${keys.length}`;
+          const results = await Promise.all(
+            a.tvs.map(async (tvId): Promise<SceneRun["steps"][number]> => {
+              try {
+                for (const [i, key] of keys.entries()) {
+                  if (i) await new Promise((r) => setTimeout(r, gap));
+                  if (run.cancelled) return { step: `${tvId}: ${what}`, ok: false, message: "cancelled" };
+                  const press = () => brokerCall("POST", `/displays/${encodeURIComponent(tvId)}/key`, { key });
+                  await (!i && waking.has(tvId) ? whileWaking(press) : press());
+                }
+                return { step: `${tvId}: ${what}`, ok: true };
+              } catch (err) {
+                return { step: `${tvId}: ${what}`, ok: false, message: (err as Error).message };
+              }
+            }),
+          );
+          steps.push(...results);
         } else if (a.do === "appAction") {
           // Box 0.50.0: a step an app added: its command, once per TV (or once without TVs).
           const label = a.label ?? a.command;
@@ -1465,7 +1503,7 @@ export function createApp(d: AppDeps) {
         steps.push({ step: stepName(a), ok: false, message: (err as Error).message });
       }
     }
-    return steps;
+    return run.steps;
   };
 
   app.get(
@@ -1477,7 +1515,7 @@ export function createApp(d: AppDeps) {
     h(async (req, res) => {
       const tvs = ((await brokerCall("GET", "/displays").catch(() => [])) as { id: string; capabilities?: TvCaps }[]) ?? [];
       const byId = new Map(tvs.map((t) => [t.id, t]));
-      const scene = cleanScene({ ...(req.body ?? {}), id: req.params.id }, { game: (id) => Boolean(d.games.get(id)), display: (id) => byId.has(id), caps: (id) => byId.get(id)?.capabilities, scene: (id) => d.state.scenes.get().scenes.some((x) => x.id === id), sceneAction: (gameId, command) => d.games.get(gameId)?.manifest.sceneActions?.find((x) => x.command === command) });
+      const scene = cleanScene({ ...(req.body ?? {}), id: req.params.id }, { game: (id) => Boolean(d.games.get(id)), display: (id) => byId.has(id), caps: (id) => byId.get(id)?.capabilities, scene: (id) => d.state.scenes.get().scenes.some((x) => x.id === id), sceneById: (id) => d.state.scenes.get().scenes.find((x) => x.id === id), sceneAction: (gameId, command) => d.games.get(gameId)?.manifest.sceneActions?.find((x) => x.command === command) });
       if (typeof scene === "string") throw new HttpError(400, scene);
       await d.state.scenes.update((s) => {
         s.scenes = [...s.scenes.filter((x) => x.id !== scene.id), scene];

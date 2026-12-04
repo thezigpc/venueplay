@@ -3,18 +3,23 @@
 
 import { cleanSceneArgs, isApp, levelLabel, type IntegrationDevice, type SceneAction } from "@bargames/sdk";
 import { useEffect, useState } from "react";
-import { api, type Closing, type DeviceGroup, type Display, type Game, type HostMode, type Scene, type SceneRun, type SceneStep, type Schedule } from "../api";
+import { api, type AudioOutputView, type Closing, type DeviceGroup, type Display, type Game, type HostMode, type Scene, type SceneRun, type SceneStep, type Schedule } from "../api";
 import { go } from "../nav";
 import { inputLabel } from "./Displays";
 import { useLoad } from "../useLoad";
 import { SwitchRow } from "../Switch";
+import { ChooseTvs } from "./ChooseTvs";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "scene";
 
 type TvStep = Extract<SceneStep, { tvs: string[] }>;
-const isTvStep = (s: SceneStep): s is TvStep => "tvs" in s;
-const endsRooms = (s: Scene) => s.steps.some((x) => x.do === "endRooms");
+const isTvStep = (s: SceneStep): s is TvStep => s.do !== "announce" && "tvs" in s;
+/** Does applying this scene end rooms, itself or through a scene it runs? */
+const endsRooms = (s: Scene, all: Scene[], depth = 0): boolean =>
+  s.steps.some((x) => x.do === "endRooms" || (x.do === "scene" && depth < 5 && all.some((y) => y.id === x.sceneId && endsRooms(y, all, depth + 1))));
+const VOLUME = { up: { key: "VolumeUp", label: "Volume up" }, down: { key: "VolumeDown", label: "Volume down" }, mute: { key: "VolumeMute", label: "Mute / unmute" } } as const;
+const KEY_LABELS: Record<string, string> = { Rev: "Rewind", Fwd: "Forward", InstantReplay: "Replay", VolumeUp: "Volume up", VolumeDown: "Volume down", VolumeMute: "Mute", ChannelUp: "Channel up", ChannelDown: "Channel down" };
 const tvName = (displays: Display[], id: string) => {
   const d = displays.find((x) => x.id === id);
   return d ? d.label || d.name : id;
@@ -33,6 +38,8 @@ function canTake(d: Display, step: SceneStep): boolean {
   if (step.do === "input") return Boolean(c?.inputs.includes(step.input));
   if (step.do === "app") return Boolean(c?.apps);
   if (step.do === "channel") return Boolean(c?.tvChannels);
+  if (step.do === "keys") return Boolean(c?.remoteKeys?.length);
+  if (step.do === "tvVolume") return Boolean(c?.remoteKeys?.includes(VOLUME[step.change].key));
   return isTvStep(step);
 }
 
@@ -64,9 +71,17 @@ export function describeStep(step: SceneStep, displays: Display[], games: Game[]
     case "off":
       return `Stop casting: ${on}`;
     case "endRooms":
-      return "End every open room";
+      return step.gameId ? `End ${gameName(step.gameId)}'s rooms` : "End every open room";
     case "announce":
-      return `Announcement: "${step.text}"${step.minutes ? ` for ${step.minutes} min` : ""}`;
+      return `Announcement: "${step.text}"${step.minutes ? ` for ${step.minutes} min` : ""}${step.show === "phones" ? " (phones only)" : step.show === "tvs" ? " (TVs only)" : ""}${step.tvs?.length ? `: ${step.tvs.map((t) => tvName(displays, t)).join(", ")}` : ""}`;
+    case "keys":
+      return `Remote: ${step.keys.map((k) => KEY_LABELS[k] ?? k).join(", ") || "no keys yet"}`;
+    case "tvVolume":
+      return `${VOLUME[step.change].label}${step.change !== "mute" && (step.steps ?? 1) > 1 ? ` ×${step.steps}` : ""}: ${on}`;
+    case "speakerVolume":
+      return `Speaker volume ${step.volume}: ${step.name ?? step.output}`;
+    case "scene":
+      return `Run the scene ${step.name ?? step.sceneId}`;
     case "clearAnnouncement":
       return "Take the announcement down";
     case "countdown":
@@ -105,16 +120,20 @@ const ADD: { kind: string; label: string }[] = [
   { kind: "device", label: "Switch a device (lights, PA… from a plugin)" },
   { kind: "app", label: "Open an app on the TV (Roku, Apple TV)" },
   { kind: "channel", label: "TV channel (antenna)" },
+  { kind: "keys", label: "Remote keys (press buttons on the TVs)" },
+  { kind: "tvVolume", label: "TV volume (up, down, mute)" },
+  { kind: "speakerVolume", label: "Speaker volume (the box's sound)" },
+  { kind: "scene", label: "Run another scene" },
   { kind: "wait", label: "Wait" },
   { kind: "announce", label: "Post an announcement" },
   { kind: "clearAnnouncement", label: "Take the announcement down" },
   { kind: "countdown", label: "Start a countdown" },
   { kind: "clearCountdown", label: "Clear the countdown" },
-  { kind: "endRooms", label: "End every open room" },
+  { kind: "endRooms", label: "End open rooms" },
   { kind: "stopSound", label: "Stop all sound" },
 ];
 
-function newStep(kind: string, displays: Display[], castable: Game[], devices: DeviceGroup[] = [], games: Game[] = []): SceneStep {
+function newStep(kind: string, displays: Display[], castable: Game[], devices: DeviceGroup[] = [], games: Game[] = [], outputs: AudioOutputView[] = [], others: Scene[] = []): SceneStep {
   if (kind.startsWith("app-action:")) {
     const [, gameId, command] = kind.split(":");
     const spec = games.find((g) => g.id === gameId)?.manifest.sceneActions?.find((a) => a.command === command);
@@ -150,6 +169,16 @@ function newStep(kind: string, displays: Display[], castable: Game[], devices: D
       return { do: "app", appId: "", tvs: [] };
     case "channel":
       return { do: "channel", channel: "", tvs: [] };
+    case "keys":
+      return { do: "keys", keys: [], tvs: [] };
+    case "tvVolume":
+      return { do: "tvVolume", change: "up", steps: 1, tvs: [] };
+    case "speakerVolume": {
+      const o = outputs[0];
+      return { do: "speakerVolume", output: o?.id ?? "", ...(o ? { name: o.label || o.name } : {}), volume: o?.volume ?? 50 };
+    }
+    case "scene":
+      return { do: "scene", sceneId: others[0]?.id ?? "", ...(others[0] ? { name: others[0].name } : {}) };
     case "wait":
       return { do: "wait", seconds: 5 };
     case "announce":
@@ -173,6 +202,9 @@ function stepProblem(step: SceneStep, games: Game[]): string {
   if (isTvStep(step) && !step.tvs.length) return "Pick at least one TV.";
   if (step.do === "game" && !step.gameId) return "Pick a game or app.";
   if (step.do === "app" && !step.appId) return "Pick an app.";
+  if (step.do === "keys" && !step.keys.length) return "Add at least one key.";
+  if (step.do === "speakerVolume" && !step.output) return "Pick a speaker.";
+  if (step.do === "scene" && !step.sceneId) return "Pick a scene.";
   if (step.do === "channel" && !/^\d{1,4}(\.\d{1,3})?$/.test(step.channel)) return "A channel number, like 7 or 7.1.";
   if (step.do === "announce" && !step.text.trim()) return "Write the announcement.";
   if (step.do === "countdown" && !step.label.trim()) return "Give the countdown a label.";
@@ -224,7 +256,7 @@ export function ScenesCard({ games, displays: allDisplays, manage = true }: { ga
     }
   };
   const apply = async (s: Scene) => {
-    if (endsRooms(s) && !window.confirm(`${s.name}: this ends every open room. Go ahead?`)) return;
+    if (endsRooms(s, list) && !window.confirm(`${s.name}: this ends open rooms. Go ahead?`)) return;
     setMsg(`Applying ${s.name}…`);
     setHostOffer(undefined);
     try {
@@ -253,7 +285,7 @@ export function ScenesCard({ games, displays: allDisplays, manage = true }: { ga
         <div className="scene-list">
           {list.map((s) => (
             <div key={s.id} className="scene-row">
-              <button className={endsRooms(s) ? "danger" : "primary"} onClick={() => void apply(s)}>
+              <button className={endsRooms(s, list) ? "danger" : "primary"} onClick={() => void apply(s)}>
                 {s.name}
               </button>
               <span className="muted small-print">{sceneSummary(s)}</span>
@@ -347,6 +379,9 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table);
   // Box 0.44.0: devices that integrations added, for "switch a device" steps.
   const devices = useLoad(api.devices);
+  // Box 0.50.0: the box's sound outputs, for speaker volume steps.
+  const audio = useLoad(api.audio);
+  const outputs = audio.data?.outputs ?? [];
   const deviceChoices = (devices.data?.groups ?? []).flatMap((g) => g.devices.filter((d) => d.controls?.onOff || d.controls?.level).map((d) => ({ g, d })));
   // The TVs' own apps (Roku channels, Apple TV apps), for "open an app" steps.
   useEffect(() => {
@@ -412,6 +447,22 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
             </div>
             {step.do === "appAction" ? (
               <AppStepFields step={step} spec={actionOf(games, step)} onChange={(s) => change(i, s)} displays={displays} />
+            ) : step.do === "speakerVolume" ? (
+              <SpeakerStepFields step={step} onChange={(s) => change(i, s)} outputs={outputs} />
+            ) : step.do === "scene" ? (
+              <label className="inline">
+                Scene
+                <select value={step.sceneId} onChange={(e) => change(i, { do: "scene", sceneId: e.target.value, name: scenes.find((s) => s.id === e.target.value)?.name })}>
+                  {!scenes.some((s) => s.id === step.sceneId) && <option value={step.sceneId}>{step.name ?? "Pick a scene…"}</option>}
+                  {scenes
+                    .filter((s) => s.id !== id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                </select>
+              </label>
             ) : step.do === "device" ? (
               <DeviceStepFields step={step} onChange={(s) => change(i, s)} choices={deviceChoices} />
             ) : (
@@ -424,14 +475,16 @@ function SceneEditor({ initial, isNew, games, displays, scenes, onDone }: { init
       {!steps.length && <p className="muted">No steps yet. Add the first one below.</p>}
       <label>
         Add a step
-        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable, devices.data?.groups, games)])}>
+        <select value="" onChange={(e) => e.target.value && setSteps([...steps, newStep(e.target.value, displays, castable, devices.data?.groups, games, outputs, scenes.filter((s) => s.id !== id))])}>
           <option value="">Pick what happens next…</option>
           {/* Box 0.42.3: captions steps only when a captioning app is installed. */}
           {ADD.filter(
             (a) =>
               (!a.kind.includes("captions-") || games.some((g) => g.manifest.captions?.show)) &&
               (!a.kind.startsWith("switch-mic") || games.some((g) => g.manifest.audio?.listen)) &&
-              (a.kind !== "device" || deviceChoices.length > 0),
+              (a.kind !== "device" || deviceChoices.length > 0) &&
+              (a.kind !== "speakerVolume" || outputs.length > 0) &&
+              (a.kind !== "scene" || scenes.some((s) => s.id !== id)),
           ).map((a) => (
             <option key={a.kind} value={a.kind}>
               {a.label}
@@ -511,9 +564,34 @@ function StepFields({ step, onChange, displays, castable, apps, games }: { step:
         </select>
       </label>
     );
+  if (step.do === "endRooms")
+    return (
+      <label className="inline">
+        Rooms of
+        <select value={step.gameId ?? ""} onChange={(e) => onChange({ do: "endRooms", ...(e.target.value ? { gameId: e.target.value } : {}) })}>
+          <option value="">Every game</option>
+          {games
+            .filter((g) => g.manifest.commands.includes("end") || g.id === step.gameId)
+            .map((g) => (
+              <option key={g.id} value={g.id}>
+                {g.context.game.displayName}
+              </option>
+            ))}
+        </select>
+      </label>
+    );
   if (step.do === "announce")
     return (
       <>
+        <label className="inline">
+          Where
+          <select value={step.show ?? ""} onChange={(e) => onChange({ ...step, show: (e.target.value || undefined) as "phones" | "tvs" | undefined, ...(e.target.value === "phones" ? { tvs: undefined } : {}) })}>
+            <option value="">Phones and TVs</option>
+            <option value="phones">Phones only</option>
+            <option value="tvs">TVs only</option>
+          </select>
+        </label>
+        {step.show !== "phones" && displays.length > 1 && <ChooseTvs list={displays} chosen={step.tvs ?? []} onChange={(ids) => onChange({ ...step, tvs: ids.length ? ids : undefined })} />}
         <label>
           Announcement
           <input value={step.text} maxLength={200} placeholder="Bingo starts in 10 minutes!" onChange={(e) => onChange({ ...step, text: e.target.value })} />
@@ -623,6 +701,34 @@ function StepFields({ step, onChange, displays, castable, apps, games }: { step:
           </select>
         </label>
       )}
+      {step.do === "tvVolume" && (
+        <>
+          <label className="inline">
+            Volume
+            <select value={step.change} onChange={(e) => onChange(fit({ ...step, change: e.target.value as "up" | "down" | "mute" }))}>
+              {Object.entries(VOLUME).map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          {step.change !== "mute" && (
+            <label className="inline">
+              Steps
+              <select value={step.steps ?? 1} onChange={(e) => onChange({ ...step, steps: Number(e.target.value) })}>
+                {Array.from({ length: 20 }, (_, n) => n + 1).map((n) => (
+                  <option key={n} value={n}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <p className="muted small-print">TVs only take steps up or down, not a set level.</p>
+        </>
+      )}
+      {step.do === "keys" && <KeyStepFields step={step} onChange={onChange} displays={displays} />}
       {step.do === "channel" && (
         <label className="inline">
           Channel
@@ -725,7 +831,7 @@ export function ClosingCard() {
           <button
             className="danger"
             onClick={() =>
-              window.confirm(`Apply ${scene.name} now?${endsRooms(scene) ? " It ends every open room." : ""}`) &&
+              window.confirm(`Apply ${scene.name} now?${endsRooms(scene, list) ? " It ends open rooms." : ""}`) &&
               void api.applyScene(scene.id).then(
                 () => setMsg(`${scene.name} applied.`),
                 (e: Error) => setMsg(e.message),
@@ -919,6 +1025,75 @@ function AppStepFields({ step, spec, onChange, displays }: { step: AppStep; spec
           )}
         </div>
       )}
+    </>
+  );
+}
+
+/** Box 0.50.0: the keys to press, from those every chosen TV has, in order. */
+function KeyStepFields({ step, onChange, displays }: { step: Extract<SceneStep, { do: "keys" }>; onChange: (s: SceneStep) => void; displays: Display[] }) {
+  const lists = step.tvs.map((t) => displays.find((d) => d.id === t)?.capabilities?.remoteKeys ?? []);
+  const shared = (lists[0] ?? []).filter((k) => lists.every((l) => l.includes(k)));
+  return (
+    <>
+      {step.tvs.length ? (
+        <div className="chips" role="group" aria-label="Add a key">
+          {shared.map((k) => (
+            <button key={k} type="button" className="chip" disabled={step.keys.length >= 20} onClick={() => onChange({ ...step, keys: [...step.keys, k] })}>
+              {KEY_LABELS[k] ?? k}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="muted small-print">Pick the TVs first: the keys they all have show here.</p>
+      )}
+      {step.keys.length > 0 && (
+        <div className="chips" role="group" aria-label="Keys, in order (tap one to remove it)">
+          {step.keys.map((k, i) => (
+            <button key={i} type="button" className="chip on" aria-label={`Remove key ${i + 1}: ${KEY_LABELS[k] ?? k}`} onClick={() => onChange({ ...step, keys: step.keys.filter((_, j) => j !== i) })}>
+              {i + 1}. {KEY_LABELS[k] ?? k} ✕
+            </button>
+          ))}
+        </div>
+      )}
+      <label className="inline">
+        Pause between presses
+        <select value={step.gapMs ?? 600} onChange={(e) => onChange({ ...step, gapMs: Number(e.target.value) })}>
+          {[...new Set([300, 600, 1000, 2000, step.gapMs ?? 600])].sort((a, b) => a - b).map((ms) => (
+            <option key={ms} value={ms}>
+              {ms / 1000} s
+            </option>
+          ))}
+        </select>
+      </label>
+    </>
+  );
+}
+
+/** Box 0.50.0: one of the box's sound outputs, at a set volume. */
+function SpeakerStepFields({ step, onChange, outputs }: { step: Extract<SceneStep, { do: "speakerVolume" }>; onChange: (s: SceneStep) => void; outputs: AudioOutputView[] }) {
+  return (
+    <>
+      <label className="inline">
+        Speaker
+        <select
+          value={step.output}
+          onChange={(e) => {
+            const o = outputs.find((x) => x.id === e.target.value);
+            onChange({ ...step, output: e.target.value, name: o ? o.label || o.name : undefined });
+          }}
+        >
+          {!outputs.some((o) => o.id === step.output) && <option value={step.output}>{step.name ?? "Pick a speaker…"}</option>}
+          {outputs.map((o) => (
+            <option key={o.id} value={o.id}>
+              {o.label || o.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="volume">
+        <input type="range" min={0} max={100} step={5} value={step.volume} onChange={(e) => onChange({ ...step, volume: Number(e.target.value) })} aria-label="Volume" />
+        <span className="volume-value">{step.volume}</span>
+      </label>
     </>
   );
 }

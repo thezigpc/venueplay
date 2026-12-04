@@ -142,6 +142,10 @@ command per TV, in order, with `args.displayId`). Args are `number` (`min`, `max
 checks them when the scene is saved (`cleanSceneArgs`). Answer `ok: false` with a message
 if you can't do it; staff see it in the scene's result.
 
+**More scene steps (box 0.50.0, nothing to do in your app):** staff scenes can also press
+remote keys, step TV volume, set a speaker's volume, put an announcement on some TVs, run
+another scene and end one game's rooms.
+
 **Guest hosts (SDK 0.16.0, box 0.19.0):** an app that declares
 `"guests": { "path"?: "/kj", "cohosts"?: true }` can be handed to a guest: staff make a guest
 link in the box admin (Tonight → Guest hosts, or the app's details), and the gateway gives

@@ -31,10 +31,10 @@ export type SceneStep =
   /** Box 0.42.0: live captions on (or off) for these TVs (whenever an app captions). */
   | { do: "captions"; tvs: string[]; on: boolean }
   | { do: "off"; tvs: string[] }
-  /** End every open room (closing time). */
-  | { do: "endRooms" }
-  /** Post (or replace) the staff announcement. */
-  | { do: "announce"; text: string; minutes?: number }
+  /** End every open room (closing time), or only one game's (box 0.50.0). */
+  | { do: "endRooms"; gameId?: string }
+  /** Post (or replace) the staff announcement; box 0.50.0: phones or TVs only, or some TVs. */
+  | { do: "announce"; text: string; minutes?: number; show?: "phones" | "tvs"; tvs?: string[] }
   | { do: "clearAnnouncement" }
   /** Start the lobby countdown. */
   | { do: "countdown"; label: string; minutes: number }
@@ -45,10 +45,19 @@ export type SceneStep =
   | { do: "switch"; what: "mic" | "captions"; on: boolean }
   /** Box 0.50.0 (SDK 0.32.0): a step an app added (manifest sceneActions), sent as its command. */
   | { do: "appAction"; gameId: string; command: string; tvs: string[]; args: Record<string, number | boolean | string>; label?: string }
+  /** Box 0.50.0: press remote-control keys on TVs, in order. */
+  | { do: "keys"; tvs: string[]; keys: string[]; gapMs?: number }
+  /** Box 0.50.0: TVs only take steps up or down (or mute), not a level. */
+  | { do: "tvVolume"; tvs: string[]; change: "up" | "down" | "mute"; steps?: number }
+  /** Box 0.50.0: the volume (0-100) of one of the box's sound outputs. */
+  | { do: "speakerVolume"; output: string; name?: string; volume: number }
+  /** Box 0.50.0: run another scene's steps here. */
+  | { do: "scene"; sceneId: string; name?: string }
   /** Box 0.44.0: switch a device an integration added (lights, a PA). */
   | { do: "device"; integration: string; device: string; name?: string; on?: boolean; level?: number };
 export type TvStep = Extract<SceneStep, { tvs: string[] }>;
-export const isTvStep = (s: SceneStep): s is TvStep => "tvs" in s;
+/** A step that acts on TVs. (An announcement's `tvs` only narrows where it shows.) */
+export const isTvStep = (s: SceneStep): s is TvStep => s.do !== "announce" && "tvs" in s;
 
 /** Before box 0.26.0: one TV per action, with the extras as scene flags (still accepted, converted). */
 export type SceneAction =
@@ -68,7 +77,14 @@ export interface TvCaps {
   inputs?: string[];
   apps?: boolean;
   tvChannels?: boolean;
+  remoteKeys?: string[];
 }
+
+/** Box 0.50.0: the remote key a TV volume step presses. */
+export const VOLUME_KEYS = { up: "VolumeUp", down: "VolumeDown", mute: "VolumeMute" } as const;
+export const REMOTE_KEY = /^[A-Za-z]{1,20}$/;
+/** How deep "run another scene" goes. */
+export const MAX_SCENE_DEPTH = 5;
 
 export const TV_CHANNEL = /^\d{1,4}(\.\d{1,3})?$/;
 /** After a scene switches a TV on, its next step is retried this often while the TV wakes (about 12 s). */
@@ -79,7 +95,7 @@ export const TV_APP_ID = /^[A-Za-z0-9_.-]{1,100}$/;
 export const MAX_WAIT_SECONDS = 600;
 export const MAX_TOTAL_WAIT_SECONDS = 1800;
 /** Does applying this scene take a while (waits)? */
-export const sceneRunsLong = (s: Scene) => s.steps.some((a) => a.do === "wait");
+export const sceneRunsLong = (s: Scene) => s.steps.some((a) => a.do === "wait" || a.do === "scene" || a.do === "keys");
 
 export interface Scene {
   id: string;
@@ -196,6 +212,8 @@ export interface SceneExists {
   display: (id: string) => boolean;
   caps?: (id: string) => TvCaps | undefined;
   scene?: (id: string) => boolean;
+  /** Box 0.50.0: a saved scene, for "run another scene". */
+  sceneById?: (id: string) => Scene | undefined;
   /** Box 0.50.0: an installed app's scene step (manifest sceneActions). */
   sceneAction?: (gameId: string, command: string) => AppSceneAction | undefined;
 }
@@ -210,13 +228,20 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
   if (!Array.isArray(s.steps) || s.steps.length > 64) return "steps: up to 64";
   const steps: SceneStep[] = [];
   let waited = 0;
+  const tooLong = `waits: ${MAX_TOTAL_WAIT_SECONDS / 60} minutes in all at most`;
+  /** Does running this scene lead back to the one being saved? */
+  const leadsBack = (sceneId: string, depth: number): boolean =>
+    sceneId === id || (depth < MAX_SCENE_DEPTH && (exists.sceneById?.(sceneId)?.steps ?? []).some((x) => x.do === "scene" && leadsBack(x.sceneId, depth + 1)));
+  const waitsIn = (sceneId: string, depth: number): number =>
+    (exists.sceneById?.(sceneId)?.steps ?? []).reduce((t, x) => t + (x.do === "wait" ? x.seconds : x.do === "scene" && depth < MAX_SCENE_DEPTH ? waitsIn(x.sceneId, depth + 1) : 0), 0);
+  const tvList = (v: unknown) => [...new Set((Array.isArray(v) ? (v as unknown[]) : []).filter((t): t is string => typeof t === "string" && t.length > 0))];
   for (const a of s.steps as Record<string, unknown>[]) {
     if (typeof a !== "object" || a === null) return "steps: objects with a \"do\"";
     if (a.do === "wait") {
       const seconds = Math.round(Number(a.seconds));
       if (!(seconds >= 1 && seconds <= MAX_WAIT_SECONDS)) return `wait: 1-${MAX_WAIT_SECONDS} seconds (longer: a sequence, "then apply a scene N minutes later")`;
       waited += seconds;
-      if (waited > MAX_TOTAL_WAIT_SECONDS) return `waits: ${MAX_TOTAL_WAIT_SECONDS / 60} minutes in all at most`;
+      if (waited > MAX_TOTAL_WAIT_SECONDS) return tooLong;
       steps.push({ do: "wait", seconds });
       continue;
     }
@@ -235,6 +260,23 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
       steps.push({ do: "appAction", gameId: a.gameId, command: spec.command, tvs, args, label: spec.label });
       continue;
     }
+    if (a.do === "scene") {
+      const target = typeof a.sceneId === "string" ? exists.sceneById?.(a.sceneId) : undefined;
+      if (a.sceneId === id) return "scene: a scene can't run itself";
+      if (!target) return "scene: a saved scene";
+      if (leadsBack(target.id, 1)) return `scene: ${target.name} would run this scene again (a loop)`;
+      waited += waitsIn(target.id, 1);
+      if (waited > MAX_TOTAL_WAIT_SECONDS) return tooLong;
+      steps.push({ do: "scene", sceneId: target.id, name: target.name });
+      continue;
+    }
+    if (a.do === "speakerVolume") {
+      if (typeof a.output !== "string" || !a.output || a.output.length > 200) return "speaker volume: which output";
+      if (typeof a.volume !== "number" || !(a.volume >= 0 && a.volume <= 100)) return "speaker volume: 0-100";
+      const name = typeof a.name === "string" && a.name.trim() ? a.name.trim().slice(0, 60) : undefined;
+      steps.push({ do: "speakerVolume", output: a.output, ...(name ? { name } : {}), volume: Math.round(a.volume) });
+      continue;
+    }
     if (a.do === "device") {
       if (typeof a.integration !== "string" || !/^[a-z][a-z0-9-]{1,31}$/.test(a.integration)) return "device: which integration";
       if (typeof a.device !== "string" || !/^[A-Za-z0-9._:-]{1,64}$/.test(a.device)) return "device: which device";
@@ -251,6 +293,11 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
       steps.push({ do: "switch", what: a.what, on: a.on });
       continue;
     }
+    if (a.do === "endRooms" && a.gameId !== undefined && a.gameId !== "") {
+      if (typeof a.gameId !== "string" || !exists.game(a.gameId)) return "end rooms: an installed game";
+      steps.push({ do: "endRooms", gameId: a.gameId });
+      continue;
+    }
     if (a.do === "endRooms" || a.do === "clearAnnouncement" || a.do === "clearCountdown" || a.do === "stopSound") {
       steps.push({ do: a.do });
       continue;
@@ -260,7 +307,11 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
       if (!text) return "announcement: the text to show";
       const minutes = a.minutes === undefined || a.minutes === null || a.minutes === "" ? undefined : Number(a.minutes);
       if (minutes !== undefined && !(minutes >= 1 && minutes <= 1440)) return "announcement.minutes: 1-1440";
-      steps.push({ do: "announce", text, ...(minutes ? { minutes } : {}) });
+      if (a.show !== undefined && a.show !== "phones" && a.show !== "tvs") return 'announcement.show: "phones" or "tvs" (or leave it out: both)';
+      const on = a.show === "phones" ? [] : tvList(a.tvs);
+      if (on.length > 100) return "announcement: 100 TVs at most";
+      for (const t of on) if (!exists.display(t)) return `unknown TV ${t}`;
+      steps.push({ do: "announce", text, ...(minutes ? { minutes } : {}), ...(a.show ? { show: a.show } : {}), ...(on.length ? { tvs: on } : {}) });
       continue;
     }
     if (a.do === "countdown") {
@@ -276,7 +327,31 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
     if (tvs.length > 64) return "a step: 64 TVs at most";
     for (const t of tvs) if (!exists.display(t)) return `unknown TV ${t}`;
     const caps = (t: string) => exists.caps?.(t) ?? {};
-    if (a.do === "idle" || a.do === "off") steps.push({ do: a.do, tvs });
+    /** A TV that lists its remote keys must have these. (A screen that's off may list none.) */
+    const lacks = (keys: string[]) => {
+      for (const t of tvs) {
+        const has = caps(t).remoteKeys;
+        const key = has?.length ? keys.find((k) => !has.includes(k)) : undefined;
+        if (key) return `${t} has no "${key}" key`;
+      }
+      return undefined;
+    };
+    if (a.do === "keys") {
+      const keys = Array.isArray(a.keys) ? (a.keys as unknown[]) : [];
+      if (!keys.length || keys.length > 20 || !keys.every((k) => typeof k === "string" && REMOTE_KEY.test(k))) return "remote keys: 1-20 key names";
+      const gap = a.gapMs === undefined ? undefined : Number(a.gapMs);
+      if (gap !== undefined && !(gap >= 200 && gap <= 5000)) return "remote keys: gapMs 200-5000";
+      const no = lacks(keys as string[]);
+      if (no) return no;
+      steps.push({ do: "keys", tvs, keys: keys as string[], ...(gap !== undefined ? { gapMs: Math.round(gap) } : {}) });
+    } else if (a.do === "tvVolume") {
+      if (a.change !== "up" && a.change !== "down" && a.change !== "mute") return 'TV volume: change "up", "down" or "mute"';
+      const count = a.change === "mute" || a.steps === undefined ? undefined : Number(a.steps);
+      if (count !== undefined && !(Number.isInteger(count) && count >= 1 && count <= 20)) return "TV volume: steps 1-20";
+      const no = lacks([VOLUME_KEYS[a.change]]);
+      if (no) return no;
+      steps.push({ do: "tvVolume", tvs, change: a.change, ...(count !== undefined ? { steps: count } : {}) });
+    } else if (a.do === "idle" || a.do === "off") steps.push({ do: a.do, tvs });
     else if (a.do === "captions") steps.push({ do: "captions", tvs, on: a.on === true });
     else if (a.do === "power") {
       const bad = tvs.find((t) => !caps(t).power);
@@ -299,7 +374,7 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
       steps.push({ do: "channel", tvs, channel });
     } else if (a.do === "game" && typeof a.gameId === "string" && exists.game(a.gameId)) steps.push({ do: "game", tvs, gameId: a.gameId, ...(a.host === "open" || a.host === "ask" ? { host: a.host } : {}) });
     else if (a.do === "media" && typeof a.gameId === "string" && exists.game(a.gameId) && typeof a.itemId === "string" && a.itemId) steps.push({ do: "media", tvs, gameId: a.gameId, itemId: a.itemId });
-    else return `step for ${tvs.join(", ")}: do game | media | idle | off | power | input | app | channel | wait | endRooms | announce | clearAnnouncement | countdown | clearCountdown | stopSound`;
+    else return `step for ${tvs.join(", ")}: do game | media | idle | off | power | input | app | channel | keys | tvVolume | speakerVolume | scene | wait | endRooms | announce | clearAnnouncement | countdown | clearCountdown | stopSound`;
   }
   const out: Scene = { id, name, steps };
   const next = s.next as Record<string, unknown> | undefined;

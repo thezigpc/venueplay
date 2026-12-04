@@ -4,6 +4,7 @@
 import { createLogger } from "@bargames/common";
 import type { VenueContext } from "@bargames/sdk";
 import assert from "node:assert/strict";
+import { cleanScene } from "./scenes.js";
 import { mkdtempSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -1149,6 +1150,90 @@ test("box 0.50.0: apps' scene steps are checked against the manifest and sent as
   } finally {
     b.close();
   }
+});
+
+test("box 0.50.0: remote keys, TV and speaker volume, announcements to some TVs, a scene inside a scene", async () => {
+  const broker: string[] = [];
+  const b = await boot((url, init) => {
+    const body = init?.body ? (JSON.parse(String(init.body)) as { key?: string; volume?: number }) : undefined;
+    if (url === "http://broker/displays" || url === "http://broker/displays?health=1") return undefined;
+    const key = /^http:\/\/broker\/displays\/(\w+)\/key$/.exec(url);
+    if (key) {
+      broker.push(`${key[1]}:${body!.key}`);
+      return key[1] === "tv2" && body!.key === "Down" ? reply({ error: "Patio isn't answering" }, 502) : reply({ ok: true });
+    }
+    if (url.startsWith("http://broker/audio/outputs/")) {
+      broker.push(`${url.slice("http://broker".length)}=${body!.volume}`);
+      return reply(url.endsWith("gone") ? { ok: true } : { id: "box:0-0" });
+    }
+    return undefined;
+  });
+  try {
+    const save = (id: string, ...steps: object[]) => b.json("PUT", `/api/scenes/${id}`, { name: id.toUpperCase(), steps }, b.authed);
+    for (const bad of [
+      { do: "keys", tvs: ["tv1"], keys: [] },
+      { do: "keys", tvs: ["tv1"], keys: ["Home; reboot"] },
+      { do: "keys", tvs: ["tv1"], keys: Array(21).fill("Home") },
+      { do: "keys", tvs: ["tv1"], keys: ["Home"], gapMs: 100 },
+      { do: "keys", tvs: [], keys: ["Home"] },
+      { do: "tvVolume", tvs: ["tv1"], change: "louder" },
+      { do: "tvVolume", tvs: ["tv1"], change: "up", steps: 21 },
+      { do: "speakerVolume", output: "", volume: 5 },
+      { do: "speakerVolume", output: "box:0-0", volume: 101 },
+      { do: "announce", text: "Hi", show: "walls" },
+      { do: "announce", text: "Hi", tvs: ["tv9"] },
+      { do: "endRooms", gameId: "gone" },
+      { do: "scene", sceneId: "bad" },
+      { do: "scene", sceneId: "nowhere" },
+    ])
+      assert.equal((await save("bad", bad)).status, 400, JSON.stringify(bad));
+
+    const announce = (await (await save("hello", { do: "announce", text: "Hi", show: "tvs", tvs: ["tv1"] })).json()) as { steps: unknown[] };
+    assert.deepEqual(announce.steps, [{ do: "announce", text: "Hi", show: "tvs", tvs: ["tv1"] }]);
+
+    assert.equal((await save("inner", { do: "keys", tvs: ["tv1", "tv2"], keys: ["Home", "Down", "Select"], gapMs: 200 }, { do: "tvVolume", tvs: ["tv1"], change: "up", steps: 2 }, { do: "tvVolume", tvs: ["tv1"], change: "mute", steps: 9 }, { do: "speakerVolume", output: "box:0-0", volume: 40 }, { do: "speakerVolume", output: "gone", name: "Patio speaker", volume: 5 })).status, 200);
+    assert.equal((await save("outer", { do: "scene", sceneId: "inner" })).status, 200);
+    assert.equal((await save("inner", { do: "scene", sceneId: "outer" })).status, 400, "a loop through another scene");
+
+    const run = async (id: string) => {
+      let r = (await (await b.json("POST", `/api/scenes/${id}/apply`, {}, b.authed)).json()) as { id: string; finished: boolean; done: number; total: number; steps: { step: string; ok: boolean; message?: string }[] };
+      assert.ok(r.finished);
+      return r;
+    };
+    const r = await run("outer");
+    assert.deepEqual([r.done, r.total], [1, 1]);
+    assert.deepEqual(
+      r.steps.map((x) => [x.step, x.ok]),
+      [
+        ["INNER: tv1: remote Home, Down, Select", true],
+        ["INNER: tv2: remote Home, Down, Select", false],
+        ["INNER: tv1: volume up ×2", true],
+        ["INNER: tv1: mute / unmute", true],
+        ["INNER: box:0-0: volume 40", true],
+        ["INNER: Patio speaker: volume 5", false],
+      ],
+    );
+    assert.deepEqual(broker.filter((x) => x.startsWith("tv2:")), ["tv2:Home", "tv2:Down"], "a failure ends that TV's sequence");
+    assert.deepEqual(broker.filter((x) => x.startsWith("tv1:")), ["tv1:Home", "tv1:Down", "tv1:Select", "tv1:VolumeUp", "tv1:VolumeUp", "tv1:VolumeMute"]);
+    assert.ok(broker.includes("/audio/outputs/box%3A0-0=40"));
+
+    // A scene that was removed is a failed line, not an error.
+    await b.json("DELETE", "/api/scenes/inner", undefined, b.authed);
+    assert.deepEqual((await run("outer")).steps, [{ step: "INNER: that scene is gone", ok: false }]);
+  } finally {
+    b.close();
+  }
+});
+
+test("box 0.50.0: a scene's waits count in the scenes that run it", () => {
+  const exists = { game: () => true, display: () => true };
+  const long = { id: "long", name: "Long", steps: [{ do: "wait" as const, seconds: 600 }, { do: "wait" as const, seconds: 600 }] };
+  const make = (...steps: object[]) => cleanScene({ id: "x", name: "X", steps }, { ...exists, sceneById: (id: string) => (id === "long" ? long : undefined) });
+  assert.equal(typeof make({ do: "scene", sceneId: "long" }), "object");
+  assert.match(make({ do: "scene", sceneId: "long" }, { do: "scene", sceneId: "long" }) as string, /^waits/);
+  // Six deep is refused when it runs, not looped for ever.
+  const self = { id: "self", name: "Self", steps: [{ do: "scene" as const, sceneId: "self" }] };
+  assert.match(cleanScene({ id: "x", name: "X", steps: [{ do: "scene", sceneId: "x" }] }, { ...exists, sceneById: () => self }) as string, /itself/);
 });
 
 test("box 0.38.3: a touch-only app view goes on a screen whose Touch is on", async () => {
