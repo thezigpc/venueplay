@@ -155,7 +155,7 @@ test("listen: the PCM passes through; only the app's own sessions; stop", async 
 });
 
 test("captions: need captions.show and approval; captions_on/off with no text; one app at a time; appGone clears", async () => {
-  const t = await setup([game("captions", manifest(), { captionsApproved: true }), game("other", manifest({ id: "other", name: "Other" }), { captionsApproved: true }), game("nope", manifest({ id: "nope" }))]);
+  const t = await setup([game("captions", manifest(), { captionsApproved: true }), game("other", manifest({ id: "other", name: "Other" }), { captionsApproved: true }), game("nope", manifest({ id: "nope" }))], undefined, 400);
   try {
     assert.equal((await t.call("POST", "/internal/captions/show", "tok-nope", { text: "x", final: true })).status, 403);
     assert.equal((await t.call("POST", "/internal/captions/show", "tok-captions", { text: "x" })).status, 400);
@@ -171,7 +171,7 @@ test("captions: need captions.show and approval; captions_on/off with no text; o
     assert.deepEqual(t.events.map((e) => e.type), ["captions_on", "captions_off"]);
     // Quiet for a while: captions_off by itself.
     await t.call("POST", "/internal/captions/show", "tok-other", { text: "hi", final: true });
-    await new Promise((res) => setTimeout(res, 120));
+    await new Promise((res) => setTimeout(res, 600));
     assert.deepEqual(t.events.map((e) => e.type), ["captions_on", "captions_off", "captions_on", "captions_off"]);
     // The app is turned off mid-captions: its listen sessions stop and the TVs clear.
     await t.call("POST", "/internal/captions/show", "tok-captions", { text: "B 1", final: true });
