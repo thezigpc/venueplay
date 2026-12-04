@@ -1568,6 +1568,20 @@ test("SDK 0.28.0: readWav and toPcm resample and mix to s16le", async () => {
   assert.throws(() => readWav(Buffer.from("nope")), /not a WAV/);
 });
 
+test("SDK 0.31.0: manifest captions.switch needs captions.show", () => {
+  const base = { id: "cc", name: "Captions", kind: "app", version: "0.1.0", image: "x/cc:0.1.0", port: 3000, sdk: { version: "0.31.0", level: 2 }, routes: { player: "/" } };
+  const ok = validateManifest({ ...base, captions: { show: true, switch: true } });
+  assert.ok(ok.ok);
+  assert.deepEqual(ok.manifest.captions, { show: true, switch: true });
+  const noShow = validateManifest({ ...base, captions: { follow: true, switch: true } });
+  assert.ok(noShow.ok);
+  assert.deepEqual(noShow.manifest.captions, { follow: true });
+  assert.ok(noShow.warnings.includes("captions.switch: needs captions.show; ignored"));
+  const alone = validateManifest({ ...base, captions: { switch: true } });
+  assert.ok(alone.ok && alone.manifest.captions === undefined && alone.warnings.includes("captions.switch: needs captions.show; ignored"));
+  assert.equal(validateManifest({ ...base, captions: { show: true, switch: "yes" } }).ok, false);
+});
+
 test("SDK 0.28.0: listen and captions on the mock box", async () => {
   const { mockBox, DEV_TOKEN } = await import("./devbox.js");
   const { createAudio, createCaptions } = await import("./audio.js");

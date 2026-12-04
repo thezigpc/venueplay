@@ -21,6 +21,23 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.31.0 (box 0.49.0: the Captions switch starts the captioning app)
+
+- Manifest `"captions": { "show": true, "switch": true }` (`switch` needs `show`): when staff
+  flip the box's Captions switch, the box sends your app the command `captions_switch`
+  (`CaptionsSwitchArgs`, `{ on }`). Don't list it in `commands`. It's sent on a change only,
+  never at startup, and again (`on: true`) when staff press Start because you're not
+  listening. `ok: false` with a message means you couldn't start; staff see the message.
+
+```ts
+bg.onCommand("captions_switch", async (req) => {
+  const on = req.args?.on === true;
+  return on ? await startCaptions() : await stopCaptions(); // both answer { ok, message? }
+});
+```
+
+- Games: nothing changes.
+
 ## What's new in SDK 0.30.0 (box 0.44.0: devices from integrations)
 
 - Integrations with the new `devices` permission put lights, switches, speakers and sensors

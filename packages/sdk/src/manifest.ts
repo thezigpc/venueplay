@@ -169,8 +169,10 @@ export interface GameManifest {
    * captions themselves (client watchCaptions), so the box doesn't draw its bar over them.
    * `follow` (SDK 0.29.0): this game's hosts can have captions follow their room
    * (bg.captions.follow), e.g. a bingo caller. Needs no captioning of its own.
+   * `switch` (SDK 0.31.0, needs `show`): the box's Captions switch starts and stops this
+   * app's captioning (the "captions_switch" command, see CaptionsSwitchArgs).
    */
-  captions?: { show?: boolean; place?: boolean; follow?: boolean };
+  captions?: { show?: boolean; place?: boolean; follow?: boolean; switch?: boolean };
   /**
    * SDK 0.17.0: hands venue TVs video links they play themselves (bg.playVideo): the Apple
    * TV over AirPlay, Rokus with their built-in player. The TV streams straight from the
@@ -377,13 +379,16 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (a.play === true || a.listen === true) audio = { ...(a.play === true ? { play: true } : {}), ...(a.listen === true ? { listen: true } : {}) };
   }
 
-  let captions: { show?: boolean; place?: boolean; follow?: boolean } | undefined;
+  let captions: { show?: boolean; place?: boolean; follow?: boolean; switch?: boolean } | undefined;
   if (m.captions !== undefined) {
     const c = isObj(m.captions) ? m.captions : undefined;
-    if (!c || (["show", "place", "follow"] as const).some((k) => c[k] !== undefined && typeof c[k] !== "boolean")) errors.push('captions: { "show"?: true, "place"?: true, "follow"?: true }');
+    if (!c || (["show", "place", "follow", "switch"] as const).some((k) => c[k] !== undefined && typeof c[k] !== "boolean")) errors.push('captions: { "show"?: true, "place"?: true, "follow"?: true, "switch"?: true }');
     else if (integration) warnings.push("captions: integrations can't show captions; ignored");
-    else if (c.show === true || c.place === true || c.follow === true)
-      captions = { ...(c.show === true ? { show: true } : {}), ...(c.place === true ? { place: true } : {}), ...(c.follow === true ? { follow: true } : {}) };
+    else {
+      if (c.switch === true && c.show !== true) warnings.push("captions.switch: needs captions.show; ignored");
+      if (c.show === true || c.place === true || c.follow === true)
+        captions = { ...(c.show === true ? { show: true } : {}), ...(c.place === true ? { place: true } : {}), ...(c.follow === true ? { follow: true } : {}), ...(c.switch === true && c.show === true ? { switch: true } : {}) };
+    }
   }
 
   let video: { play: boolean } | undefined;

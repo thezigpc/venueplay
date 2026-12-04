@@ -550,7 +550,7 @@ export const api = {
   /** Box 0.43.0: the microphone's hard mute. */
   setMic: (muted: boolean) => call<{ muted: boolean }>("PUT", "/mic", { muted }),
   captions: () => call<CaptionView>("GET", "/captions"),
-  setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null; off?: boolean }) => call<CaptionView>("PUT", "/captions", patch),
+  setCaptions: (patch: { always?: string[]; style?: CaptionView["style"]; following?: { gameId: string; room: string } | null; off?: boolean; start?: true }) => call<CaptionView & { note?: string }>("PUT", "/captions", patch),
   discover: () => call<{ found: number; errors: string[] }>("POST", "/broker/discover", {}),
   /** Every TV, ignored ones too (box 0.15.2): the TVs page. Elsewhere use displays(). */
   displaysAll: () => call<Display[]>("GET", "/broker/displays?health=1&all=1"),
@@ -764,6 +764,8 @@ export interface CaptionView {
   tvs: string[];
   /** The app captioning now. */
   captioning?: { gameId: string; name: string };
+  /** Box 0.49.0: the apps the Captions switch starts and stops, and whether each is really listening. */
+  switchApps: { id: string; name: string; running: boolean; message?: string }[];
 }
 
 /** Box 0.42.3: GET /api/capabilities (apps/core/src/capabilities.ts). */

@@ -4,7 +4,7 @@
 import type { DeviceSet } from "./devices.js";
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.30.0";
+export const SDK_VERSION = "0.31.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -213,8 +213,17 @@ export interface BarGamesEvent<T = Record<string, unknown>> extends GameEventInp
 
 // ---------------------------------------------------------------- commands
 
-export const STANDARD_COMMANDS = ["create_room", "start", "pause", "resume", "next_round", "end", "confirm_claim", "reject_claim", "media_list", "media_play", "media_stop", "host_link", "cohost_link", "remove_cohost", "match_result", "approve_item", "hide_item"] as const;
+export const STANDARD_COMMANDS = ["create_room", "start", "pause", "resume", "next_round", "end", "confirm_claim", "reject_claim", "media_list", "media_play", "media_stop", "host_link", "cohost_link", "remove_cohost", "match_result", "approve_item", "hide_item", "captions_switch"] as const;
 export type StandardCommand = (typeof STANDARD_COMMANDS)[number];
+
+/**
+ * SDK 0.31.0 (box 0.49.0): args of "captions_switch", sent to apps with manifest
+ * captions.switch when staff flip the box's Captions switch. `ok: false` with a message
+ * means captioning couldn't start; staff see the message.
+ */
+export interface CaptionsSwitchArgs {
+  on: boolean;
+}
 
 /**
  * SDK 0.14.0: hosting from the box (any room, not only the ones the box made).

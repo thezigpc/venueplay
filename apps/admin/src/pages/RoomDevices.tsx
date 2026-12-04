@@ -119,6 +119,14 @@ function MicCard({ caps, inputs, muted, appName, reload }: { caps: Capabilities;
 /** Captions for the whole box, where they show now, and the room they follow. */
 function CaptionsSwitchCard({ caps, view, games, name, reload }: { caps: Capabilities; view: CaptionView; games: Game[]; name: (id: string) => string; reload: () => Promise<void> }) {
   const { busy, msg, act } = useAct(reload);
+  // Box 0.49.0: what an app answered when the switch (or Start) told it to start.
+  const [note, setNote] = useState("");
+  const send = (patch: { off?: boolean; start?: true }) =>
+    void act(async () => {
+      setNote("");
+      setNote((await api.setCaptions(patch)).note ?? "");
+    });
+  const stopped = caps.captions.ready && !view.off ? view.switchApps.filter((a) => !a.running) : [];
   const app = caps.captions.apps[0];
   const why = (() => {
     if (caps.captions.ready) return "";
@@ -149,8 +157,23 @@ function CaptionsSwitchCard({ caps, view, games, name, reload }: { caps: Capabil
       <div className="device-head">
         <span className={`dot ${dot}`} aria-hidden="true" />
         <b>Captions</b>
-        {caps.captions.ready && <Switch checked={!view.off} disabled={busy} label="Captions" onChange={(on) => void act(() => api.setCaptions({ off: !on }))} />}
+        {caps.captions.ready && <Switch checked={!view.off} disabled={busy} label="Captions" onChange={(on) => send({ off: !on })} />}
       </div>
+      {note && <p className="muted device-sub">{note}</p>}
+      {stopped.length > 0 && (
+        <>
+          {stopped.map((a) => (
+            <p key={a.id} className="muted device-sub">
+              {a.name} isn't listening.{a.message ? ` ${a.message}` : ""}
+            </p>
+          ))}
+          <p className="device-sub">
+            <button type="button" className="ghost small" disabled={busy} onClick={() => send({ start: true })}>
+              Start
+            </button>
+          </p>
+        </>
+      )}
       <p className="muted device-sub">{status}</p>
       {view.following && !view.off && (
         <p className="device-sub">

@@ -69,7 +69,9 @@ captions themselves declare `"captions": { "place": true }` and call `watchCapti
 (client) on their TV page; the box then leaves its bar off that page. SDK 0.29.0 (box
 0.42.0): the box decides which TVs get captions (the venue's caption TVs, and the room a host
 chose); a game declares `"captions": { "follow": true }` and calls
-`bg.captions.follow(roomCode)` / `unfollow(roomCode)` from its host controls. Guide:
+`bg.captions.follow(roomCode)` / `unfollow(roomCode)` from its host controls. SDK 0.31.0
+(box 0.49.0): a captioning app with `"captions": { "show": true, "switch": true }` is started
+and stopped by the box's Captions switch, through `bg.onCommand("captions_switch", …)`. Guide:
 [AUDIO.md](AUDIO.md) "Microphone input and captions".
 
 **Video on TVs (SDK 0.17.0, box 0.27.0):** `"video": { "play": true }` lets an app hand a

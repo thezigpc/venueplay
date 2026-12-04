@@ -161,6 +161,25 @@ test("box 0.41.0: Bluetooth headsets: mic detected from their profiles; headset-
   assert.deepEqual(inputs.list().map((i) => i.id), ["in:Device-0"], "out of headset mode: gone from the list");
 });
 
+test("box 0.49.0: a headset whose voice channel never opens says so; one that stops after sending sound keeps the old message", async () => {
+  const targets: InputTarget[] = [{ id: "bt:50:C2:75:CC:C5:DB", name: "Jabra", address: "x" }];
+  const { inputs, fake } = setup(targets);
+  const a = inputs.start({ owner: "app:cc" });
+  fake.procs[0].exit(1);
+  await tick();
+  assert.deepEqual(
+    [inputs.get(a.id)?.endReason, inputs.get(a.id)?.message],
+    ["disconnected", "Jabra's microphone channel didn't open. Try once more in a few seconds; if it keeps happening, the box's Wi-Fi may be crowding its Bluetooth (wire the box, or use 5 GHz Wi-Fi)."],
+  );
+  assert.equal("delivered" in inputs.get(a.id)!, false, "not part of the view");
+  const b = inputs.start({ owner: "app:cc" });
+  fake.procs[1].stdout.write(Buffer.alloc(640));
+  await tick();
+  fake.procs[1].exit(1);
+  await tick();
+  assert.deepEqual([inputs.get(b.id)?.endReason, inputs.get(b.id)?.message], ["disconnected", "Jabra stopped sending sound (out of range, or switched off?)."]);
+});
+
 test("box 0.43.0: the microphone's hard mute stops every listener, refuses new ones and the level check, and is kept", async () => {
   const targets: InputTarget[] = [{ id: "in:Device-0", name: "USB Audio Device", address: "plughw:CARD=Device,DEV=0" }];
   const { inputs, fake, settings } = setup(targets);

@@ -199,6 +199,15 @@ await bg.captions.clear();
     `{ shown: [], note }`. Also kept across restarts.
   - Each TV's panel has its own "Captions on this TV" switch (the always-on list), and TV
     tiles showing captions carry a CC mark.
+- **The Captions switch starts the app (SDK 0.31.0, box 0.49.0):** an app with
+  `"captions": { "show": true, "switch": true }` that the venue allows to caption gets the
+  command `captions_switch` `{ on: true | false }` when staff (or a scene's switch step) flip
+  the box-wide Captions switch: on a change only, never when the box starts. Handle it with
+  `bg.onCommand("captions_switch", …)`; don't list it in the manifest's `commands`. Answer
+  `{ ok: false, message }` if captioning couldn't start (no microphone, say): the switch stays
+  on and staff see the message. The Captions card also shows a switch app that isn't
+  listening (or, without `audio.listen`, isn't captioning), with a Start button that sends
+  `captions_switch { on: true }` again, so handle it when already running too.
 - **Style (box 0.42.0):** the venue picks ALL CAPS and the size (small, medium, large) on the
   same card. Frames carry it as `style` (`watchCaptions` pages may use it too).
 - **Where they can be drawn:** the box's plugged-in screens, TVs it casts to (Apple TVs, Rokus,

@@ -226,6 +226,7 @@ export function createApp(d: AppDeps) {
       return out;
     },
     status: (game) => gameStatusOf(game),
+    command: (game, body) => gameCommand(game, body),
     available: async () => (await capabilities()).captions.on,
     names: async () => Object.fromEntries(((await brokerCall("GET", "/displays")) as { id: string; name: string; label?: string }[]).map((x) => [x.id, x.label || x.name])),
   });
@@ -1358,9 +1359,10 @@ export function createApp(d: AppDeps) {
           // Box 0.43.0: the microphone's hard mute, or captions box-wide.
           const what = `${a.what === "mic" ? "microphone" : "captions"} ${a.on ? "on" : "off"}`;
           try {
+            let note: string | undefined;
             if (a.what === "mic") await setMicMuted(!a.on);
-            else await listen.setOff(!a.on);
-            steps.push({ step: what, ok: true });
+            else note = await listen.setOff(!a.on);
+            steps.push({ step: what, ok: !note, ...(note ? { message: note } : {}) });
           } catch (err) {
             steps.push({ step: what, ok: false, message: (err as Error).message });
           }

@@ -133,6 +133,8 @@ interface Session extends ListenView {
   levelAt: number;
   stopping?: { reason: ListenEndReason; message: string };
   stderr: string;
+  /** Box 0.49.0: the capture produced audio at least once (a headset's voice channel opened). */
+  delivered: boolean;
 }
 
 const KEEP_ENDED_MS = 2 * 60_000;
@@ -158,7 +160,7 @@ export class AudioInputs {
   }
 
   private view(s: Session): ListenView {
-    const { proc: _p, sink: _s, backlog: _b, backlogBytes: _n, level: _l, levelAt: _a, stopping: _x, stderr: _e, ...v } = s;
+    const { proc: _p, sink: _s, backlog: _b, backlogBytes: _n, level: _l, levelAt: _a, stopping: _x, stderr: _e, delivered: _d, ...v } = s;
     return v;
   }
 
@@ -275,6 +277,7 @@ export class AudioInputs {
       level: -90,
       levelAt: 0,
       stderr: "",
+      delivered: false,
     };
     this.sessions.set(s.id, s);
     const proc = (this.o.spawn ?? ((c, a) => nodeSpawn(c, a, { stdio: ["ignore", "pipe", "pipe"] })))("arecord", ["-q", "-D", target.address, "-f", "S16_LE", "-r", String(rate), "-c", String(ch), "-t", "raw"]);
@@ -308,7 +311,10 @@ export class AudioInputs {
       if (s.stopping) return this.end(s, s.stopping.reason, s.stopping.message);
       const still = this.targets().some((t) => t.id === s.input);
       if (!still) this.end(s, "disconnected", s.input.startsWith("bt:") ? `${inp.name} went away (out of range, off, or its mode changed).` : `${inp.name} was unplugged.`);
-      else if (s.input.startsWith("bt:")) this.end(s, "disconnected", `${inp.name} stopped sending sound (out of range, or switched off?).`);
+      else if (s.input.startsWith("bt:") && !s.delivered) {
+        this.o.log.warn("audio", "headset voice channel didn't open", { session: s.id, input: s.input });
+        this.end(s, "disconnected", `${inp.name}'s microphone channel didn't open. Try once more in a few seconds; if it keeps happening, the box's Wi-Fi may be crowding its Bluetooth (wire the box, or use 5 GHz Wi-Fi).`);
+      } else if (s.input.startsWith("bt:")) this.end(s, "disconnected", `${inp.name} stopped sending sound (out of range, or switched off?).`);
       else this.end(s, "error", `Capture from ${inp.name} stopped${s.stderr.trim() ? `: ${s.stderr.trim().split("\n").pop()}` : "."}`);
     });
     this.o.log.info("audio", "listen started", { session: s.id, input: s.input, owner: s.owner, rate, channels: ch });
@@ -316,6 +322,7 @@ export class AudioInputs {
   }
 
   private deliver(s: Session, chunk: Buffer) {
+    s.delivered = true;
     if (s.sink) return s.sink(chunk);
     s.backlog.push(chunk);
     s.backlogBytes += chunk.length;

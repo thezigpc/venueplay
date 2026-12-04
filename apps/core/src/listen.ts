@@ -10,7 +10,7 @@
 import { Readable } from "node:stream";
 import type { ReadableStream as WebReadableStream } from "node:stream/web";
 import type { JsonStore, Logger } from "@bargames/common";
-import { isIntegration, type AudioInput, type BarGamesEvent, type CaptionResult, type CaptionTarget, type GameStatus } from "@bargames/sdk";
+import { isIntegration, type AudioInput, type BarGamesEvent, type CaptionResult, type CaptionsSwitchArgs, type CaptionTarget, type CommandRequest, type CommandResult, type GameStatus } from "@bargames/sdk";
 import type { Express, Request, RequestHandler, Response } from "express";
 import { HttpError, type GameRegistry } from "./games.js";
 import type { CaptionSettings, InstalledGame } from "./state.js";
@@ -76,6 +76,8 @@ export class AppListen {
       status?: (game: InstalledGame) => Promise<GameStatus | undefined>;
       /** Box 0.42.3: the box can caption now (capabilities.ts; box 0.43.0: captions.on, not switched off, mic not muted). */
       available?: () => Promise<boolean>;
+      /** Box 0.49.0: calls an app's command endpoint, for "captions_switch". */
+      command?: (game: InstalledGame, body: CommandRequest) => Promise<{ status: number; result: CommandResult }>;
     },
   ) {}
 
@@ -164,14 +166,59 @@ export class AppListen {
     setInterval(() => void this.checkFollow().catch(() => undefined), intervalMs).unref();
   }
 
-  /** Box 0.43.0: captions off (or back on) box-wide. Off clears every TV now. */
-  async setOff(off: boolean): Promise<void> {
+  /**
+   * Box 0.43.0: captions off (or back on) box-wide. Off clears every TV now. Box 0.49.0: on
+   * a change, apps with captions.switch are told; the answer is a note for staff when
+   * switching on and one of them couldn't start.
+   */
+  async setOff(off: boolean): Promise<string | undefined> {
+    if (Boolean(this.o.settings.get().off) === off) return undefined;
     await this.o.settings.update((s) => {
       if (off) s.off = true;
       else delete s.off;
     });
     this.o.log.info("captions", off ? "captions switched off" : "captions switched on", {});
     if (off) await this.o.brokerCall("POST", "/captions/clear", {}).catch(() => undefined);
+    return this.tellApps(!off);
+  }
+
+  /** The apps the Captions switch commands: on, allowed to caption, with captions.switch. */
+  private switchedApps(): InstalledGame[] {
+    return this.o.games.list().filter((g) => g.enabled && g.manifest.captions?.show && g.manifest.captions.switch && g.captionsApproved);
+  }
+
+  /** Are those apps really at it? An app that listens: has a live session. Otherwise: is captioning. */
+  private async switchAppStates(): Promise<{ id: string; name: string; running: boolean; message?: string }[]> {
+    return Promise.all(
+      this.switchedApps().map(async (g) => {
+        const app = { id: g.id, name: g.manifest.name };
+        if (!g.manifest.audio?.listen) return { ...app, running: this.captioning?.gameId === g.id };
+        const list = ((await this.o.brokerCall("GET", `/audio/listen?owner=${encodeURIComponent(`app:${g.id}`)}`).catch(() => [])) as BrokerListen[]) ?? [];
+        if (list.some((s) => s.state === "listening")) return { ...app, running: true };
+        const last = list.filter((s) => s.state === "ended").sort((a, b) => (b.endedAt ?? "").localeCompare(a.endedAt ?? ""))[0];
+        return { ...app, running: false, ...(last?.message ? { message: last.message } : {}) };
+      }),
+    );
+  }
+
+  /** Box 0.49.0 (SDK 0.31.0): sends "captions_switch" to those apps; a note for staff when starting one didn't work. */
+  private async tellApps(on: boolean): Promise<string | undefined> {
+    const command = this.o.command;
+    if (!command) return undefined;
+    const notes = await Promise.all(
+      this.switchedApps().map(async (g) => {
+        let problem: string | undefined;
+        try {
+          const { result } = await command(g, { command: "captions_switch", args: { on } satisfies CaptionsSwitchArgs });
+          if (result.ok === false) problem = result.message ?? "no reason given";
+        } catch (err) {
+          problem = (err as Error).message;
+        }
+        this.o.log.info("captions", on ? "app told to start" : "app told to stop", { game: g.id, ok: problem === undefined });
+        return on && problem !== undefined ? `${g.manifest.name} couldn't start: ${problem}` : undefined;
+      }),
+    );
+    return notes.filter(Boolean).join(" ") || undefined;
   }
 
   /** Scenes and the admin: turn captions on or off for these TVs. */
@@ -447,11 +494,12 @@ export class AppListen {
         off: Boolean(c.off),
         ...(f ? { following: { ...f, gameName: this.o.games.get(f.gameId)?.manifest.name ?? f.gameId } } : {}),
         tvs: t.tvs,
+        switchApps: await this.switchAppStates(),
         ...(this.captioning ? { captioning: { gameId: this.captioning.gameId, name: this.o.games.get(this.captioning.gameId)?.manifest.name ?? this.captioning.gameId } } : {}),
       };
     };
     app.get("/api/captions", h(async (_req, res) => res.json(await view())));
-    /** { always?, style?, following?: { gameId, room } | null, off? } */
+    /** { always?, style?, following?: { gameId, room } | null, off?, start?: true } */
     app.put(
       "/api/captions",
       h(async (req, res) => {
@@ -470,9 +518,10 @@ export class AppListen {
             throw new HttpError(400, 'style: { caps?: true/false, size?: "small" | "medium" | "large" }');
           await this.o.settings.update((s) => void (s.style = { ...(st.caps === true ? { caps: true } : {}), ...(st.size === "small" || st.size === "large" ? { size: st.size } : {}) }));
         }
+        let note: string | undefined;
         if (b.off !== undefined) {
           if (typeof b.off !== "boolean") throw new HttpError(400, "off: true or false");
-          await this.setOff(b.off);
+          note = await this.setOff(b.off);
         }
         if (b.following === null) {
           const f = this.o.settings.get().follow;
@@ -484,7 +533,13 @@ export class AppListen {
           if (!g || !g.enabled || typeof f.room !== "string" || !/^[A-Za-z0-9_-]{1,40}$/.test(f.room.trim())) throw new HttpError(400, "following: { gameId, room } of an open room, or null");
           await this.follow(g.id, f.room);
         }
-        res.json(await view());
+        // Box 0.49.0: the card's Start button: an app stopped by itself while the switch is on.
+        if (b.start !== undefined) {
+          if (b.start !== true) throw new HttpError(400, "start: true");
+          if (this.o.settings.get().off) throw new HttpError(409, "Captions are switched off.");
+          note = await this.tellApps(true);
+        }
+        res.json({ ...(await view()),...(note ? { note } : {}) });
       }),
     );
   }

@@ -21,7 +21,7 @@ function game(id: string, m: GameManifest, extra: Partial<InstalledGame> = {}): 
   return { id, manifest: m, source: { kind: "url", ref: "x" }, verified: false, installedAt: "", updatedAt: "", enabled: true, branding: {}, token: `tok-${id}`, ...extra } as InstalledGame;
 }
 
-async function setup(games: InstalledGame[], captions: CaptionSettings = { always: ["roku:1"], style: {} }) {
+async function setup(games: InstalledGame[], captions: CaptionSettings = { always: ["roku:1"], style: {} }, idleMs = 60) {
   const settings = new JsonStore<CaptionSettings>(path.join(mkdtempSync(path.join(tmpdir(), "bg-cap-")), "captions.json"), captions);
   /** Which room each TV shows (tvWatch's view), for following a room. */
   const casting: { id: string; gameId: string; room: string }[] = [];
@@ -37,19 +37,28 @@ async function setup(games: InstalledGame[], captions: CaptionSettings = { alway
     setTimeout(() => res.end(Buffer.alloc(640, 2)), 20);
   }).listen(0);
   const events: BarGamesEvent[] = [];
-  const registry = { get: (id: string) => games.find((g) => g.id === id), byToken: (t: string) => games.find((g) => g.token === t) } as unknown as GameRegistry;
+  const registry = { list: () => games, get: (id: string) => games.find((g) => g.id === id), byToken: (t: string) => games.find((g) => g.token === t) } as unknown as GameRegistry;
+  /** Commands sent to apps, and what they answer. */
+  const commands: { game: string; body: unknown }[] = [];
+  const answer: { result: { ok: boolean; message?: string } } = { result: { ok: true } };
+  const broker = { down: false };
   const listen = new AppListen({
     games: registry,
     broker: { url: `http://127.0.0.1:${(pcmServer.address() as AddressInfo).port}`, token: "btok" },
     fetch,
     publish: (e) => events.push(e),
     log: createLogger("t", "error"),
-    idleMs: 60,
+    idleMs,
     settings,
     casting: async () => casting,
+    command: async (g, body) => {
+      commands.push({ game: g.id, body });
+      return { status: 200, result: answer.result };
+    },
     status: async (g) => (rooms[g.id] ? { ok: true, sdkVersion: "0.29.0", rooms: rooms[g.id].map((code) => ({ code, players: 0 })) } : undefined) as never,
     brokerCall: async (method, sub, body) => {
       calls.push({ method, sub, body });
+      if (broker.down) throw new HttpError(503, "down");
       if (sub === "/audio/inputs") return inputs;
       if (sub.startsWith("/audio/listen?owner=")) return sessions.filter((s) => s.owner === decodeURIComponent(sub.split("=")[1]));
       if (sub === "/audio/listen") {
@@ -89,7 +98,7 @@ async function setup(games: InstalledGame[], captions: CaptionSettings = { alway
     }
     return { status: r.status, json, buf };
   };
-  return { calls, sessions, inputs, events, listen, call, settings, casting, rooms, close: () => (server.close(), pcmServer.close()) };
+  return { calls, sessions, inputs, events, listen, call, settings, casting, rooms, commands, answer, broker, close: () => (server.close(), pcmServer.close()) };
 }
 
 test("listen: inputs before approval; listen needs the venue's OK; other apps' inputs are busy (409 without replace)", async () => {
@@ -223,6 +232,84 @@ test("box 0.42.0: captions go to the venue's caption TVs and the room a host cho
     await t.call("POST", "/internal/captions/follow", "tok-bingo", { room: "ZZZZ", on: false });
     assert.equal(t.settings.get().follow?.room, "KQ7P");
     assert.equal((await t.call("PUT", "/api/captions", "", { following: null })).json.following, undefined);
+  } finally {
+    t.close();
+  }
+});
+
+test("box 0.49.0: the Captions switch tells apps with captions.switch, on a change only; ok:false comes back as a note", async () => {
+  const withSwitch = (id: string) => manifest({ id, captions: { show: true, switch: true } });
+  const t = await setup(
+    [
+      game("captions", withSwitch("captions"), { captionsApproved: true }),
+      game("noflag", manifest({ id: "noflag" }), { captionsApproved: true }),
+      game("unapproved", withSwitch("unapproved")),
+      game("off", withSwitch("off"), { captionsApproved: true, enabled: false }),
+    ],
+    { always: [], style: {}, off: true },
+  );
+  try {
+    const on = await t.call("PUT", "/api/captions", "", { off: false });
+    assert.deepEqual([on.json.off, on.json.note], [false, undefined]);
+    assert.deepEqual(t.commands, [{ game: "captions", body: { command: "captions_switch", args: { on: true } } }]);
+    await t.call("PUT", "/api/captions", "", { off: false });
+    assert.equal(t.commands.length, 1, "already on: nothing sent");
+    await t.call("PUT", "/api/captions", "", { off: true });
+    assert.deepEqual(t.commands.at(-1)?.body, { command: "captions_switch", args: { on: false } });
+    t.answer.result = { ok: false, message: "No microphone." };
+    const refused = await t.call("PUT", "/api/captions", "", { off: false });
+    assert.deepEqual([refused.json.off, refused.json.note], [false, "Captions couldn't start: No microphone."]);
+    assert.equal(t.settings.get().off, undefined, "the switch still ends up on");
+    const offAgain = await t.call("PUT", "/api/captions", "", { off: true });
+    assert.deepEqual([offAgain.json.off, offAgain.json.note], [true, undefined], "no note for switching off");
+  } finally {
+    t.close();
+  }
+});
+
+test("box 0.49.0: switchApps says who is really listening, with the ended session's message; start: true sends the command again", async () => {
+  const t = await setup(
+    [
+      game("captions", manifest({ captions: { show: true, switch: true } }), { captionsApproved: true }),
+      game("typed", manifest({ id: "typed", name: "Typed", audio: undefined, captions: { show: true, switch: true } }), { captionsApproved: true }),
+      game("noflag", manifest({ id: "noflag" }), { captionsApproved: true }),
+    ],
+    { always: [], style: {} },
+    60_000,
+  );
+  const states =async () => (await t.call("GET", "/api/captions", "")).json.switchApps as unknown;
+  try {
+    assert.deepEqual(await states(), [
+      { id: "captions", name: "Captions", running: false },
+      { id: "typed", name: "Typed", running: false },
+    ]);
+    t.sessions.push({ id: "ls-1", owner: "app:captions", state: "ended", endedAt: "2026-12-03T01:00:00Z", message: "Older." });
+    t.sessions.push({ id: "ls-2", owner: "app:captions", state: "ended", endedAt: "2026-12-03T01:05:00Z", message: "The mic was unplugged." });
+    assert.deepEqual(((await states()) as unknown[])[0], { id: "captions", name: "Captions", running: false, message: "The mic was unplugged." });
+    t.sessions.push({ id: "ls-3", owner: "app:captions", state: "listening" });
+    await t.call("POST", "/internal/captions/show", "tok-typed", { text: "hi", final: true });
+    assert.deepEqual(await states(), [
+      { id: "captions", name: "Captions", running: true },
+      { id: "typed", name: "Typed", running: true },
+    ]);
+    t.broker.down = true;
+    assert.deepEqual(((await states()) as unknown[])[0], { id: "captions", name: "Captions", running: false });
+    t.broker.down = false;
+
+    assert.equal(t.commands.length, 0);
+    t.answer.result = { ok: false, message: "No microphone." };
+    const started = await t.call("PUT", "/api/captions", "", { start: true });
+    assert.deepEqual(t.commands.map((c) => [c.game, c.body]), [
+      ["captions", { command: "captions_switch", args: { on: true } }],
+      ["typed", { command: "captions_switch", args: { on: true } }],
+    ]);
+    assert.equal(started.json.note, "Captions couldn't start: No microphone. Typed couldn't start: No microphone.");
+    assert.equal(t.settings.get().off, undefined);
+    await t.call("PUT", "/api/captions", "", { off: true });
+    const n = t.commands.length;
+    const refused = await t.call("PUT", "/api/captions", "", { start: true });
+    assert.deepEqual([refused.status, refused.json.error], [409, "Captions are switched off."]);
+    assert.equal(t.commands.length, n, "nothing sent");
   } finally {
     t.close();
   }
