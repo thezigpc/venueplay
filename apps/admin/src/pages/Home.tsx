@@ -23,7 +23,8 @@ export function HomePage() {
   const providers = media.data?.providers ?? [];
   const on = (games.data ?? []).filter((g) => g.enabled);
   const playUrl = games.data?.[0]?.context.venue.playUrl;
-  const casting = route.rest[0] === "cast";
+  // #tonight/cast/<TV> or #tonight/newroom/<game>: the cast flow with that one already picked.
+  const casting = route.rest[0] === "cast" || route.rest[0] === "newroom";
   // Box 0.20.0: a room's host controls, opened by a scene, inside the admin with a way back.
   if (route.rest[0] === "host" && route.rest[1]) return <HostView url={route.rest[1]} title={route.rest[2] ?? "Host controls"} />;
 
@@ -122,7 +123,8 @@ export function HomePage() {
           games={games.data ?? []}
           displays={list}
           media={providers}
-          preselect={route.rest[1]}
+          preselect={route.rest[0] === "cast" ? route.rest[1] : undefined}
+          preselectGame={route.rest[0] === "newroom" ? route.rest[1] : undefined}
           onClose={() => {
             go("tonight");
             void displays.reload();

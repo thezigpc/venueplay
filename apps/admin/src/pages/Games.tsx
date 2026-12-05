@@ -1,10 +1,15 @@
 import { adminPath, isApp } from "@bargames/sdk";
 import { useState } from "react";
-import { api, ApiError, type Game, type UpdateInfo } from "../api";
+import { api, ApiError, type Game, type RoomsOverview, type UpdateInfo } from "../api";
+import { go } from "../nav";
+import { SwitchRow } from "../Switch";
 import { useAction, useLoad } from "../useLoad";
 import { GuestHostsCard } from "./GuestHosts";
 
-/** Games and apps in one list: a row each, with the rarely needed settings behind "More". */
+/**
+ * Games and apps: what's live, what needs attention, then a card each with big buttons. The
+ * rarely needed settings are in the panel behind each card's chevron.
+ */
 export function GamesPage() {
   const games = useLoad(api.games, 15_000);
   const updates = useLoad(api.updates);
@@ -20,13 +25,13 @@ export function GamesPage() {
   const [url, setUrl] = useState("");
   const [sub, setSub] = useState("");
   const [notes, setNotes] = useState<string[]>([]);
+  // The "Updated from…" lines of the banners: kept here, as a banner's game stops being "ready".
+  const [updated, setUpdated] = useState<Record<string, string>>({});
   const all = games.data ?? [];
   const updateOf = (g: Game) => updates.data?.games.find((u) => u.gameId === g.id);
-  const ready = all.filter((g) => {
-    const u = updateOf(g);
-    return u?.available && u.installed === g.manifest.version;
-  });
+  const banners = all.filter((g) => isReady(g, updateOf(g)) || updated[g.id]);
   const openRooms = (id: string) => rooms.data?.games.find((g) => g.id === id)?.rooms.length ?? 0;
+  const live = (rooms.data?.games ?? []).flatMap((g) => g.rooms.map((r) => ({ g, r })));
 
   const install = () =>
     run(async () => {
@@ -53,17 +58,20 @@ export function GamesPage() {
 
   /** Box 0.32.0: how many things an app says wait for staff (its attention items' counts). */
   const waiting = (id: string) => (attention.data?.items ?? []).filter((i) => i.source === id).reduce((n, i) => n + (i.count ?? 0), 0);
-  const list = (items: Game[]) =>
-    items.map((g) => (
-      <GameRow key={g.id} game={g} busy={busy} run={run} update={updateOf(g)} rooms={openRooms(g.id)} waiting={waiting(g.id)} open={open === g.id} toggle={() => setOpen(open === g.id ? "" : g.id)} />
-    ));
-  const gamesOnly = all.filter((g) => !isApp(g.manifest));
-  const apps = all.filter((g) => isApp(g.manifest));
+  const on = all.filter((g) => g.enabled);
+  const sections: [string, Game[]][] = [
+    ["Games", on.filter((g) => !isApp(g.manifest))],
+    ["Apps", on.filter((g) => isApp(g.manifest))],
+    ["Turned off", all.filter((g) => !g.enabled)],
+  ];
 
   return (
-    <div>
+    <div className="games-page">
       <div className="page-head">
         <h1>Games &amp; apps</h1>
+        <button type="button" disabled={checking || busy} onClick={check}>
+          {checking ? "Checking…" : "Check for updates"}
+        </button>
         <button type="button" className="primary" aria-expanded={adding} onClick={() => setAdding(!adding)}>
           Add a game or app
         </button>
@@ -89,39 +97,83 @@ export function GamesPage() {
         </p>
       ))}
 
-      <div className="card update-bar">
-        <span>
-          <b>{ready.length ? `${ready.length} update${ready.length === 1 ? "" : "s"} ready` : checked || "Updates"}</b>
-          <span className="muted">
-            {" "}
-            · {updates.data?.lastRun ? `last checked ${new Date(updates.data.lastRun).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "not checked yet"} · the box also checks every 6 hours
-          </span>
-        </span>
-        <button type="button" disabled={checking || busy} onClick={check}>
-          {checking ? "Checking…" : "Check for updates"}
-        </button>
-      </div>
-
-      {ready.length > 0 && (
-        <section className="card stack-gap update-ready">
-          <h2>
-            {ready.length} update{ready.length === 1 ? "" : "s"} ready
-          </h2>
-          {ready.map((g) => (
-            <div key={g.id}>
-              <UpdateBanner game={g} update={updateOf(g)} busy={busy} run={run} rooms={openRooms(g.id)} named />
-            </div>
+      {live.length > 0 && (
+        <section className="live-now stack-gap" aria-label="Live now">
+          <h2>Live now</h2>
+          {live.map(({ g, r }) => (
+            <LiveRoom key={`${g.id}/${r.code}`} g={g} r={r} game={all.find((x) => x.id === g.id)} />
           ))}
         </section>
       )}
 
-      <section className="card game-list">
-        {all.length === 0 && games.data && <p className="muted">Nothing installed yet. Use "Add a game or app".</p>}
-        {gamesOnly.length > 0 && <h2 className="list-head">Games</h2>}
-        {list(gamesOnly)}
-        {apps.length > 0 && <h2 className="list-head">Apps</h2>}
-        {list(apps)}
-      </section>
+      {banners.length > 0 && (
+        <section className="attention-list stack-gap" aria-label="Needs attention">
+          {banners.map((g) => (
+            <UpdateBanner key={g.id} game={g} update={updateOf(g)} busy={busy} run={run} named result={updated[g.id]} onResult={(line) => setUpdated((u) => ({ ...u, [g.id]: line }))} />
+          ))}
+        </section>
+      )}
+
+      {all.length === 0 && games.data && <p className="card muted">Nothing installed yet. Use "Add a game or app".</p>}
+      {/* One flat list, headings included, so a card keeps its open panel's typing when it changes section. */}
+      <div className="game-cards">
+        {sections.flatMap(([title, items]) =>
+          items.length
+            ? [
+                <h2 key={`section:${title}`}>{title}</h2>,
+                ...items.map((g) => <GameRow key={g.id} game={g} busy={busy} run={run} update={updateOf(g)} rooms={openRooms(g.id)} waiting={waiting(g.id)} open={open === g.id} toggle={() => setOpen(open === g.id ? "" : g.id)} />),
+              ]
+            : [],
+        )}
+      </div>
+
+      <p className="muted small-print foot-line">
+        {updates.data?.lastRun ? `Updates last checked ${new Date(updates.data.lastRun).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "Updates not checked yet"} · the box also checks every 6 hours.
+        {checked ? ` ${checked}` : ""}
+      </p>
+    </div>
+  );
+}
+
+const isReady = (game: Game, update?: UpdateInfo) => Boolean(update?.available && update.installed === game.manifest.version);
+
+function GameIcon({ name, url }: { name: string; url?: string }) {
+  return url ? (
+    <img className="game-icon" src={url} alt="" />
+  ) : (
+    <span className="game-icon" aria-hidden="true">
+      {name.slice(0, 1).toUpperCase()}
+    </span>
+  );
+}
+
+type LiveGame = RoomsOverview["games"][number];
+
+/** One open room. Hosting and casting stay on the Rooms list (on Tonight): these lead there. */
+function LiveRoom({ g, r, game }: { g: LiveGame; r: LiveGame["rooms"][number]; game?: Game }) {
+  const host = () => {
+    if (g.commands.includes("host_link") || g.commands.includes("cohost_link") || !r.hostUrl) go("tonight");
+    else window.open(r.hostUrl, "_blank", "noopener");
+  };
+  const tvs = r.tvs.length ? `on ${r.tvs.map((t) => t.name).join(", ")}` : "not on a TV";
+  return (
+    <div className="live-room">
+      <GameIcon name={g.name} url={game?.context.game.iconUrl} />
+      <div className="game-main">
+        <b>{g.name}</b> <span className="live-detail">room {r.code}</span>
+        <div className="live-detail game-sub">
+          {typeof r.players === "number" ? `${r.players} player${r.players === 1 ? "" : "s"} · ` : ""}
+          {tvs}
+        </div>
+      </div>
+      <div className="buttons">
+        <button type="button" className="primary" onClick={host}>
+          Host controls
+        </button>
+        <button type="button" onClick={() => go("tonight")}>
+          {r.tvs.length ? "Move TV" : "Put on a TV"}
+        </button>
+      </div>
     </div>
   );
 }
@@ -129,68 +181,117 @@ export function GamesPage() {
 function GameRow({ game, busy, run, update, rooms, waiting, open, toggle }: { game: Game; busy: boolean; run: (fn: () => Promise<unknown>) => void; update?: UpdateInfo; rooms: number; waiting: number; open: boolean; toggle: () => void }) {
   const name = game.context.game.displayName;
   const url = game.context.game.publicUrl;
-  const hasUpdate = Boolean(update?.available && update.installed === game.manifest.version);
-  const state = !game.enabled ? "Turned off" : rooms ? `${rooms} open room${rooms === 1 ? "" : "s"}` : game.state && game.state !== "running" ? game.state : "";
+  const app = isApp(game.manifest);
+  const state = !game.enabled ? "Turned off" : app ? (game.state && game.state !== "running" ? game.state : "Ready") : rooms ? `${rooms} open room${rooms === 1 ? "" : "s"}` : "No rooms open";
   const setOn = (on: boolean) => {
     if (!on && rooms && !window.confirm(`Turn ${name} off? Its ${rooms} open room${rooms === 1 ? "" : "s"} will close.`)) return;
     run(() => api.patchGame(game.id, { enabled: on }));
   };
+  const openLink = url && (
+    <a className="btn primary big-button" href={url} target="_blank" rel="noreferrer">
+      Open ↗
+    </a>
+  );
   return (
-    <div className={`game-row-wrap${game.enabled ? "" : " off"}`}>
-      <div className="game-row">
-        {game.context.game.iconUrl ? (
-          <img className="game-icon" src={game.context.game.iconUrl} alt="" />
-        ) : (
-          <span className="game-icon" aria-hidden="true">
-            {name.slice(0, 1).toUpperCase()}
-          </span>
-        )}
+    <div className={`game-card${game.enabled ? "" : " off"}`}>
+      <div className="game-card-row">
+        <GameIcon name={name} url={game.context.game.iconUrl} />
         <div className="game-main">
-          <b>{name}</b>
+          <b className="game-name">{name}</b>
           {waiting > 0 && game.enabled ? (
             <span className="count-badge" title={`${waiting} waiting for staff`}>
               {waiting}
             </span>
-          ) : null}{" "}
-          <span className="muted">{game.manifest.version}</span>
-          <div className="muted game-sub">
-            {url ? (
-              <a href={url} target="_blank" rel="noreferrer">
-                {url.replace(/^https?:\/\//, "")}
-              </a>
-            ) : (
-              game.host
-            )}
-            {state ? ` · ${state}` : ""}
+          ) : null}
+          <div className={`game-sub ${game.enabled && !app && rooms ? "ok" : "muted"}`}>
+            {state}
+            {isReady(game, update) ? " · Update ready" : ""}
           </div>
         </div>
-        {hasUpdate ? <span className="pill warn">Update ready</span> : game.enabled && update && !update.error ? <span className="pill ok">Up to date</span> : null}
-        {staffPage(game) && game.enabled && <OpenStaffPage game={game} />}
-        {adminPath(game.manifest) && game.enabled && <OpenSettings game={game} compact />}
-        <label className="toggle" title={game.enabled ? "On" : "Off"}>
-          <input type="checkbox" role="switch" checked={game.enabled} disabled={busy} onChange={(e) => setOn(e.target.checked)} aria-label={`${name} is ${game.enabled ? "on" : "off"}`} />
-          <span aria-hidden="true" />
-        </label>
-        <button type="button" className="ghost more" aria-expanded={open} aria-label={`More for ${name}`} onClick={toggle}>
-          <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="currentColor">
-            <circle cx="5" cy="12" r="2" />
-            <circle cx="12" cy="12" r="2" />
-            <circle cx="19" cy="12" r="2" />
-          </svg>
-        </button>
+        <div className="game-actions">
+          {!game.enabled ? (
+            <button type="button" className="big-button" disabled={busy} onClick={() => setOn(true)}>
+              Turn on
+            </button>
+          ) : app ? (
+            <>
+              {staffPage(game) ? <OpenStaffPage game={game} /> : openLink}
+              {adminPath(game.manifest) && <SettingsButton game={game} />}
+            </>
+          ) : (
+            <>
+              {openLink}
+              {/* No TV view, nothing the cast flow could put up. */}
+              {game.manifest.routes.table && (
+                <button type="button" className="big-button" onClick={() => go("tonight", "newroom", game.id)}>
+                  New room
+                </button>
+              )}
+            </>
+          )}
+          <button type="button" className="chevron" aria-expanded={open} aria-label={`${open ? "Less" : "More"} for ${name}`} onClick={toggle}>
+            <svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d={open ? "M6 15l6-6 6 6" : "M6 9l6 6 6-6"} />
+            </svg>
+          </button>
+        </div>
       </div>
-      {open && <GameCard game={game} busy={busy} run={run} update={update} embedded />}
+      {open && (
+        <div className="game-panel">
+          <div className="game-panel-top">
+            <div className="switch-list game-switches">
+              <SwitchRow label="On" checked={game.enabled} disabled={busy} onChange={setOn} />
+              <SwitchRow
+                label="Only at the venue"
+                sub={`The venue's Wi-Fi or a whitelisted address.${game.manifest.onSite ? " This app asks for it." : ""}`}
+                // Box 0.33.0: the venue's choice, else what the app asks for (null = no choice of its own).
+                checked={game.onSite ?? Boolean(game.manifest.onSite)}
+                disabled={busy}
+                onChange={(on) => run(() => api.patchGame(game.id, { onSite: on === Boolean(game.manifest.onSite) ? null : on }))}
+              />
+            </div>
+            <div className="game-facts">
+              <div className="muted game-sub">
+                {app ? "App" : "Game"} · version {game.manifest.version} · players use{" "}
+                {url ? (
+                  <a href={url} target="_blank" rel="noreferrer">
+                    {url.replace(/^https?:\/\//, "")}
+                  </a>
+                ) : (
+                  game.host
+                )}
+                {!game.verified && <span className="warn"> · unverified source</span>}
+              </div>
+              {game.enabled && <OwnPages game={game} />}
+            </div>
+          </div>
+          <GameCard game={game} busy={busy} run={run} update={update} />
+        </div>
+      )}
     </div>
   );
 }
 
-function UpdateBanner({ game, update, busy, run, rooms = 0, named = false }: { game: Game; update?: UpdateInfo; busy: boolean; run: (fn: () => Promise<unknown>) => void; rooms?: number; named?: boolean }) {
+/**
+ * An update line with its button. "named": the amber banner at the top of the page, whose
+ * result line the page keeps (result/onResult).
+ */
+function UpdateBanner({ game, update, busy, run, named = false, result, onResult }: { game: Game; update?: UpdateInfo; busy: boolean; run: (fn: () => Promise<unknown>) => void; named?: boolean; result?: string; onResult?: (line: string) => void }) {
   const [done, setDone] = useState("");
-  if (done) return <p className="ok">{done}</p>;
+  // A banner shows its result until a newer update is ready.
+  const finished = named ? (isReady(game, update) ? "" : result) : done;
+  if (finished) return <p className="ok">{named ? `${game.context.game.displayName}: ${finished}` : finished}</p>;
   if (!update || update.installed !== game.manifest.version) return null;
   if (update.error) return <p className="muted">Update check: {update.error}</p>;
-  if (!update.available) return update.note && update.note !== "up to date" ? <p className="muted">Update: {update.note}</p> : null;
-  const go = () => {
+  if (!update.available) {
+    if (update.note && update.note !== "up to date") return <p className="muted">Update: {update.note}</p>;
+    return game.enabled ? (
+      <p>
+        <span className="pill ok">Up to date</span>
+      </p>
+    ) : null;
+  }
+  const confirmAndUpdate = () => {
     const live = game.enabled ? "\n\nIt restarts, so open rooms close (players can start new ones a moment later)." : "";
     if (!window.confirm(`Update ${game.context.game.displayName} from ${update.installed} to ${update.latest}?${live}`)) return;
     run(async () => {
@@ -203,19 +304,34 @@ function UpdateBanner({ game, update, busy, run, rooms = 0, named = false }: { g
         if (!window.confirm(`${game.context.game.displayName} is ${e.message}.\n\nUpdate now anyway?`)) return;
         r = await api.updateGame(game.id, true);
       }
-      setDone(`Updated from ${r.from} to ${r.game.manifest.version}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`);
+      (onResult ?? setDone)(`Updated from ${r.from} to ${r.game.manifest.version}.${r.warnings.length ? ` ${r.warnings.join(" ")}` : ""}`);
     });
   };
+  const button = (
+    <button type="button" className="primary" disabled={busy} onClick={confirmAndUpdate}>
+      Update
+    </button>
+  );
+  if (named)
+    return (
+      <div className="attention-banner">
+        <div className="game-main">
+          <b>{game.context.game.displayName}: update ready</b>
+          <div className="attention-detail game-sub">
+            {update.installed} to {update.latest}
+            {game.enabled ? " · restarts it and closes its open rooms" : ""}
+            {update.note ? ` · ${update.note}` : ""}
+          </div>
+        </div>
+        {button}
+      </div>
+    );
   return (
     <div className="inline update">
       <b>
-        {named ? `${game.context.game.displayName}: ` : "Update available: "}
-        {update.installed} to {update.latest}
+        Update available: {update.installed} to {update.latest}
       </b>
-      {named && game.enabled && <span className="muted">Restarts it{rooms ? ` and closes its ${rooms} open room${rooms === 1 ? "" : "s"}` : ""}.</span>}
-      <button className="primary" disabled={busy} onClick={go}>
-        Update
-      </button>
+      {button}
       {update.note && <span className="muted">{update.note}</span>}
     </div>
   );
@@ -231,36 +347,21 @@ const staffPage = (game: Game): string | undefined => {
 };
 
 /** Opens the app's staff page, signed in as staff, in a new tab. */
-function OpenStaffPage({ game, long = false }: { game: Game; long?: boolean }) {
-  const [note, setNote] = useState("");
-  const open = () => {
-    const tab = window.open("about:blank", "_blank");
-    api.staffLink(game.id, staffPage(game)).then(
-      (r) => {
-        if (tab) tab.location.href = r.url;
-        else window.location.href = r.url;
-      },
-      (e: Error) => {
-        tab?.close();
-        setNote(e.message);
-      },
-    );
-  };
+function OpenStaffPage({ game }: { game: Game }) {
+  const { note, open } = useStaffLink(game);
   return (
-    <button type="button" className={long ? "primary" : undefined} onClick={open} title={note || `Open ${game.context.game.displayName}'s staff page`}>
-      {long ? `Open ${game.context.game.displayName} (staff) ↗` : "Open"}
+    <button type="button" className="primary big-button" onClick={() => open(staffPage(game))} title={note || `Open ${game.context.game.displayName}'s staff page`}>
+      Open (staff) ↗
     </button>
   );
 }
 
 /**
- * Opens the game's/app's own admin page, signed in as staff (SDK 0.7.0 games skip their
- * own password; older ones still ask for it).
+ * Opens a game's/app's page, signed in as staff (SDK 0.7.0 games skip their own password;
+ * older ones still ask for it). No path: its own admin page.
  */
-function OpenSettings({ game, compact = false }: { game: Game; compact?: boolean }) {
+function useStaffLink(game: Game) {
   const [note, setNote] = useState("");
-  // SDK 0.32.0: a link that needs a TV is only offered right after a cast (OnCastLinks).
-  const links = (game.manifest.adminLinks ?? []).filter((l) => !(l.onCast && l.path.includes("{tv}")));
   const open = (path?: string) => {
     // Open the tab now (inside the tap), or iPad Safari blocks it as a pop-up.
     const tab = window.open("about:blank", "_blank");
@@ -276,32 +377,43 @@ function OpenSettings({ game, compact = false }: { game: Game; compact?: boolean
       },
     );
   };
-  if (compact)
-    return (
-      <>
-        <button type="button" onClick={() => open()} title={note || `Open ${game.context.game.displayName}'s own settings`}>
-          Settings
-        </button>
+  return { note, open };
+}
+
+/** The card's "Settings" button: the game's/app's own admin page. */
+function SettingsButton({ game }: { game: Game }) {
+  const { note, open } = useStaffLink(game);
+  return (
+    <button type="button" className="big-button" onClick={() => open()} title={note || `Open ${game.context.game.displayName}'s own settings`}>
+      Settings
+    </button>
+  );
+}
+
+/** In the panel: its own settings and its other staff pages. */
+function OwnPages({ game }: { game: Game }) {
+  const { note, open } = useStaffLink(game);
+  // SDK 0.32.0: a link that needs a TV is only offered right after a cast (OnCastLinks).
+  const links = (game.manifest.adminLinks ?? []).filter((l) => !(l.onCast && l.path.includes("{tv}")));
+  const settings = Boolean(adminPath(game.manifest));
+  if (!settings && !links.length) return null;
+  return (
+    <>
+      <div className="buttons">
+        {settings && (
+          <button type="button" onClick={() => open()}>
+            Its own settings ↗
+          </button>
+        )}
+        {/* Box 0.38.0: the app's other staff pages (manifest adminLinks). */}
         {links.map((l) => (
-          <button key={l.path} type="button" onClick={() => open(l.path)} title={`Open ${game.context.game.displayName}: ${l.name}`}>
-            {l.name}
+          <button key={l.path} type="button" onClick={() => open(l.path)}>
+            {l.name} ↗
           </button>
         ))}
-      </>
-    );
-  return (
-    <p>
-      <button type="button" onClick={() => open()}>
-        Settings: {game.context.game.displayName} ↗
-      </button>
-      {/* Box 0.38.0: the app's other staff pages (manifest adminLinks). */}
-      {links.map((l) => (
-        <button key={l.path} type="button" onClick={() => open(l.path)}>
-          {l.name} ↗
-        </button>
-      ))}
-      {note && <small className="muted"> {note}</small>}
-    </p>
+      </div>
+      {note && <small className="muted">{note}</small>}
+    </>
   );
 }
 
@@ -356,15 +468,14 @@ function SecretSettings({ game }: { game: Game }) {
   );
 }
 
-function GameCard({ game, busy, run, update, embedded = false }: { game: Game; busy: boolean; run: (fn: () => Promise<unknown>) => void; update?: UpdateInfo; embedded?: boolean }) {
+/** The rest of a card's panel: updates, guest hosts, secrets, names and address, hours, removal. */
+function GameCard({ game, busy, run, update }: { game: Game; busy: boolean; run: (fn: () => Promise<unknown>) => void; update?: UpdateInfo }) {
   const slots = new Set(game.manifest.brandable);
   const [name, setName] = useState(game.branding.displayName ?? "");
   const [tagline, setTagline] = useState(game.branding.tagline ?? "");
   const [accent, setAccent] = useState(game.branding.accent ?? "");
   const [alias, setAlias] = useState(game.hostnameAlias ?? "");
   const [ownHost, setOwnHost] = useState(Boolean(game.ownHostname));
-  // Box 0.33.0: only for people at the venue (the venue's choice, else what the app asks for).
-  const [onSite, setOnSite] = useState(game.onSite ?? Boolean(game.manifest.onSite));
   // Box 0.35.0: only during business hours, with an early/late margin (minutes).
   const [hoursOnly, setHoursOnly] = useState(game.openHoursOnly ?? Boolean(game.manifest.openHoursOnly));
   const [early, setEarly] = useState(game.hoursMargin?.before ?? 0);
@@ -374,33 +485,14 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
   const label = (alias.trim().toLowerCase() || game.id);
   const current = game.hostnameAlias ?? game.id;
   const previewHost = game.host.startsWith(`${current}.`) || game.host.startsWith(`${current}-`) ? label + game.host.slice(current.length) : game.host;
-  const url = game.context.game.publicUrl;
 
   return (
-    <section className={embedded ? "game-detail" : "card"}>
-      {!embedded && (
-        <h2>
-          {url ? (
-            <a href={url} target="_blank" rel="noreferrer" title="Open the game's site">
-              {game.context.game.displayName} ↗
-            </a>
-          ) : (
-            game.context.game.displayName
-          )}{" "}
-          <small>{game.manifest.version}</small>
-        </h2>
-      )}
-      <p className="muted">
-        {isApp(game.manifest) ? "App · " : ""}
-        {game.host} · SDK level {game.manifest.sdk.level} · {game.state} · {game.verified ? "verified" : <span className="warn">unverified source</span>}
+    <div>
+      <p className="muted small-print">
+        SDK level {game.manifest.sdk.level} · {game.state}
+        {game.verified ? " · verified" : ""}
       </p>
       <UpdateBanner game={game} update={update} busy={busy} run={run} />
-      {!embedded && staffPage(game) && game.enabled && (
-        <p>
-          <OpenStaffPage game={game} long />
-        </p>
-      )}
-      {!embedded && adminPath(game.manifest) && <OpenSettings game={game} />}
       {game.manifest.guests && <GuestHostsCard gameId={game.id} embedded />}
       <SecretSettings game={game} />
       {slots.has("displayName") && (
@@ -446,14 +538,6 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
         </p>
       )}
       <label className="check">
-        <input type="checkbox" checked={onSite} onChange={(e) => setOnSite(e.target.checked)} />
-        Only at the venue
-        <small className="muted">
-          People must be on the venue's network, its public address or a whitelisted one, even when "Who can play" lets everyone else in from anywhere. Away from the venue it isn't listed and doesn't open.
-          {game.manifest.onSite ? " This app asks for it." : ""}
-        </small>
-      </label>
-      <label className="check">
         <input type="checkbox" checked={hoursOnly} onChange={(e) => setHoursOnly(e.target.checked)} />
         Only during business hours
         <small className="muted">
@@ -482,21 +566,16 @@ function GameCard({ game, busy, run, update, embedded = false }: { game: Game; b
           className="primary"
           disabled={busy}
           onClick={() =>
-            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}), onSite: onSite === Boolean(game.manifest.onSite) ? null : onSite, openHoursOnly: hoursOnly === Boolean(game.manifest.openHoursOnly) ? null : hoursOnly, hoursMargin: early || late ? { before: early, after: late } : null }))
+            run(() => api.patchGame(game.id, { branding: { displayName: name || undefined, tagline: tagline || undefined, accent: accent || undefined }, hostnameAlias: alias || null, ...(pathCapable ? { ownHostname: ownHost } : {}), openHoursOnly: hoursOnly === Boolean(game.manifest.openHoursOnly) ? null : hoursOnly, hoursMargin: early || late ? { before: early, after: late } : null }))
           }
         >
           Save
         </button>
-        {!embedded && (
-        <button disabled={busy} onClick={() => run(() => api.patchGame(game.id, { enabled: !game.enabled }))}>
-          {game.enabled ? "Turn off" : "Turn on"}
-        </button>
-        )}
         <button className="danger" disabled={busy} onClick={() => confirm(`Remove ${game.manifest.name}? Its data is kept.`) && run(() => api.removeGame(game.id))}>
           Remove
         </button>
       </div>
-    </section>
+    </div>
   );
 }
 

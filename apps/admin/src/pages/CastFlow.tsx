@@ -13,10 +13,11 @@ const IDLE = "__idle__";
 
 type Result = { lines: string[]; hostUrl?: string; pairHint?: boolean; ok: boolean; cast?: { game: Game; tvs: string[] } };
 
-export function CastFlow({ games, displays, media, preselect, onClose }: { games: Game[]; displays: Display[]; media: MediaProvider[]; preselect?: string; onClose: () => void }) {
+export function CastFlow({ games, displays, media, preselect, preselectGame, onClose }: { games: Game[]; displays: Display[]; media: MediaProvider[]; preselect?: string; preselectGame?: string; onClose: () => void }) {
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table);
   const providers = media.filter((p) => games.some((g) => g.id === p.gameId && g.enabled));
-  const [what, setWhat] = useState("");
+  // Games & apps "New room": that game is already picked.
+  const [what, setWhat] = useState(preselectGame ? `game:${preselectGame}` : "");
   const [room, setRoom] = useState(NEW);
   const [typed, setTyped] = useState("");
   const [preset, setPreset] = useState("");
@@ -42,7 +43,8 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
       (s) => setRooms(s.rooms ?? []),
       () => setRooms([]),
     );
-  }, [what]); // eslint-disable-line react-hooks/exhaustive-deps
+    // game?.id: a preselected game is only there once the games have loaded.
+  }, [what, game?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Escape closes it, like any dialog.
   useEffect(() => {
