@@ -182,7 +182,7 @@ function GameRow({ game, busy, run, update, rooms, waiting, open, toggle }: { ga
   const name = game.context.game.displayName;
   const url = game.context.game.publicUrl;
   const app = isApp(game.manifest);
-  const state = !game.enabled ? "Turned off" : app ? (game.state && game.state !== "running" ? game.state : "Ready") : rooms ? `${rooms} open room${rooms === 1 ? "" : "s"}` : "No rooms open";
+  const state = !game.enabled ? "Turned off" : game.state && game.state !== "running" ? game.state : app ? "Ready" : rooms ? `${rooms} open room${rooms === 1 ? "" : "s"}` : "No rooms open";
   const setOn = (on: boolean) => {
     if (!on && rooms && !window.confirm(`Turn ${name} off? Its ${rooms} open room${rooms === 1 ? "" : "s"} will close.`)) return;
     run(() => api.patchGame(game.id, { enabled: on }));

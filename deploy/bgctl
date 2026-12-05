@@ -62,6 +62,13 @@ for img in bargames bargames-broker; do
   docker manifest inspect "ghcr.io/$OWNER/$img:$target" > /dev/null 2>&1 || fail "ghcr.io/$OWNER/$img:$target can't be pulled (not published yet, or the package isn't public)"
 done
 
+# A box on the Nvidia runtime can't start a container while the host's Nvidia libraries and
+# the loaded kernel module disagree (Ubuntu updated the driver; no reboot since). The
+# running containers don't notice, an update's restart does. Stop before changing anything.
+if grep -q '^BROKER_RUNTIME=nvidia' "$ENV_FILE" 2>/dev/null && command -v nvidia-smi > /dev/null 2>&1 && ! nvidia-smi > /dev/null 2>&1; then
+  fail "the Nvidia driver isn't usable (usually: it was updated and the box hasn't been restarted since). Restart the box, then update again. Nothing was changed."
+fi
+
 # Snapshot the whole deploy folder (compose, .env, bgctl, host helpers, core/broker data).
 # Game data lives in Docker volumes and isn't touched by an update. Bluetooth pairings
 # (data/bluetooth) are left out: they're root-only, so reading them would fail without
@@ -76,8 +83,15 @@ say "snapshot: $snap"
 rollback() {
   say "rolling back to $current…"
   tar -xzf "$snap" -C "$here"
-  docker compose --project-directory "$here" -f "$here/docker-compose.yml" up -d --remove-orphans || true
-  fail "$1 (rolled back to $current; snapshot kept at $snap)"
+  if docker compose --project-directory "$here" -f "$here/docker-compose.yml" up -d --remove-orphans; then
+    fail "$1 (rolled back to $current; snapshot kept at $snap)"
+  fi
+  # The old release won't start either (box 0.51.1): try once without the GPU runtime so
+  # the venue isn't left dark, and say plainly what state the box is in.
+  if BROKER_RUNTIME=runc docker compose --project-directory "$here" -f "$here/docker-compose.yml" up -d --remove-orphans; then
+    fail "$1 (rolled back to $current, started WITHOUT the GPU runtime because it wouldn't start with it; restart the box; snapshot kept at $snap)"
+  fi
+  fail "$1, and $current would not start again either: THE BOX IS DOWN. Files are back at $current; see 'docker compose ps' in $here; snapshot kept at $snap"
 }
 
 # This release's deploy files, from its tag (fall back to main for a release without one).
