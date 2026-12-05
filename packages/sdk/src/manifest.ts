@@ -28,6 +28,11 @@ export interface AdminLink {
   name: string;
   /** SDK 0.32.0: offered right after staff cast you; "{tv}" in the path is the TV's id. */
   onCast?: boolean;
+  /**
+   * SDK 0.33.0 (box 0.51.0): with `onCast`, the device that cast you to one TV goes straight to this
+   * page (no tap). At most one link per app. Several TVs at once: the buttons, as before.
+   */
+  autoOpen?: boolean;
 }
 
 /** SDK 0.32.0: a step staff can add to a scene, sent as one of your own commands. */
@@ -288,7 +293,8 @@ export interface GameManifest {
   /**
    * SDK 0.27.0: more links to your pages in the box admin's entry for you, besides routes.admin (at most 6).
    * `onCast` (SDK 0.32.0): the admin also offers the link right after staff put you on a TV, one per TV;
-   * "{tv}" in its path (only with `onCast`) becomes that TV's id.
+   * "{tv}" in its path (only with `onCast`) becomes that TV's id. `autoOpen` (SDK 0.33.0, one link at most):
+   * the device that cast you to a single TV opens that link by itself.
    */
   adminLinks?: AdminLink[];
   /** SDK 0.21.0: buttons for your own room commands on the box's Rooms page. */
@@ -548,10 +554,12 @@ export function validateManifest(input: unknown): ManifestResult {
     if (!Array.isArray(m.adminLinks) || m.adminLinks.length > 6) errors.push("adminLinks: a list of at most 6 { path, name }");
     else {
       const out = (m.adminLinks as unknown[])
-        .filter((l): l is AdminLink => isObj(l) && typeof l.path === "string" && l.path.startsWith("/") && !l.path.startsWith("//") && typeof l.name === "string" && Boolean(l.name.trim()) && l.name.length <= 60 && (l.onCast === undefined || typeof l.onCast === "boolean"))
-        .map((l) => ({ path: l.path, name: l.name.trim(), ...(l.onCast ? { onCast: true } : {}) }));
-      if (out.length !== m.adminLinks.length) errors.push('adminLinks[]: { "path": "/counter", "name": "Counter screen", "onCast"?: true }');
+        .filter((l): l is AdminLink => isObj(l) && typeof l.path === "string" && l.path.startsWith("/") && !l.path.startsWith("//") && typeof l.name === "string" && Boolean(l.name.trim()) && l.name.length <= 60 && (l.onCast === undefined || typeof l.onCast === "boolean") && (l.autoOpen === undefined || typeof l.autoOpen === "boolean"))
+        .map((l) => ({ path: l.path, name: l.name.trim(), ...(l.onCast ? { onCast: true } : {}), ...(l.autoOpen ? { autoOpen: true } : {}) }));
+      if (out.length !== m.adminLinks.length) errors.push('adminLinks[]: { "path": "/counter", "name": "Counter screen", "onCast"?: true, "autoOpen"?: true }');
       else if (out.some((l) => l.path.includes("{tv}") && !l.onCast)) errors.push('adminLinks[]: {tv} needs "onCast": true');
+      else if (out.some((l) => l.autoOpen && !l.onCast)) errors.push('adminLinks[]: "autoOpen" needs "onCast": true');
+      else if (out.filter((l) => l.autoOpen).length > 1) errors.push('adminLinks[]: at most one link with "autoOpen"');
       else if (out.length) adminLinks = out;
     }
   }

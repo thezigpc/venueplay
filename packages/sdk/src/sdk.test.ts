@@ -1554,6 +1554,17 @@ test("SDK 0.32.0: manifest adminLinks onCast and {tv}", () => {
   assert.ok(!validateManifest({ ...base, adminLinks: [{ path: "/staff", name: "x", onCast: "yes" }] }).ok);
 });
 
+test("SDK 0.33.0: manifest adminLinks autoOpen", () => {
+  const base = { id: "movies", name: "Movies", kind: "app", version: "0.1.0", image: "ghcr.io/acme/movies:0.1.0", port: 3000, sdk: { version: "0.33.0", level: 2 }, routes: { player: "/" } };
+  const ok = validateManifest({ ...base, adminLinks: [{ path: "/staff#tv={tv}", name: "Pick a movie", onCast: true, autoOpen: true }, { path: "/lists", name: "Lists", autoOpen: false }] });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(ok.manifest.adminLinks, [{ path: "/staff#tv={tv}", name: "Pick a movie", onCast: true, autoOpen: true }, { path: "/lists", name: "Lists" }]);
+  const errs = (adminLinks: unknown) => { const r = validateManifest({ ...base, adminLinks }); return r.ok ? [] : r.errors; };
+  assert.ok(errs([{ path: "/staff", name: "x", autoOpen: true }]).includes('adminLinks[]: "autoOpen" needs "onCast": true'));
+  assert.ok(errs([{ path: "/a", name: "a", onCast: true, autoOpen: true }, { path: "/b", name: "b", onCast: true, autoOpen: true }]).includes('adminLinks[]: at most one link with "autoOpen"'));
+  assert.ok(errs([{ path: "/a", name: "a", onCast: true, autoOpen: "yes" }]).length > 0);
+});
+
 test("SDK 0.27.0: manifest views and adminLinks; bg.screen(req).view", async () => {
   const base = { id: "checkin", name: "Check-in", version: "1.0.0", kind: "app", image: "x", port: 3000, routes: { player: "/", table: "/kiosk", admin: "/admin" }, sdk: { level: 2, version: "0.27.0" } };
   const ok = validateManifest({ ...base, views: [{ id: "counter", name: "Counter (staff)", path: "/counter", touch: true, staff: true }], adminLinks: [{ path: "/counter", name: "Counter screen" }] });

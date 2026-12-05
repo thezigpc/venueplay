@@ -3,7 +3,7 @@ import { isApp } from "@bargames/sdk";
 import { MediaControls, useMediaItems } from "./MediaControls";
 import { Remote, TvApps } from "./Remote";
 import { RoomDevices, TvCaptions } from "./RoomDevices";
-import { OnCastLinks, castLinks } from "./OnCastLinks";
+import { OnCastLinks, castLinks, openCastLink } from "./OnCastLinks";
 import { go } from "../nav";
 import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings, type VideoEnds } from "../api";
 
@@ -602,6 +602,11 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
       if (res?.ok && r.created && r.hostUrl && !castLinks(g).length) {
         setMsg(`Room ${r.roomCode} is on the TV. Opening the host screen…`);
         window.location.assign(r.hostUrl);
+        return;
+      }
+      // SDK 0.33.0: the app has a page for whoever cast it: this device goes there.
+      if (res?.ok && (await openCastLink(g, [d.id]))) {
+        setMsg(`${g.context.game.displayName} is on the TV. Opening its controls…`);
         return;
       }
       setMsg(

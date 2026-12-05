@@ -21,6 +21,20 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.33.0 (box 0.51.0: the device that casts you opens your page)
+
+- **Open by itself after a cast.** Add `"autoOpen": true` to one `onCast` link and the phone
+  or iPad that put you on a TV goes straight to that page, in the same tab, with no tap:
+
+  ```json
+  "adminLinks": [{ "path": "/staff#tv={tv}", "name": "Pick a movie", "onCast": true, "autoOpen": true }]
+  ```
+
+  Rules: it needs `onCast`; at most one link per app has it; it happens only when the cast
+  went to exactly one TV and worked (several TVs: the buttons, as before), and only on the
+  device that did the cast. An older box ignores the flag and shows the button. Staff come
+  back to the admin with Back, so give that page what they need to run the TV.
+
 ## What's new in SDK 0.32.0 (box 0.50.0: after a video, cast links, scene actions)
 
 - **When your video ends.** The venue chooses where the TV goes once your video ends or is

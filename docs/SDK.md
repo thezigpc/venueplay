@@ -115,7 +115,8 @@ that finishes by itself counts once `videoStatus` has read stopped or error twic
 
 **Admin links (SDK 0.27.0):** `"adminLinks": [{ "path": "/counter", "name": "Counter screen" }]`
 (at most 6) adds buttons to your entry in the box admin that open those pages signed in as
-staff. SDK 0.32.0 (box 0.50.0): with `"onCast": true` the admin also offers the link right
+staff. SDK 0.33.0 (box 0.51.0): `"autoOpen": true` on one `onCast` link makes the device that cast
+you to a single TV open that page by itself. SDK 0.32.0 (box 0.50.0): with `"onCast": true` the admin also offers the link right
 after staff put you on a TV, one button per TV, and `{tv}` in the path (only with `onCast`)
 becomes that TV's id, URL-encoded: `{ "path": "/staff#tv={tv}", "name": "Remote", "onCast": true }`.
 A link with `{tv}` isn't shown anywhere else.

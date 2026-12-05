@@ -5,7 +5,7 @@ import { isApp } from "@bargames/sdk";
 import { useEffect, useState } from "react";
 import { api, type Display, type Game, type MediaProvider, type RoomSummary } from "../api";
 import { useMediaItems } from "./MediaControls";
-import { OnCastLinks, castLinks } from "./OnCastLinks";
+import { OnCastLinks, castLinks, openCastLink } from "./OnCastLinks";
 
 const NEW = "__new__";
 const TYPED = "__typed__";
@@ -98,6 +98,11 @@ export function CastFlow({ games, displays, media, preselect, onClose }: { games
         if (r.created && r.hostUrl && !castLinks(game).length && entries.some(([, v]) => v.ok)) {
           setResult({ ok: true, lines: [`New room ${r.roomCode} is on the TV. Opening the host screen…`] });
           window.location.assign(r.hostUrl);
+          return;
+        }
+        // SDK 0.33.0: one TV, and the app has a page for whoever cast it: this device goes there.
+        if (!failed.length && (await openCastLink(game, entries.map(([id]) => id)))) {
+          setResult({ ok: true, lines: [`${game.context.game.displayName} is on the TV. Opening its controls…`] });
           return;
         }
         const head = isGame ? `${r.created ? "New room" : "Room"} ${r.roomCode}` : game.context.game.displayName;

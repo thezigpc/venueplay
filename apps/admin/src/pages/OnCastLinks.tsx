@@ -6,6 +6,22 @@ import { api, type Game } from "../api";
 
 export const castLinks = (game: Game | undefined) => (game?.manifest.adminLinks ?? []).filter((l) => l.onCast);
 
+/**
+ * SDK 0.33.0: the link this device opens by itself after casting the app to exactly one TV
+ * (manifest adminLinks `autoOpen`). Same tab: a tab opened after an await is blocked on iPads.
+ */
+export async function openCastLink(game: Game | undefined, tvs: string[]): Promise<boolean> {
+  const link = tvs.length === 1 ? castLinks(game).find((l) => l.autoOpen) : undefined;
+  if (!game || !link) return false;
+  try {
+    const r = await api.staffLink(game.id, link.path.replaceAll("{tv}", encodeURIComponent(tvs[0]!)));
+    window.location.assign(r.url);
+    return true;
+  } catch {
+    return false; // the buttons are still there
+  }
+}
+
 export function OnCastLinks({ game, tvs }: { game: Game | undefined; tvs: { id: string; name: string }[] }) {
   const [note, setNote] = useState("");
   const links = castLinks(game);
