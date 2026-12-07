@@ -1261,6 +1261,8 @@ export function createApp(d: AppDeps) {
     mode: HostMode;
   }
   interface SceneRun {
+    /** Box 0.51.2: the game steps that worked, with the TVs they reached. */
+    casts?: { gameId: string; tvs: string[] }[];
     id: string;
     sceneId: string;
     name: string;
@@ -1391,6 +1393,9 @@ export function createApp(d: AppDeps) {
           // One room on every TV of the step.
           const r = await castGame(a.gameId, { displayIds: a.tvs }, { firstJoinerHosts: true });
           for (const tv of a.tvs) steps.push({ step: `${tv}: ${a.gameId}`, ok: r.results[tv]?.ok !== false, message: r.results[tv]?.message });
+          // Box 0.51.2: which TVs it reached, so the admin that ran the scene can offer (or open) the app's cast links.
+          const reached = a.tvs.filter((tv) => r.results[tv]?.ok === true);
+          if (reached.length) (run.casts ??= []).push({ gameId: a.gameId, tvs: reached });
           if (a.host) {
             // Box 0.20.0: the room's host link (a new room is "first joiner hosts"); an app's host page.
             const game = d.games.get(a.gameId);

@@ -9,6 +9,7 @@ import { inputLabel } from "./Displays";
 import { useLoad } from "../useLoad";
 import { SwitchRow } from "../Switch";
 import { ChooseTvs } from "./ChooseTvs";
+import { OnCastLinks, castLinks, openCastLink } from "./OnCastLinks";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "scene";
@@ -242,6 +243,8 @@ export function ScenesCard({ games, displays: allDisplays, manage = true }: { ga
   const [editing, setEditing] = useState<{ scene: Scene; isNew: boolean }>();
   const [running, setRunning] = useState<SceneRun>();
   const [hostOffer, setHostOffer] = useState<SceneRun["host"]>();
+  /** Box 0.51.2: the apps a scene put on TVs that have links for whoever cast them. */
+  const [castOffer, setCastOffer] = useState<{ game: Game; tvs: string[] }[]>([]);
   const list = scenes.data?.scenes ?? [];
   const preset = scenes.data?.presets.find((p) => p.id === "closing-time");
   const castable = games.filter((g) => g.enabled && g.manifest.routes.table);
@@ -254,11 +257,25 @@ export function ScenesCard({ games, displays: allDisplays, manage = true }: { ga
       if (r.host.mode === "open") openHost(r.host);
       else setHostOffer(r.host);
     }
+    // Box 0.51.2: the scene put apps with cast links on TVs. One app that opens by itself
+    // (autoOpen) on exactly one TV: this device goes there, as after a cast. Anything else
+    // (several TVs, several such apps, host controls already opening): the buttons.
+    if (r.cancelled) return;
+    const byGame = new Map<string, Set<string>>();
+    for (const c of r.casts ?? []) for (const tv of c.tvs) (byGame.get(c.gameId) ?? byGame.set(c.gameId, new Set()).get(c.gameId)!).add(tv);
+    const offers = [...byGame].flatMap(([id, tvs]) => {
+      const game = games.find((g) => g.id === id);
+      return game && castLinks(game).length ? [{ game, tvs: [...tvs] }] : [];
+    });
+    const auto = offers.filter((o) => castLinks(o.game).some((l) => l.autoOpen));
+    setCastOffer(offers);
+    if (auto.length === 1 && auto[0]!.tvs.length === 1 && r.host?.mode !== "open") void openCastLink(auto[0]!.game, auto[0]!.tvs);
   };
   const apply = async (s: Scene) => {
     if (endsRooms(s, list) && !window.confirm(`${s.name}: this ends open rooms. Go ahead?`)) return;
     setMsg(`Applying ${s.name}…`);
     setHostOffer(undefined);
+    setCastOffer([]);
     try {
       let r = await api.applyScene(s.id);
       while (!r.finished) {
@@ -358,6 +375,9 @@ export function ScenesCard({ games, displays: allDisplays, manage = true }: { ga
           </button>
         </p>
       )}
+      {castOffer.map((o) => (
+        <OnCastLinks key={o.game.id} game={o.game} tvs={o.tvs.map((id) => ({ id, name: displays.find((x) => x.id === id)?.label || displays.find((x) => x.id === id)?.name || id }))} />
+      ))}
       {msg && <p className="muted">{msg}</p>}
     </section>
   );

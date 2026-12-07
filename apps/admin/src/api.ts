@@ -238,6 +238,8 @@ export interface SceneRun {
   cancelled?: boolean;
   steps: { step: string; ok: boolean; message?: string }[];
   host?: { gameId: string; name: string; code?: string; url: string; mode: HostMode };
+  /** Box 0.51.2: the game steps that worked, with the TVs they reached. */
+  casts?: { gameId: string; tvs: string[] }[];
 }
 /** Box 0.16.0: closing time, Sunday night first; "" = not that night. */
 export interface Closing {
