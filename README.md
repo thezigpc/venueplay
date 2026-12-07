@@ -3,6 +3,7 @@
 A self-hosted game-night box for venues. It runs these services:
 - it **hosts** web games in sandboxed containers;
 - it **gates** them to the venue's network with Cloudflare Tunnel, venue-IP checks and a PIN;
+- it **serves HTTPS** itself on port 443 with an uploaded or Let's Encrypt certificate, for split DNS on the venue's Wi-Fi or port forwarding ([docs/HTTPS.md](docs/HTTPS.md));
 - it **casts** big-screen views to the venue's TVs (Roku first);
 - it **connects** game events to Home Assistant;
 - an iPad page controls all of it.

@@ -44,6 +44,7 @@ import { ADMIN_COOKIE, AdminAuth, readCookie, REMEMBER_MS } from "./auth.js";
 /** Box 0.19.3: the admin session in a header, for browsers that drop the cookie. */
 const ADMIN_SESSION_HEADER = "x-bargames-admin-session";
 import type { CloudflareService } from "./cloudflare/service.js";
+import { TlsError, type TlsService } from "./tls.js";
 import type { EventBus } from "./events.js";
 import { GameRegistry, HttpError } from "./games.js";
 import { certificateWarning, checkPattern, hostFor } from "./hostnames.js";
@@ -70,6 +71,8 @@ export interface AppDeps {
   bus: EventBus;
   auth: AdminAuth;
   cloudflare: CloudflareService;
+  /** Box HTTPS (docs/HTTPS.md): the box's own certificate. Absent: /api/tls answers 501. */
+  tls?: TlsService;
   log: Logger;
   config: {
     gatewayToken: string;
@@ -557,8 +560,10 @@ export function createApp(d: AppDeps) {
     "/internal/gateway-config",
     h((req, res) => {
       if (!safeEqual(bearer(req.headers.authorization), d.config.gatewayToken)) throw new HttpError(401, "bad gateway token");
-      res.json(
-        buildGatewayConfig({
+      // Holds the HTTPS key (when on): only for the gateway, never logged.
+      const tls = d.tls?.gatewayTls();
+      res.json({
+        ...buildGatewayConfig({
           venue: d.state.venue.get(),
           access: d.state.access.get(),
           games: d.games.list(),
@@ -573,7 +578,8 @@ export function createApp(d: AppDeps) {
           guests: gatewayGuests(),
           screenKey: screenKey(d.config.brokerToken),
         }),
-      );
+        ...(tls ? { tls } : {}),
+      });
     }),
   );
 
@@ -1040,6 +1046,17 @@ export function createApp(d: AppDeps) {
 
   /** TV health: a TV offline for more than 10 minutes becomes a box attention item. */
   const offlineSince = new Map<string, number>();
+  let tvItems: { level: "warn"; message: string }[] = [];
+  /** The box's own items: TVs offline, and the HTTPS certificate (expiring, expired, renewal failed). */
+  const refreshBoxAttention = () => {
+    const items = [...tvItems, ...(d.tls?.attention() ?? [])];
+    if (items.length) attention.set("_box", items);
+    else attention.delete("_box");
+  };
+  app.locals.refreshBoxAttention = refreshBoxAttention;
+  refreshBoxAttention();
+  const boxAttentionTimer = setInterval(refreshBoxAttention, 3_600_000);
+  boxAttentionTimer.unref();
   const sweepTvHealth = async (now = Date.now()) => {
     const list = (await brokerCall("GET", "/displays?health=1").catch(() => undefined)) as { id: string; name: string; label?: string; health?: { online?: boolean } }[] | undefined;
     if (!Array.isArray(list)) return;
@@ -1057,8 +1074,8 @@ export function createApp(d: AppDeps) {
       if (mins >= 10) items.push({ level: "warn", message: (tv.label || tv.name) + " has been offline for " + (mins >= 120 ? Math.floor(mins / 60) + " hours" : mins + " minutes") + "." });
     }
     for (const id of offlineSince.keys()) if (!seen.has(id)) offlineSince.delete(id);
-    if (items.length) attention.set("_box", items);
-    else attention.delete("_box");
+    tvItems = items;
+    refreshBoxAttention();
   };
   const healthTimer = setInterval(() => void sweepTvHealth().catch(() => undefined), 60_000);
   healthTimer.unref();
@@ -1904,6 +1921,63 @@ export function createApp(d: AppDeps) {
    */
   app.get("/api/tailscale", (_req, res) => res.json({ built: false }));
 
+  // ------------------------------------------------------------ HTTPS on the box (docs/HTTPS.md)
+
+  /** The box's own IPv4 LAN addresses, from what the Wi-Fi page shows (host helper's status). */
+  const lanAddresses = (): string[] => {
+    const st = wifiView().status as { adapters?: { addresses?: unknown }[]; cables?: { addresses?: unknown }[] } | undefined;
+    const all = [...(st?.cables ?? []), ...(st?.adapters ?? [])].flatMap((x) => (Array.isArray(x?.addresses) ? x.addresses : []));
+    return [...new Set(all.filter((a): a is string => typeof a === "string" && isIP(a) === 4))];
+  };
+  const tlsService = (): TlsService => {
+    if (!d.tls) throw new HttpError(501, "HTTPS isn't available on this core");
+    return d.tls;
+  };
+  const tlsCall = async <T>(fn: () => Promise<T>): Promise<T> => {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof TlsError) throw new HttpError(e.status, e.message);
+      throw e;
+    }
+  };
+  const tlsView = () => tlsService().view(lanAddresses());
+  app.get("/api/tls", h((_req, res) => res.json(tlsView())));
+  /** { cert, key }: the venue's own certificate (PEM). The key is never sent back. */
+  app.put(
+    "/api/tls",
+    h(async (req, res) => {
+      await tlsCall(() => tlsService().upload(req.body?.cert, req.body?.key));
+      refreshBoxAttention();
+      res.json(tlsView());
+    }),
+  );
+  /** { email?, agree: true }: Let's Encrypt, in the background (GET shows how it went). */
+  app.post(
+    "/api/tls/letsencrypt",
+    h(async (req, res) => {
+      await tlsCall(() => tlsService().letsEncrypt({ email: req.body?.email, agree: req.body?.agree }));
+      res.status(202).json(tlsView());
+    }),
+  );
+  app.post(
+    "/api/tls/renew",
+    h(async (_req, res) => {
+      await tlsCall(() => tlsService().letsEncrypt({ renew: true }));
+      res.status(202).json(tlsView());
+    }),
+  );
+  app.delete(
+    "/api/tls",
+    h(async (_req, res) => {
+      await tlsService().off();
+      refreshBoxAttention();
+      res.json(tlsView());
+    }),
+  );
+  /** Split DNS: where each of the box's names points from here. */
+  app.get("/api/tls/check", h(async (_req, res) => res.json(await tlsService().check(lanAddresses()))));
+
   // ------------------------------------------------------------ venue
 
   const venueView = (v: VenueSettings) => {
@@ -2367,7 +2441,8 @@ export function createApp(d: AppDeps) {
     return p || undefined;
   };
   const sendBackup = async (req: Request, res: Response, by: string) => {
-    const b = await createBackup(backupDeps());
+    // The HTTPS key goes only into a backup with a passphrase.
+    const b = await createBackup({ ...backupDeps(), encrypted: Boolean(passphraseOf(req)) });
     const file = packBackup(b, passphraseOf(req));
     d.log.info("backup", "settings backup made", { by, bytes: file.length, encrypted: Boolean(passphraseOf(req)), skipped: b.skipped.length });
     res.set({ "content-type": "application/octet-stream", "content-disposition": `attachment; filename="${backupName()}"`, "cache-control": "no-store", "x-backup-skipped": encodeURIComponent(JSON.stringify(b.skipped)) });

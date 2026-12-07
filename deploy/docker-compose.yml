@@ -50,8 +50,12 @@ services:
       LOG_LEVEL: ${LOG_LEVEL:-info}
     ports:
       # LAN, out of the box: http://<box IP>/ opens the admin console (first-run setup,
-      # then login). 7080 stays for the broker's Chromium and development.
-      - "80:7080"
+      # then login). Ports 80 and 443 are the "direct" listeners (box HTTPS, docs/HTTPS.md):
+      # visitors judged by their own address, CF-Connecting-IP ignored; 80 sends names the
+      # box's certificate covers to HTTPS. 7080 stays for the tunnel, the broker's Chromium
+      # and development.
+      - "80:7081"
+      - "443:7443"
       - "7080:7080"
     networks: [bargames]
     depends_on:

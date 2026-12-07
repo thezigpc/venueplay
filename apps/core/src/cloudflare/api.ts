@@ -1,5 +1,6 @@
 // Minimal Cloudflare v4 API client: just what the setup wizard needs.
 // Token permissions: Account › Cloudflare Tunnel › Edit, Zone › DNS › Edit, Zone › Zone › Read.
+// DNS › Edit also covers the TXT records for Let's Encrypt's DNS check (box HTTPS, tls.ts).
 
 export const CF_API = "https://api.cloudflare.com/client/v4";
 
@@ -133,6 +134,14 @@ export class CloudflareApi {
 
   async createCname(zoneId: string, name: string, target: string): Promise<CfDnsRecord> {
     return (await this.call<CfDnsRecord>("POST", `/zones/${zoneId}/dns_records`, { type: "CNAME", name, content: target, proxied: true, ttl: 1, comment: "Bar Games box (managed)" })).result;
+  }
+
+  /**
+   * Box HTTPS (tls.ts): a Let's Encrypt challenge record, `_acme-challenge.<one of the box's
+   * hostnames>`, not proxied, TTL 60. Deleted again by its id when the challenge ends.
+   */
+  async createTxt(zoneId: string, name: string, content: string): Promise<CfDnsRecord> {
+    return (await this.call<CfDnsRecord>("POST", `/zones/${zoneId}/dns_records`, { type: "TXT", name, content, proxied: false, ttl: 60, comment: "Bar Games box (Let's Encrypt check, removed after)" })).result;
   }
 
   async deleteRecord(zoneId: string, id: string): Promise<void> {

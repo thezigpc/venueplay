@@ -4,6 +4,10 @@
 // Ownership rule: a DNS record is "ours" only when it is a CNAME to OUR tunnel.
 // We never modify or delete anything else in the venue's zone; a name that is
 // already taken is reported as a conflict for the venue to resolve.
+//
+// One more case (box HTTPS, tls.ts): TXT records named _acme-challenge.<one of the box's own
+// hostnames> that a Let's Encrypt run created. That run keeps their ids and deletes only
+// those, in a finally. Nothing here ever touches them.
 
 import type { JsonStore, Logger } from "@bargames/common";
 import type { TunnelConnector } from "../runtime/types.js";

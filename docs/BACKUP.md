@@ -11,6 +11,7 @@ One file holds what a venue would hate to set up again:
 **Not included:**
 - **Bluetooth pairings:** they live in a root-only folder. Pair speakers again after a restore.
 - **Machine files:** the ops token, host hooks and update requests stay with the machine.
+- **The HTTPS certificate** ([HTTPS.md](HTTPS.md)), unless the backup has a passphrase: `tls.json` holds its private key, so a backup without one leaves it out and lists "the HTTPS certificate isn't in a backup without a passphrase" under what was skipped. Restored on a new box from such a backup, HTTPS is off; a box that already has a certificate keeps it.
 
 **Passphrase:** the file holds passwords and tokens. With a passphrase (8+ characters) it's encrypted with AES-256-GCM, using a key derived by scrypt. Nobody can open it without the passphrase, and nobody can recover a lost one.
 

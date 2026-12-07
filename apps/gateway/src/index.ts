@@ -2,6 +2,7 @@ import { installCrashHandlers, createLogger, envNum, type GatewayConfig } from "
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { defaultGateway } from "./ipgate.js";
 import { VenueIpDetector } from "./publicIp.js";
 import { createGateway } from "./server.js";
 
@@ -10,6 +11,9 @@ installCrashHandlers(log);
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 const port = envNum("PORT", 7080);
+// Box HTTPS (docs/HTTPS.md): the host's port 80 and 443 come here; 7080 stays the tunnel's.
+const directPort = envNum("DIRECT_PORT", 7081);
+const securePort = envNum("TLS_PORT", 7443);
 const coreUrl = (process.env.CORE_URL ?? "http://127.0.0.1:7100").replace(/\/$/, "");
 // In development core writes its token to data/core/gateway.token.
 const token =
@@ -35,6 +39,15 @@ if (process.env.DETECT_VENUE_IP !== "false") detector.start();
 await pull();
 setInterval(() => void pull(), envNum("CONFIG_REFRESH_MS", 5000)).unref();
 
-createGateway({ config: () => config, detectedCidrs: () => detector.cidrs(), secret: token, coreToken: token, log }).listen(port, () =>
-  log.info("boot", "listening", { port, core: coreUrl }),
-);
+// Docker's bridge address (where its userland proxy shows up): never "local" on the direct listeners.
+let routeTable: string | undefined;
+try {
+  routeTable = readFileSync("/proc/net/route", "utf8");
+} catch {
+  routeTable = undefined;
+}
+const dockerGateway = defaultGateway(routeTable);
+
+const gateway = createGateway({ config: () => config, detectedCidrs: () => detector.cidrs(), secret: token, coreToken: token, log, dockerGateway });
+await gateway.listenAll({ tunnel: port, direct: directPort, secure: securePort });
+log.info("boot", "listening", { port, directPort, securePort, dockerGateway: dockerGateway ?? "none", core: coreUrl });
