@@ -668,6 +668,13 @@ export const api = {
   cloudflareConnect: (zoneId: string, hostnamePattern: string, adminRemote: boolean) => call<CfStatus>("POST", "/cloudflare/connect", { zoneId, hostnamePattern, adminRemote }),
   cloudflareSync: () => call("POST", "/cloudflare/sync"),
   cloudflareDisconnect: () => call("DELETE", "/cloudflare"),
+  // Box HTTPS (docs/HTTPS.md)
+  tls: () => call<TlsView>("GET", "/tls"),
+  tlsUpload: (cert: string, key: string) => call<TlsView>("PUT", "/tls", { cert, key }),
+  tlsLetsEncrypt: (email: string | undefined, agree: boolean) => call<TlsView>("POST", "/tls/letsencrypt", { email: email || undefined, agree }),
+  tlsRenew: () => call<TlsView>("POST", "/tls/renew"),
+  tlsOff: () => call<TlsView>("DELETE", "/tls"),
+  tlsCheck: () => call<TlsCheck[]>("GET", "/tls/check"),
   show: (target: { displayIds?: string[]; group?: string }, content: { kind: string; url?: string }) => call<Record<string, ShowResult>>("POST", "/broker/show", { ...target, content }),
 };
 
@@ -825,4 +832,30 @@ export interface DeviceGroup {
   connected: boolean;
   devices: IntegrationDevice[];
   at: string;
+}
+
+/** Box HTTPS: the certificate the box serves itself (GET /api/tls). Never carries the key. */
+export interface TlsView {
+  on: boolean;
+  source?: "uploaded" | "letsencrypt";
+  names?: string[];
+  notAfter?: string;
+  daysLeft?: number;
+  /** Every name the box serves. */
+  wanted: string[];
+  /** Wanted names the certificate doesn't cover. */
+  uncovered: string[];
+  lastError?: string;
+  lastTry?: string;
+  /** Let's Encrypt is working on it now. */
+  working: boolean;
+  letsEncrypt: { available: boolean; reason?: string; email?: string };
+  lan: { addresses: string[] };
+}
+
+/** Split-DNS check: where one of the box's names points from the box. */
+export interface TlsCheck {
+  name: string;
+  addresses: string[];
+  pointsHere: boolean;
 }

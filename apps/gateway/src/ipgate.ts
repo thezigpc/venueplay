@@ -122,28 +122,67 @@ export interface AccessDecision {
   clientIp?: string;
 }
 
+/** Same address (IPv4-mapped IPv6 counts as its IPv4). */
+export function sameIp(a: string | undefined, b: string | undefined): boolean {
+  const x = parseIp(a);
+  const y = parseIp(b);
+  return Boolean(x && y && x.v === y.v && x.bytes.every((v, i) => v === y.bytes[i]));
+}
+
 /**
  * cfIp: CF-Connecting-IP (present on tunnel traffic). remote: the TCP peer.
  * Tunnel traffic is judged by the visitor's real IP; direct LAN traffic (TVs, the
  * broker, split-DNS phones) is "local" and allowed.
+ *
+ * direct (box HTTPS, the gateway's 7081/7443 listeners): CF-Connecting-IP is never read
+ * (anyone can send it there). The visitor is the TCP peer: a private one is "local", a
+ * public one is judged like tunnel visitors. `dockerGateway` (the container's default
+ * gateway, where Docker's userland proxy shows up) is never "local" there: an outside
+ * visitor can arrive with that address, so it's let in only where anyone is (open).
  */
 export function checkAccess(
-  input: { cfIp?: string; remote?: string },
+  input: { cfIp?: string; remote?: string; direct?: boolean; dockerGateway?: string },
   policy: { venueCidrs: string[]; whitelist: WhitelistEntry[]; /** Anyone may come in ("open"), after the venue/whitelist checks. */ open?: boolean },
   now = Date.now(),
 ): AccessDecision {
+  if (input.direct) {
+    const remote = input.remote;
+    if (input.dockerGateway && sameIp(remote, input.dockerGateway)) return policy.open ? { allowed: true, reason: "open", clientIp: remote } : { allowed: false, clientIp: remote };
+    if (isPrivate(remote)) return { allowed: true, reason: "local", clientIp: remote };
+    return judge(remote, policy, now);
+  }
   if (!input.cfIp) {
     return isPrivate(input.remote) ? { allowed: true, reason: "local", clientIp: input.remote } : { allowed: false, clientIp: input.remote };
   }
-  const ip = parseIp(input.cfIp);
-  if (!ip) return { allowed: false, clientIp: input.cfIp };
+  return judge(input.cfIp, policy, now);
+}
+
+/** A visitor from outside the venue's network: its range, the whitelist, then open mode. */
+function judge(addr: string | undefined, policy: { venueCidrs: string[]; whitelist: WhitelistEntry[]; open?: boolean }, now: number): AccessDecision {
+  const ip = parseIp(addr);
+  if (!ip) return { allowed: false, clientIp: addr };
   const match = (cidr: string) => {
     const c = parseCidr(cidr);
     return Boolean(c && inCidr(ip, c));
   };
-  if (policy.venueCidrs.some(match)) return { allowed: true, reason: "venue-ip", clientIp: input.cfIp };
+  if (policy.venueCidrs.some(match)) return { allowed: true, reason: "venue-ip", clientIp: addr };
   const live = policy.whitelist.filter((w) => !w.expiresAt || Date.parse(w.expiresAt) > now);
-  if (live.some((w) => match(w.cidr))) return { allowed: true, reason: "whitelist", clientIp: input.cfIp };
-  if (policy.open) return { allowed: true, reason: "open", clientIp: input.cfIp };
-  return { allowed: false, clientIp: input.cfIp };
+  if (live.some((w) => match(w.cidr))) return { allowed: true, reason: "whitelist", clientIp: addr };
+  if (policy.open) return { allowed: true, reason: "open", clientIp: addr };
+  return { allowed: false, clientIp: addr };
+}
+
+/**
+ * The container's default gateway from /proc/net/route (Docker's bridge address), or
+ * undefined (not Linux, no default route). The file prints addresses as little-endian hex.
+ */
+export function defaultGateway(routeTable: string | undefined): string | undefined {
+  for (const line of (routeTable ?? "").split(/\r?\n/).slice(1)) {
+    const f = line.trim().split(/\s+/);
+    if (f.length < 4 || f[1] !== "00000000" || !/^[0-9A-Fa-f]{8}$/.test(f[2])) continue;
+    const n = parseInt(f[2], 16);
+    if (!n) continue;
+    return [n & 255, (n >> 8) & 255, (n >> 16) & 255, (n >>> 24) & 255].join(".");
+  }
+  return undefined;
 }

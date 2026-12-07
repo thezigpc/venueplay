@@ -1,6 +1,6 @@
 // Small Node helpers shared by core, gateway and broker. Not part of the game SDK.
 
-import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, timingSafeEqual, X509Certificate } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
@@ -355,6 +355,11 @@ export interface GatewayConfig {
   guests?: GatewayGuest[];
   /** Box 0.31.0: checks the box screens' cookies (screenKey of the broker token). */
   screenKey?: string;
+  /**
+   * Box HTTPS (docs/HTTPS.md): the certificate for the direct HTTPS listener. `id` changes
+   * with it, so the gateway reloads only then. Holds a private key: never log this config.
+   */
+  tls?: { cert: string; key: string; id: string };
 }
 
 /** A guest link the gateway honours: its cookie gives that one app's controls. */
@@ -378,3 +383,27 @@ export const GUEST_COOKIE_PREFIX = "bg_guest_";
  * Games can reach core directly, so the access header alone proves nothing.
  */
 export const GATEWAY_PROOF_HEADER = "x-bargames-gateway";
+
+// ---------------------------------------------------------------- box HTTPS (docs/HTTPS.md)
+
+/** Exact name, or a one-level wildcard (*.example.com covers a.example.com, not a.b.example.com). */
+export function tlsCovers(names: string[], host: string): boolean {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  return names.some((n) => {
+    const name = n.toLowerCase();
+    if (name === h) return true;
+    if (!name.startsWith("*.")) return false;
+    const dot = h.indexOf(".");
+    return dot > 0 && h.slice(dot + 1) === name.slice(2);
+  });
+}
+
+/** A certificate's DNS names (subject alternative names), lower case, from a PEM leaf or chain. */
+export function certNames(certPem: string): string[] {
+  const out: string[] = [];
+  for (const part of (new X509Certificate(certPem).subjectAltName ?? "").split(/,\s*/)) {
+    const m = /^DNS:(.+)$/.exec(part.trim());
+    if (m) out.push(m[1].replace(/^"|"$/g, "").toLowerCase());
+  }
+  return [...new Set(out)];
+}

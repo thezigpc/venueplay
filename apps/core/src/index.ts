@@ -11,6 +11,8 @@ import { publicUrl } from "./hostnames.js";
 import { DockerRuntime } from "./runtime/docker.js";
 import { NoopRuntime, type GameRuntime } from "./runtime/types.js";
 import { openState } from "./state.js";
+import { TlsService } from "./tls.js";
+import path from "node:path";
 import { allHosts, gamePath, gameUrl } from "./venue.js";
 
 const log = createLogger("core");
@@ -43,6 +45,16 @@ const cloudflare = new CloudflareService({
   log,
 });
 
+// Box HTTPS (docs/HTTPS.md): the certificate the gateway serves on port 443.
+const tls = new TlsService({
+  file: path.join(config.dataDir, "tls.json"),
+  wanted: () => allHosts(state.venue.get(), games.list()),
+  cloudflare: () => state.cloudflare.get(),
+  directoryUrl: process.env.ACME_DIRECTORY || undefined,
+  log,
+  onChange: () => (app.locals.refreshBoxAttention as (() => void) | undefined)?.(),
+});
+
 const app = createApp({
   state,
   games,
@@ -50,6 +62,7 @@ const app = createApp({
   bus,
   auth: new AdminAuth(state.auth, config.sessionSecret),
   cloudflare,
+  tls,
   log,
   config: { ...config, boxVersion: BOX_VERSION },
 });
@@ -57,6 +70,7 @@ const app = createApp({
 app.listen(config.port, () => {
   log.info("boot", "listening", { port: config.port, runtime: runtime.kind, dataDir: config.dataDir });
   cloudflare.start();
+  tls.start();
   (app.locals.tvWatch as { start(): void }).start();
   (app.locals.videoWatch as { start(): void }).start();
   (app.locals.videoAfter as { start(): void }).start();

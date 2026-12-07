@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, type CfHost, type CfStatus, type CfZone } from "../api";
+import { api, type CfHost, type CfStatus, type CfZone, type TlsCheck, type TlsView } from "../api";
 import { useAction, useLoad } from "../useLoad";
 
 const PATTERNS = ["{game}.{domain}", "{game}-{venue}.{domain}", "{game}.internal.{domain}", "{game}.{venue}.{domain}"];
@@ -254,8 +254,245 @@ export function InternetPage() {
     <>
       <CloudflareSection />
       <div className="grid" style={{ marginTop: 16 }}>
+        <HttpsCard />
         <RemoteSupportCard />
       </div>
+    </>
+  );
+}
+
+const LE_TERMS = "https://letsencrypt.org/repository/";
+
+/**
+ * Box HTTPS (docs/HTTPS.md), guided like the Cloudflare setup above: what it's for and how
+ * it stands, 1 the certificate (Let's Encrypt or the venue's own), 2 pointing the network at
+ * the box (split DNS on the router, or port forwarding without the tunnel).
+ */
+function HttpsCard() {
+  const st = useLoad(api.tls);
+  const [error, setError] = useState("");
+  const { busy, run } = useAction(st.reload, setError);
+  const working = Boolean(st.data?.working);
+  // While Let's Encrypt works: every 5 s until it's done (names appear or it fails).
+  useEffect(() => {
+    if (!working) return;
+    const t = setInterval(() => void st.reload(), 5000);
+    return () => clearInterval(t);
+  }, [working, st.reload]);
+  const v = st.data;
+  if (!v) return <section className="card wide">{st.error || "Loading…"}</section>;
+  return (
+    <section className="card wide">
+      <h2>HTTPS on this box</h2>
+      <p>
+        Lets phones on your Wi-Fi reach the games directly, with the lock icon, even when the internet is down. Also needed if you forward a port to this
+        box instead of using the Cloudflare tunnel.
+      </p>
+      <HttpsStatus v={v} />
+
+      <h3>1 · The certificate</h3>
+      <div className="grid">
+        <LetsEncryptChoice v={v} busy={busy} run={run} />
+        <OwnCertificateChoice busy={busy} run={run} />
+      </div>
+      {v.on && (
+        <p>
+          <button
+            className="danger"
+            disabled={busy}
+            onClick={() => confirm("Turn HTTPS off? Phones going straight to the box use plain HTTP again; the Cloudflare tunnel isn't affected.") && run(api.tlsOff)}
+          >
+            Turn HTTPS off
+          </button>
+        </p>
+      )}
+
+      {v.on && <PointNetwork v={v} />}
+      {error && <p className="error">{error}</p>}
+    </section>
+  );
+}
+
+function HttpsStatus({ v }: { v: TlsView }) {
+  if (!v.on)
+    return (
+      <>
+        <p>
+          <span className="dot" /> <b>Off</b>
+        </p>
+        {v.lastError && <p className="error">{v.lastError}</p>}
+      </>
+    );
+  const soon = (v.daysLeft ?? 0) <= 14;
+  const expires = v.notAfter ? new Date(v.notAfter).toLocaleDateString() : "?";
+  return (
+    <>
+      <p className={soon ? "warn" : undefined}>
+        <span className={`dot ${soon ? "warn" : "on"}`} /> <b>On</b> · {v.source === "letsencrypt" ? "Let's Encrypt" : "your own certificate"} · covers{" "}
+        {(v.names ?? []).join(", ")} · expires {expires} ({v.daysLeft} day{v.daysLeft === 1 ? "" : "s"})
+      </p>
+      {v.uncovered.length > 0 && (
+        <p className="warn">
+          Not covered by the certificate: {v.uncovered.join(", ")}.{" "}
+          {v.source === "letsencrypt" ? "The box adds them at its next renewal, or press Renew now." : "Upload a certificate that includes them."}
+        </p>
+      )}
+      {v.lastError && <p className="error">{v.lastError}</p>}
+    </>
+  );
+}
+
+type Run = (fn: () => Promise<unknown>) => Promise<void>;
+
+function LetsEncryptChoice({ v, busy, run }: { v: TlsView; busy: boolean; run: Run }) {
+  const [email, setEmail] = useState(v.letsEncrypt.email ?? "");
+  const [agree, setAgree] = useState(false);
+  const mine = v.on && v.source === "letsencrypt";
+  return (
+    <div>
+      <h3>Let's Encrypt (free, renews by itself)</h3>
+      {!v.letsEncrypt.available ? (
+        <p className="muted">{v.letsEncrypt.reason ?? "Needs Cloudflare connected."}</p>
+      ) : v.working ? (
+        <p className="warn">Working on it… this takes a minute or two.</p>
+      ) : mine ? (
+        <>
+          <p className="muted">The box renews it by itself about a month before it expires.</p>
+          <button disabled={busy} onClick={() => run(api.tlsRenew)}>
+            Renew now
+          </button>
+        </>
+      ) : (
+        <>
+          <p className="muted">The box proves it owns your names through Cloudflare's DNS, using the token you already gave it.</p>
+          <label>
+            Email (optional, for expiry warnings from Let's Encrypt)
+            <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" />
+          </label>
+          <label className="switch">
+            <input type="checkbox" checked={agree} onChange={(e) => setAgree(e.target.checked)} />I agree to the{" "}
+            <a href={LE_TERMS} target="_blank" rel="noreferrer">
+              Let's Encrypt Subscriber Agreement
+            </a>
+          </label>
+          <button className="primary" disabled={busy || !agree} onClick={() => run(() => api.tlsLetsEncrypt(email.trim() || undefined, agree))}>
+            Get certificate
+          </button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function OwnCertificateChoice({ busy, run }: { busy: boolean; run: Run }) {
+  const [cert, setCert] = useState("");
+  const [key, setKey] = useState("");
+  const load = (set: (s: string) => void) => (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    if (f) void f.text().then(set);
+    e.target.value = "";
+  };
+  return (
+    <div>
+      <h3>Use my own certificate</h3>
+      <label>
+        Certificate, with its chain (PEM)
+        <textarea rows={4} value={cert} onChange={(e) => setCert(e.target.value)} placeholder="-----BEGIN CERTIFICATE-----" spellCheck={false} />
+      </label>
+      <input type="file" accept=".pem,.crt,.cer,.txt" onChange={load(setCert)} aria-label="Choose the certificate file" />
+      <label>
+        Private key (PEM)
+        <textarea rows={4} value={key} onChange={(e) => setKey(e.target.value)} placeholder="-----BEGIN PRIVATE KEY-----" spellCheck={false} autoComplete="off" />
+      </label>
+      <input type="file" accept=".pem,.key,.txt" onChange={load(setKey)} aria-label="Choose the private key file" />
+      <p>
+        <button
+          className="primary"
+          disabled={busy || !cert.trim() || !key.trim()}
+          onClick={() =>
+            run(async () => {
+              await api.tlsUpload(cert, key);
+              setKey("");
+            })
+          }
+        >
+          Save
+        </button>
+      </p>
+      <p className="muted">The key stays on this box and is never shown again.</p>
+    </div>
+  );
+}
+
+function PointNetwork({ v }: { v: TlsView }) {
+  const [check, setCheck] = useState<TlsCheck[]>();
+  const [checking, setChecking] = useState(false);
+  const addrs = v.lan.addresses;
+  const runCheck = async () => {
+    setChecking(true);
+    try {
+      setCheck(await api.tlsCheck());
+    } catch {
+      setCheck([]);
+    } finally {
+      setChecking(false);
+    }
+  };
+  return (
+    <>
+      <h3>2 · Point your network at the box</h3>
+      <details className="remote">
+        <summary>On your Wi-Fi (split DNS)</summary>
+        <p>In your router's DNS settings (often called local DNS, DNS override or host names), add one entry per name:</p>
+        <table className="perm">
+          <tbody>
+            {v.wanted.map((n) => (
+              <tr key={n}>
+                <td>
+                  <code>{n}</code>
+                </td>
+                <td>→</td>
+                <td>{addrs.length ? addrs.map((a) => <code key={a}>{a} </code>) : "this box's address on your network"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {addrs.length > 1 && <p className="muted">The box has more than one address: use the one on the network your guests' Wi-Fi is on.</p>}
+        <button disabled={checking} onClick={() => void runCheck()}>
+          {checking ? "Checking…" : "Check"}
+        </button>
+        {check && (
+          <ul className="hosts">
+            {check.map((c) =>
+              c.pointsHere ? (
+                <li key={c.name} className="ok">
+                  <b>{c.name}</b> ✓ points to this box
+                </li>
+              ) : (
+                <li key={c.name} className="muted">
+                  <b>{c.name}</b> doesn't point to this box from here
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+        {check?.some((c) => !c.pointsHere) && (
+          <p className="muted">That's normal until the router entry is added. Routers that can't do this: leave it, the tunnel keeps working.</p>
+        )}
+      </details>
+      <details className="remote">
+        <summary>Without the tunnel (port forwarding)</summary>
+        <ol className="steps">
+          <li>
+            On your router, forward TCP port <b>443</b> (and <b>80</b>, for redirects) to this box's address{addrs.length ? ` (${addrs.join(" or ")})` : ""}.
+          </li>
+          <li>Point the public DNS name{v.wanted.length === 1 ? "" : "s"} ({v.wanted.join(", ")}) at the venue's public address.</li>
+          <li>
+            Keep <b>Who can play</b> in mind: visitors are then judged by their own address, so only the venue's network (or the PIN, or open mode) gets in.
+          </li>
+        </ol>
+        <p className="muted">The box doesn't update a public DNS record for you yet.</p>
+      </details>
     </>
   );
 }

@@ -7,7 +7,9 @@
 // root-only folder and aren't included: re-pair speakers after a restore.
 //
 // It holds passwords and tokens, so the admin offers a passphrase: AES-256-GCM with a key
-// from scrypt. Without one the file is plain gzip'd JSON.
+// from scrypt. Without one the file is plain gzip'd JSON, and the box's HTTPS certificate
+// (tls.json, with its private key) is left out: restored from it, HTTPS is off on a new box
+// (a box that already has a certificate keeps it).
 //
 // Restore writes core's and the broker's files, then restarts both (compose starts them
 // again). Game data can only go into a game's container once it exists, so it's left in
@@ -24,6 +26,9 @@ const MAGIC = Buffer.from("BGBK1\n");
 const CORE_SKIP = new Set(["host-hooks.json", "restore-pending.json"]);
 const CORE_FILE = /^[a-z0-9-]+\.json$/;
 export const PENDING_FILE = "restore-pending.json.gz";
+/** Box HTTPS: holds the certificate's private key, so only a backup with a passphrase has it. */
+export const TLS_FILE = "tls.json";
+export const TLS_SKIPPED = "the HTTPS certificate isn't in a backup without a passphrase";
 
 export interface BackupFile {
   format: typeof BACKUP_FORMAT;
@@ -49,6 +54,8 @@ export interface BackupDeps {
   gameIds: () => string[];
   brokerFiles: () => Promise<Record<string, string>>;
   exportData?: (gameId: string) => Promise<Buffer>;
+  /** The file will be encrypted (a passphrase): only then does the HTTPS key go in. */
+  encrypted?: boolean;
 }
 
 export async function createBackup(d: BackupDeps): Promise<BackupFile> {
@@ -56,6 +63,10 @@ export async function createBackup(d: BackupDeps): Promise<BackupFile> {
   const core: Record<string, string> = {};
   for (const f of readdirSync(d.dataDir).sort()) {
     if (!CORE_FILE.test(f) || CORE_SKIP.has(f)) continue;
+    if (f === TLS_FILE && !d.encrypted) {
+      skipped.push(TLS_SKIPPED);
+      continue;
+    }
     try {
       core[f] = readFileSync(path.join(d.dataDir, f), "utf8");
     } catch {

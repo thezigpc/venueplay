@@ -1,8 +1,10 @@
-import { ADMIN_COOKIE, GATEWAY_PROOF_HEADER, GUEST_COOKIE_PREFIX, MEMBER_COOKIE, MEMBER_TTL_MS, memberOfLink, safeEqual, SCREEN_COOKIE, signMember, signToken, verifyMember, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
+import { ADMIN_COOKIE, certNames, GATEWAY_PROOF_HEADER, tlsCovers, GUEST_COOKIE_PREFIX, MEMBER_COOKIE, MEMBER_TTL_MS, memberOfLink, safeEqual, SCREEN_COOKIE, signMember, signToken, verifyMember, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
 import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, themeToCss, venueOpen, type HoursMargin, type VenueContext } from "@bargames/sdk";
 import httpProxy from "http-proxy";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
+import { createSecureContext, type SecureContext } from "node:tls";
 import type { Duplex } from "node:stream";
 import { checkAccess, type AccessDecision } from "./ipgate.js";
 import { PinLimiter } from "./pinLimit.js";
@@ -21,9 +23,36 @@ export interface GatewayDeps {
   log: Logger;
   /** Wrong-PIN limits (tests pass their own). */
   pinLimiter?: PinLimiter;
+  /**
+   * Box HTTPS: the container's default gateway (Docker's bridge address, where the userland
+   * proxy shows up). On the direct listeners a peer with it is never "local".
+   */
+  dockerGateway?: string;
 }
 
-export function createGateway(d: GatewayDeps) {
+/**
+ * Which listener a request came in on. "tunnel" (7080): Cloudflare's tunnel and the box's
+ * own Chromium, unchanged. "direct" (7081, the host's port 80) and "secure" (7443, the
+ * host's 443): visitors straight from the network; CF-Connecting-IP means nothing there.
+ */
+export type Listener = "tunnel" | "direct" | "secure";
+type ListenerRequest = IncomingMessage & { bgListener?: Listener };
+const listenerOf = (req: IncomingMessage): Listener => (req as ListenerRequest).bgListener ?? "tunnel";
+const isDirect = (req: IncomingMessage) => listenerOf(req) !== "tunnel";
+/** Came over HTTPS: on 7443, or through the tunnel (Cloudflare's HTTPS) on 7080. */
+export const isSecure = (req: IncomingMessage) => listenerOf(req) === "secure" || (listenerOf(req) === "tunnel" && Boolean(header(req, "cf-connecting-ip")));
+const secureAttr = (req: IncomingMessage) => (isSecure(req) ? "; Secure" : "");
+
+/** The 7080 server, plus the direct listeners (box HTTPS). Tests use it as the 7080 server. */
+export type Gateway = Server & {
+  direct: Server;
+  secure: HttpsServer;
+  /** Starts all three (ports 7080, 7081, 7443 in the box). */
+  listenAll(ports: { tunnel: number; direct: number; secure: number }, host?: string): Promise<void>;
+  closeAll(): void;
+}
+
+export function createGateway(d: GatewayDeps): Gateway {
   const proxy = httpProxy.createProxyServer({ xfwd: false, ws: true, proxyTimeout: 60_000 });
   const injecting = httpProxy.createProxyServer({ xfwd: false, selfHandleResponse: true, proxyTimeout: 60_000 });
 
@@ -66,9 +95,10 @@ export function createGateway(d: GatewayDeps) {
   const pinToken = (pin: string) => createHmac("sha256", d.secret).update(`pin:${pin}`).digest("base64url");
 
   function decide(req: IncomingMessage, cfg: GatewayConfig, route: GatewayRoute): AccessDecision {
-    const cfIp = header(req, "cf-connecting-ip");
+    const direct = isDirect(req);
+    const cfIp = direct ? undefined : header(req, "cf-connecting-ip");
     const decision = checkAccess(
-      { cfIp, remote: req.socket.remoteAddress },
+      { cfIp, remote: req.socket.remoteAddress, direct, dockerGateway: d.dockerGateway },
       {
         venueCidrs: [...(cfg.access.autoVenueIp ? d.detectedCidrs() : []), ...cfg.access.venueCidrs],
         whitelist: cfg.access.whitelist,
@@ -109,7 +139,7 @@ export function createGateway(d: GatewayDeps) {
     res.writeHead(303, {
       location: underPrefix(route.path, safeReturn(url.searchParams.get("next"))),
       "cache-control": "no-store",
-      "set-cookie": `${STAFF_COOKIE}=${cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${STAFF_TTL_MS / 1000}${domain}${header(req, "cf-connecting-ip") ? "; Secure" : ""}`,
+      "set-cookie": `${STAFF_COOKIE}=${cookie}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${STAFF_TTL_MS / 1000}${domain}${secureAttr(req)}`,
     });
     res.end();
     d.log.info("staff", "staff signed in to a game", { host: req.headers.host });
@@ -143,7 +173,7 @@ export function createGateway(d: GatewayDeps) {
     res.writeHead(303, {
       location: underPrefix(route.path, safeReturn(g.landing)),
       "cache-control": "no-store",
-      "set-cookie": `${GUEST_COOKIE_PREFIX}${route.gameId}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${domain}${header(req, "cf-connecting-ip") ? "; Secure" : ""}`,
+      "set-cookie": `${GUEST_COOKIE_PREFIX}${route.gameId}=${raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAge}${domain}${secureAttr(req)}`,
     });
     res.end();
     d.log.info("guest", "guest link opened", { gameId: route.gameId, role: g.role });
@@ -172,7 +202,7 @@ export function createGateway(d: GatewayDeps) {
    */
   function handleMember(req: IncomingMessage, res: ServerResponse, cfg: GatewayConfig, url: URL, route: GatewayRoute): void {
     const domain = cfg.domain && cfg.domain !== "localhost" ? `; Domain=${cfg.domain}` : "";
-    const secure = header(req, "cf-connecting-ip") ? "; Secure" : "";
+    const secure = secureAttr(req);
     const location = underPrefix(route.path, safeReturn(url.searchParams.get("next")));
     if (url.searchParams.get("out")) {
       res.writeHead(303, { location, "cache-control": "no-store", "set-cookie": `${MEMBER_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0${domain}${secure}` });
@@ -237,18 +267,50 @@ export function createGateway(d: GatewayDeps) {
     if (route.kind !== "admin") delete req.headers["x-bargames-admin-session"];
     if (decision.clientIp) req.headers[HEADERS.clientIp] = decision.clientIp;
     if (decision.reason) req.headers[HEADERS.access] = decision.reason;
-    req.headers["x-forwarded-proto"] = header(req, "cf-connecting-ip") ? "https" : "http";
+    req.headers["x-forwarded-proto"] = isSecure(req) ? "https" : "http";
     req.headers["x-forwarded-for"] = decision.clientIp ?? "";
     req.headers["x-forwarded-host"] = req.headers.host ?? "";
   }
 
+  /**
+   * Box HTTPS: the certificate from core's config, as a TLS context for 7443 and its names
+   * for 7081's redirects. Rebuilt only when its id changes.
+   */
+  let tlsLoaded: { id: string; ctx?: SecureContext; names: string[] } | undefined;
+  const currentTls = (): { ctx?: SecureContext; names: string[] } | undefined => {
+    const t = d.config()?.tls;
+    if (!t) return (tlsLoaded = undefined);
+    if (tlsLoaded?.id !== t.id) {
+      try {
+        tlsLoaded = { id: t.id, ctx: createSecureContext({ cert: t.cert, key: t.key }), names: certNames(t.cert) };
+        d.log.info("tls", "certificate loaded", { names: tlsLoaded.names });
+      } catch (err) {
+        // Never the key or the certificate in the log: only that it didn't load.
+        tlsLoaded = { id: t.id, names: [] };
+        d.log.warn("tls", "certificate couldn't be loaded", { err: (err as Error).message?.slice(0, 120) });
+      }
+    }
+    return tlsLoaded.ctx ? tlsLoaded : undefined;
+  };
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const cfg = d.config();
+    // Direct listeners: CF-Connecting-IP is anyone's to send there, so it's gone before anything reads it.
+    if (isDirect(req)) delete req.headers["cf-connecting-ip"];
     // The container's own health check (compose; bgctl self-update waits on it). Loopback
-    // only, so it's never a public path and never shadows a game's.
-    if (req.url === GATEWAY_HEALTH_PATH && isLoopback(req.socket.remoteAddress)) return send(res, cfg ? 200 : 503, JSON.stringify({ ok: Boolean(cfg) }), "application/json");
+    // only, so it's never a public path and never shadows a game's. 7080 only.
+    if (req.url === GATEWAY_HEALTH_PATH && listenerOf(req) === "tunnel" && isLoopback(req.socket.remoteAddress)) return send(res, cfg ? 200 : 503, JSON.stringify({ ok: Boolean(cfg) }), "application/json");
+    // 7081: a name the certificate covers goes to HTTPS; the bare IP and .local names stay on HTTP (first-run setup).
+    if (listenerOf(req) === "direct") {
+      const host = (req.headers.host ?? "").toLowerCase().replace(/:\d+$/, "");
+      const tls = host && currentTls();
+      if (tls && tlsCovers(tls.names, host)) {
+        res.writeHead(308, { location: `https://${host}${(req.url ?? "/").startsWith("/") ? req.url : "/"}`, "cache-control": "no-store" });
+        return void res.end();
+      }
+    }
     if (!cfg) return send(res, 503, simplePage(undefined, "Starting up", "The game box is starting. Try again in a moment."));
-    const route = findRoute(cfg, req) ?? consoleRoute(cfg, req);
+    const route = findRoute(cfg, req) ?? consoleRoute(cfg, req, d.dockerGateway);
     if (!route) return send(res, 404, simplePage(cfg.venue, "Not found", "There's nothing at this address."));
     const asked = req.url ?? "/";
     if (route.redirectTo) {
@@ -369,14 +431,15 @@ export function createGateway(d: GatewayDeps) {
     const domain = cfg.domain && cfg.domain !== "localhost" ? `; Domain=${cfg.domain}` : "";
     res.writeHead(303, {
       location: to,
-      "set-cookie": `${PIN_COOKIE}=${pinToken(cfg.access.pin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${domain}${header(req, "cf-connecting-ip") ? "; Secure" : ""}`,
+      "set-cookie": `${PIN_COOKIE}=${pinToken(cfg.access.pin)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=43200${domain}${secureAttr(req)}`,
     });
     res.end();
   }
 
   function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer): void {
+    if (isDirect(req)) delete req.headers["cf-connecting-ip"];
     const cfg = d.config();
-    const route = cfg && (findRoute(cfg, req) ?? consoleRoute(cfg, req));
+    const route = cfg && (findRoute(cfg, req) ?? consoleRoute(cfg, req, d.dockerGateway));
     if (!cfg || !route || route.kind !== "game" || !route.enabled || !route.target || route.redirectTo) return void socket.destroy();
     if (route.path) {
       const r = stripPrefix(route.path, req.url ?? "/");
@@ -390,14 +453,57 @@ export function createGateway(d: GatewayDeps) {
     proxy.ws(req, socket, head, { target: route.target });
   }
 
-  const server = createServer((req, res) => {
+  const onRequest = (listener: Listener) => (req: IncomingMessage, res: ServerResponse) => {
+    (req as ListenerRequest).bgListener = listener;
     handle(req, res).catch((err) => {
       d.log.error("http", "handler failed", { err: String(err) });
       if (!res.headersSent) send(res, 500, simplePage(d.config()?.venue, "Something went wrong", "Please try again."));
     });
+  };
+  const onUpgrade = (listener: Listener) => (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    (req as ListenerRequest).bgListener = listener;
+    upgrade(req, socket, head);
+  };
+  const server = createServer(onRequest("tunnel"));
+  server.on("upgrade", onUpgrade("tunnel"));
+  const direct = createServer(onRequest("direct"));
+  direct.on("upgrade", onUpgrade("direct"));
+  // No certificate: the handshake fails and the listener stays up. A new one applies at once.
+  const secure = createHttpsServer(
+    {
+      SNICallback: (_name, cb) => {
+        const t = currentTls();
+        if (t?.ctx) cb(null, t.ctx);
+        else cb(new Error("no certificate"), undefined);
+      },
+    },
+    onRequest("secure"),
+  );
+  secure.on("upgrade", onUpgrade("secure"));
+  secure.on("tlsClientError", () => undefined);
+  const listenOne = (srv: Server | HttpsServer, port: number, host?: string) =>
+    new Promise<void>((resolve, reject) => {
+      srv.once("error", reject);
+      srv.listen(port, host, () => {
+        srv.off("error", reject);
+        resolve();
+      });
+    });
+  return Object.assign(server, {
+    direct,
+    secure,
+    listenAll: async (ports: { tunnel: number; direct: number; secure: number }, host?: string) => {
+      await listenOne(server, ports.tunnel, host);
+      await listenOne(direct, ports.direct, host);
+      await listenOne(secure, ports.secure, host);
+    },
+    closeAll: () => {
+      for (const srv of [server, direct, secure]) {
+        srv.close();
+        srv.closeAllConnections?.();
+      }
+    },
   });
-  server.on("upgrade", upgrade);
-  return server;
 }
 
 /**
@@ -472,10 +578,11 @@ function findRoute(cfg: GatewayConfig, req: IncomingMessage): GatewayRoute | und
  * http://192.168.77.13/. Any hostname we don't serve, asked from the LAN, gets the
  * admin console: first-run setup, then login. Never via the tunnel.
  */
-function consoleRoute(cfg: GatewayConfig, req: IncomingMessage): GatewayRoute | undefined {
+function consoleRoute(cfg: GatewayConfig, req: IncomingMessage, dockerGateway?: string): GatewayRoute | undefined {
   const admin = cfg.routes.find((r) => r.kind === "admin" && !r.redirectTo);
   if (!admin) return undefined;
-  const local = checkAccess({ cfIp: header(req, "cf-connecting-ip"), remote: req.socket.remoteAddress }, { venueCidrs: [], whitelist: [] });
+  const direct = isDirect(req);
+  const local = checkAccess({ cfIp: direct ? undefined : header(req, "cf-connecting-ip"), remote: req.socket.remoteAddress, direct, dockerGateway }, { venueCidrs: [], whitelist: [] });
   if (local.reason !== "local") return undefined;
   // By IP the admin answers at the root, and at /admin too (the address staff learn).
   const p = (req.url ?? "/").split("?")[0];

@@ -66,6 +66,12 @@ records and removes its own stale ones.
 tunnel. It never edits or deletes anything else in the zone. A name that's already taken
 shows up as a conflict for you to resolve.
 
+One more case, for HTTPS on the box ([HTTPS.md](HTTPS.md)): while it gets a Let's Encrypt
+certificate, the box creates TXT records named `_acme-challenge.<one of its own
+hostnames>` (not proxied, TTL 60). It keeps the ids of the records it created in that run
+and deletes only those when the check is done, also when it fails. The same API token's
+Zone › DNS › Edit covers this; nothing else changes in the zone.
+
 **Where the secrets are:** the API token and tunnel token live in
 `deploy/data/core/cloudflare.json` (mode 600) and never go back to the browser.
 
