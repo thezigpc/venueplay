@@ -13,7 +13,7 @@ import { cleanDevices, cleanDeviceSet, cleanDeviceState, type IntegrationDevice 
 import { AUDIO_PATHS, CAPTION_PATHS, LISTEN_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioInput, type AudioOutput, type AudioPlayOptions, type ListenSession, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
-import { checkPin, hashPin, isMemberId, MemberBook, MemberError, memberView, visitTime, type Member } from "./members.js";
+import { checkPin, hashPin, isMemberId, LookupLimiter, MemberBook, MemberError, memberView, visitTime, type Member } from "./members.js";
 import { joinUrl, normalizeBasePath } from "./base.js";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
@@ -610,12 +610,31 @@ export function mockBox(o: MockBoxOptions) {
   });
   void hashPin("1234").then((p) => mockMembers.setPin(MOCK_MEMBERS[1].id, p));
   const mockLinks = new Map<string, string>();
+  const mockLookups = new LookupLimiter();
   /** The members API for an app: the same paths and answers as the box. */
   const membersApi = async (req: IncomingMessage, json: (status: number, body: unknown) => void): Promise<void> => {
     const url = new URL(req.url!, "http://x");
     const p = url.pathname;
     const decl = o.manifest?.members;
-    if (p === MEMBER_PATHS.access) return json(200, { read: Boolean(decl?.read), manage: Boolean(decl?.manage), points: Boolean(decl?.points) });
+    if (p === MEMBER_PATHS.access) return json(200, { read: Boolean(decl?.read), manage: Boolean(decl?.manage), points: Boolean(decl?.points), lookup: Boolean(decl?.lookup || decl?.manage) });
+    // SDK 0.34.0: one member by phone or email, for an app that declares "lookup" (or "manage").
+    if (p === MEMBER_PATHS.lookup && req.method === "POST") {
+      if (!decl?.lookup && !decl?.manage) {
+        console.log(c.bad(`✗ members: bargames.json needs "members": { "lookup": true } (on a real box the venue also has to allow it)`));
+        return json(403, { error: `this app's bargames.json doesn't declare "members": { "lookup": true }` });
+      }
+      const b = JSON.parse((await readBody(req)) || "{}") as { phone?: unknown; email?: unknown };
+      try {
+        mockLookups.ask(o.gameId);
+      } catch (err) {
+        console.log(c.bad("✗ members: too many lookups (30 a minute, 20 misses in 10 minutes), the same as on a box"));
+        return json(429, { error: (err as Error).message });
+      }
+      const found = mockMembers.lookup({ phone: typeof b.phone === "string" ? b.phone : undefined, email: typeof b.email === "string" ? b.email : undefined }, new Date(Date.now() - 12 * 3600_000));
+      if (!found) mockLookups.missed(o.gameId);
+      console.log(`${c.ok("lookup")} ${o.gameId}: ${found ? found.memberId : "nobody"}`);
+      return json(200, { member: found ?? null });
+    }
     // SDK 0.26.0: points from an app that declares them (on a real box the venue also allows it).
     if (p === MEMBER_PATHS.award) {
       if (!decl?.points) {

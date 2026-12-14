@@ -89,6 +89,8 @@ export interface InstalledGame {
   membersApproved?: boolean;
   /** Box 0.37.0: the venue lets this app award points (its manifest asks: members.points). */
   pointsApproved?: boolean;
+  /** Box 0.53.0: the venue lets this app find one member by phone or email (its manifest asks: members.lookup). */
+  lookupApproved?: boolean;
   /** Box 0.40.0: the venue lets this app hear the box's microphone input (its manifest asks: audio.listen). */
   listenApproved?: boolean;
   /** Box 0.40.0: the venue lets this app show captions on the TVs (its manifest asks: captions.show). */

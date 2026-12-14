@@ -20,6 +20,7 @@ import { openState } from "./state.js";
 const mod = (id: string, extra: Record<string, unknown>) => ({ id, name: id, version: "1.0.0", image: `ghcr.io/acme/${id}:1.0.0`, port: 3000, sdk: { version: "0.22.0", level: 1 }, routes: { player: "/" }, ...extra });
 const checkin = mod("checkin", { kind: "app", routes: { player: "/", table: "/kiosk" }, kiosk: true, onSite: true, members: { manage: true } });
 const fantasy = mod("fantasy", { kind: "app", members: { read: true, points: true }, results: { read: true } });
+const houseitems = mod("houseitems", { kind: "app", members: { lookup: true } });
 const bingo = mod("bingo", {});
 const clover = mod("clover", { kind: "integration", integration: { permissions: ["members"] }, network: { internet: true } });
 
@@ -53,20 +54,20 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
   };
   try {
     const authed = { cookie: (await fetch(`${base}/api/auth/setup`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ password: "correct horse" }) })).headers.get("set-cookie")!.split(";")[0] };
-    for (const m of [checkin, fantasy, bingo]) {
+    for (const m of [checkin, fantasy, bingo, houseitems]) {
       assert.equal((await call("POST", "/api/games/install", { manifest: m, devTarget: `http://${m.id}` }, authed)).status, 200, m.id);
       await call("PATCH", `/api/games/${m.id}`, { enabled: true }, authed);
     }
     const as = (id: string) => ({ authorization: `Bearer ${games.all().find((g) => g.id === id)!.token}` });
 
     // Nothing until the venue says yes.
-    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: false, points: false });
+    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: false, points: false, lookup: false });
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("checkin"))).status, 403);
     const waiting = (await call("GET", "/api/members", undefined, authed)).body as unknown as { apps: { id: string; approved: boolean }[] };
-    assert.deepEqual(waiting.apps.map((a) => [a.id, a.approved]), [["checkin", false], ["fantasy", true]]);
+    assert.deepEqual(waiting.apps.map((a) => [a.id, a.approved]), [["checkin", false], ["fantasy", true], ["houseitems", true]]);
     assert.equal((await call("PUT", "/api/members/access/fantasy", { allow: true }, authed)).status, 404, "an app that didn't ask can't be given it");
     assert.equal((await call("PUT", "/api/members/access/checkin", { allow: true }, authed)).status, 200);
-    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: true, points: false });
+    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("checkin"))).body, { read: true, manage: true, points: false, lookup: true });
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("fantasy"))).status, 403, "read is not manage");
     assert.equal((await call("POST", "/internal/members", { phone: "+18285550142" }, as("bingo"))).status, 403);
 
@@ -183,6 +184,33 @@ test("box 0.33.0: members: approval, check-in with a PIN, read-only apps, connec
     assert.deepEqual(c.routes.filter((r) => r.onSite).map((r) => r.gameId), ["bingo"]);
     await call("PATCH", "/api/games/checkin", { onSite: null }, authed);
     assert.ok((await cfg()).routes.some((r) => r.gameId === "checkin" && r.onSite), "null: back to what the app asks for");
+
+    // SDK 0.34.0: an app that only looks one member up by phone or email.
+    const look = (body: unknown, who = "houseitems") => call("POST", "/internal/members/lookup", body, as(who));
+    const lu = ((await call("POST", "/internal/members", { phone: "+18285550177", email: "lu@example.com", firstName: "Lu" }, as("checkin"))).body as unknown as { member: MemberView }).member;
+    assert.equal((await look({ phone: "+18285550177" })).status, 403, "not allowed yet");
+    assert.equal((await look({ phone: "+18285550177" }, "fantasy")).status, 403, "fantasy doesn't ask");
+    assert.equal((await call("PUT", "/api/members/access/fantasy", { lookup: true }, authed)).status, 404);
+    assert.equal((await call("PUT", "/api/members/access/houseitems", { lookup: true }, authed)).status, 200);
+    assert.deepEqual((await call("GET", "/internal/members/access", undefined, as("houseitems"))).body, { read: true, manage: false, points: false, lookup: true });
+    const hit = (await look({ phone: "+18285550177" })).body as unknown as { member: Record<string, unknown> };
+    assert.deepEqual(Object.keys(hit.member).sort(), ["checkedInRecently", "displayName", "maskedPhone", "memberId"], "a name and a masked number, nothing else");
+    assert.deepEqual([hit.member.memberId, hit.member.displayName, hit.member.checkedInRecently], [lu.id, "Lu", false]);
+    assert.ok(!JSON.stringify(hit).includes("8285550177") && !JSON.stringify(hit).includes("lu@example.com"), "never the full number or the email");
+    const byMail = (await look({ email: "lu@example.com" })).body as unknown as { member: Record<string, unknown> };
+    assert.deepEqual(Object.keys(byMail.member).sort(), ["checkedInRecently", "displayName", "memberId"], "by email: no part of the phone");
+    assert.equal(((await look({ phone: "+18285550177" }, "checkin")).body as unknown as { member: { memberId: string } }).member.memberId, lu.id, "an app that manages may look up too");
+    assert.equal((await call("POST", "/internal/members", { phone: "+18285550178" }, as("houseitems"))).status, 403, "lookup is not manage");
+    assert.equal((await call("GET", "/internal/members", undefined, as("houseitems"))).status, 403);
+    await call("PATCH", "/api/members/" + lu.id, { blocked: true }, authed);
+    assert.equal(((await look({ phone: "+18285550177" })).body as unknown as { member: unknown }).member, null, "a blocked member is nobody");
+    await call("PATCH", "/api/members/" + lu.id, { blocked: false }, authed);
+    // Guessing numbers stops: 20 misses in 10 minutes (one was the blocked lookup above).
+    for (let i = 0; i < 19; i++) assert.equal(((await look({ phone: `+1828555${String(9000 + i)}` })).body as unknown as { member: unknown }).member, null);
+    assert.equal((await look({ phone: "+18285550177" })).status, 429, "then even a right number waits");
+    assert.equal((await look({ phone: "+18285550177" }, "checkin")).status, 200, "counted per app");
+    assert.equal((await call("PUT", "/api/members/access/houseitems", { lookup: false }, authed)).status, 200);
+    assert.equal((await look({ phone: "+18285550177" })).status, 403);
 
     // SDK 0.26.0: points from an app the venue allows; the app picks how many.
     const give = (body: unknown, who = "fantasy") => call("POST", "/internal/members/award", body, as(who));

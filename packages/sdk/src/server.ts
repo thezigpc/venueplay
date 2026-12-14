@@ -57,7 +57,7 @@ import {
 } from "./protocol.js";
 import { themeToCss } from "./theme.js";
 import { venueOpen, type VenueOpenState } from "./hours.js";
-import { isMemberId, MemberError, type MemberPatch, type MemberPublic, type MemberQuery, type MemberView } from "./members.js";
+import { isMemberId, MemberError, type MemberLookup, type MemberPatch, type MemberPublic, type MemberQuery, type MemberView } from "./members.js";
 import { AudioError, createAudio, createCaptions, type Audio, type Captions } from "./audio.js";
 
 export type CommandHandler = (req: CommandRequest) => CommandResult | Promise<CommandResult>;
@@ -101,7 +101,7 @@ export interface MembersApi {
    * "unreachable" = the box didn't answer (try again; nothing for staff to change),
    * "ok" = the box answered, so `manage: false` means the venue hasn't allowed it.
    */
-  access(): Promise<{ read: boolean; manage: boolean; /** SDK 0.26.0: may award points (declared and allowed by the venue). */ points: boolean; box: "ok" | "none" | "unreachable" }>;
+  access(): Promise<{ read: boolean; manage: boolean; /** SDK 0.26.0: may award points (declared and allowed by the venue). */ points: boolean; /** SDK 0.34.0: may look a member up by phone or email ("lookup" or "manage", allowed by the venue). False on an older box. */ lookup: boolean; box: "ok" | "none" | "unreachable" }>;
   /**
    * SDK 0.26.0: give a member points ("members": { "points": true }, allowed by the venue).
    * 1-10000 at a time; how many and what for is your app's choice (show it in your own
@@ -110,6 +110,13 @@ export interface MembersApi {
   awardPoints(memberId: string, points: number, note?: string): Promise<{ memberId: string; points: number; added: number }>;
   /** SDK 0.26.0: a member's balance, for apps that award points. */
   pointsOf(memberId: string): Promise<number | undefined>;
+  /**
+   * SDK 0.34.0: the member with this phone (E.164) or email, for an app with
+   * "members": { "lookup": true } the venue allowed (an app that manages members may call it
+   * too). Answers a display name, never contact; undefined for nobody or a blocked member.
+   * MemberError 403: not allowed, 429: too many lookups (wait a few minutes).
+   */
+  lookup(by: { phone?: string; email?: string }): Promise<MemberLookup | undefined>;
   find(by: { phone?: string; email?: string }): Promise<MemberView | undefined>;
   get(id: string): Promise<MemberView | undefined>;
   /** SDK 0.23.0: up to 500 members by id in one call, in the order asked. Ids nobody has are left out. */
@@ -469,12 +476,13 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
   const forget = (id: string) => memberCache.delete(id);
   const members: MembersApi = {
     async access() {
-      if (!connected) return { read: false, manage: false, points: false, box: "none" };
+      if (!connected) return { read: false, manage: false, points: false, lookup: false, box: "none" };
       const r = await core("GET", MEMBER_PATHS.access).catch(() => undefined);
-      const a = r?.ok ? ((await r.json().catch(() => undefined)) as { read?: boolean; manage?: boolean; points?: boolean } | undefined) : undefined;
-      return a ? { read: Boolean(a.read), manage: Boolean(a.manage), points: Boolean(a.points), box: "ok" } : { read: false, manage: false, points: false, box: "unreachable" };
+      const a = r?.ok ? ((await r.json().catch(() => undefined)) as { read?: boolean; manage?: boolean; points?: boolean; lookup?: boolean } | undefined) : undefined;
+      return a ? { read: Boolean(a.read), manage: Boolean(a.manage), points: Boolean(a.points), lookup: Boolean(a.lookup), box: "ok" } : { read: false, manage: false, points: false, lookup: false, box: "unreachable" };
     },
     awardPoints: (memberId, points, note) => (forget(memberId), mcall<{ memberId: string; points: number; added: number }>("POST", MEMBER_PATHS.award, { memberId, points, ...(note ? { note } : {}) })),
+    lookup: async (by) => (await mcall<{ member: MemberLookup | null }>("POST", MEMBER_PATHS.lookup, by)).member ?? undefined,
     async pointsOf(memberId) {
       try {
         return (await mcall<{ points: number }>("GET", `${MEMBER_PATHS.award}?id=${encodeURIComponent(memberId)}`)).points;

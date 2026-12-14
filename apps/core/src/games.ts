@@ -20,6 +20,7 @@ export interface GamePatch {
   hoursMargin?: HoursMargin | null;
   membersApproved?: boolean;
   pointsApproved?: boolean;
+  lookupApproved?: boolean;
   listenApproved?: boolean;
   captionsApproved?: boolean;
 }
@@ -111,6 +112,7 @@ export class GameRegistry {
     }
     if (patch.membersApproved !== undefined) next.membersApproved = patch.membersApproved && game.manifest.members?.manage ? true : undefined;
     if (patch.pointsApproved !== undefined) next.pointsApproved = patch.pointsApproved && game.manifest.members?.points ? true : undefined;
+    if (patch.lookupApproved !== undefined) next.lookupApproved = patch.lookupApproved && game.manifest.members?.lookup ? true : undefined;
     if (patch.listenApproved !== undefined) next.listenApproved = patch.listenApproved && game.manifest.audio?.listen ? true : undefined;
     if (patch.captionsApproved !== undefined) next.captionsApproved = patch.captionsApproved && game.manifest.captions?.show ? true : undefined;
     if (patch.hostnameAlias !== undefined) {

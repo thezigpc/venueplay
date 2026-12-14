@@ -117,6 +117,53 @@ export interface MemberPublic {
   lastVisitAt?: string;
 }
 
+/**
+ * SDK 0.34.0: what an app with "lookup" learns when staff type a member's phone or email.
+ * Enough to put something on the right person's record, and nothing to copy a list from.
+ */
+export interface MemberLookup {
+  memberId: string;
+  /** The nickname, else the handle, else the first name, else "Member". */
+  displayName: string;
+  /** Only when the lookup was by phone: that number with all but the last digits hidden. */
+  maskedPhone?: string;
+  /** Checked in since the venue's day began (4 AM local). */
+  checkedInRecently: boolean;
+}
+
+/** Lookups one app may make: 30 a minute, and 20 that find nobody in 10 minutes. */
+export const LOOKUP_PER_MINUTE = 30;
+export const LOOKUP_MISSES = 20;
+export const LOOKUP_MISS_WINDOW_MS = 10 * 60_000;
+
+/**
+ * SDK 0.34.0: keeps a lookup from being used to walk the member list. Staff typing numbers
+ * never get near these limits; a loop of guesses does. In memory, per app.
+ */
+export class LookupLimiter {
+  private seen = new Map<string, { all: number[]; miss: number[] }>();
+
+  private of(who: string, now: number): { all: number[]; miss: number[] } {
+    const e = this.seen.get(who) ?? { all: [], miss: [] };
+    e.all = e.all.filter((t) => t > now - 60_000);
+    e.miss = e.miss.filter((t) => t > now - LOOKUP_MISS_WINDOW_MS);
+    this.seen.set(who, e);
+    return e;
+  }
+
+  /** Counts one lookup by `who`; throws MemberError 429 when it's one too many. */
+  ask(who: string, now = Date.now()): void {
+    const e = this.of(who, now);
+    if (e.all.length >= LOOKUP_PER_MINUTE || e.miss.length >= LOOKUP_MISSES) throw new MemberError(429, "Too many member lookups. Try again in a few minutes.");
+    e.all.push(now);
+  }
+
+  /** A lookup that found nobody. */
+  missed(who: string, now = Date.now()): void {
+    this.of(who, now).miss.push(now);
+  }
+}
+
 export interface MemberQuery {
   /** The number's last digits ("0142"). */
   digits?: string;
@@ -767,6 +814,22 @@ export class MemberBook {
   findByLink(connector: string, externalId: string): Member | undefined {
     for (const m of this.byId.values()) if (m.links?.[connector]?.externalId === externalId) return m;
     return undefined;
+  }
+
+  /**
+   * SDK 0.34.0: one member by a phone or an email, for an app with "lookup". Undefined for
+   * nobody and for a blocked member. `since`: when the venue's day began.
+   */
+  lookup(by: { phone?: string; email?: string }, since: Date): MemberLookup | undefined {
+    const byPhone = by.phone ? this.findByPhone(by.phone) : undefined;
+    const m = byPhone ?? (by.email ? this.findByEmail(by.email) : undefined);
+    if (!m || m.blocked) return undefined;
+    return {
+      memberId: m.id,
+      displayName: displayName(m),
+      ...(byPhone && m.phone ? { maskedPhone: maskPhone(m.phone) } : {}),
+      checkedInRecently: m.visitCount > 0 && Date.parse(m.lastSeen) >= since.getTime(),
+    };
   }
 
   /** What a "read" app may know; undefined for a blocked member. `since`: when the venue's day began. */

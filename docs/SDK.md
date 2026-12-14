@@ -160,7 +160,8 @@ their host. Results can mark teams: `results[].player.team: true`.
 
 **Members (SDK 0.22.0, box 0.33.0):** the venue's members live in core (docs/MEMBERS.md).
 `"members": { "read": true }` gives any module `bg.member(req)` (a display name, never
-contact); `"members": { "manage": true }` plus the venue's OK gives a check-in app
+contact); `"members": { "lookup": true }` plus the venue's OK (SDK 0.34.0) gives an app
+`bg.members.lookup({ phone })`: one member's id and display name, rate-limited, no list; `"members": { "manage": true }` plus the venue's OK gives a check-in app
 `bg.members` (the list, check-ins, PINs, points, one-time member links); integrations with
 the `members` permission (POS connectors) get contact, their own link per member and a
 `member` message on the stream. `"onSite": true` keeps an app for people at the venue; the

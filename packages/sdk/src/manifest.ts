@@ -314,8 +314,11 @@ export interface GameManifest {
    * admin): the whole member list through bg.members, for a check-in app.
    * `points` (SDK 0.26.0): award points to members (bg.members.awardPoints) once the venue
    * allows it for this app (Settings → Members). How many, and what they mean, is the app's.
+   * `lookup` (SDK 0.34.0, apps; the venue approves it): bg.members.lookup finds one member
+   * by a phone number or email that staff typed, and answers a display name only. For an
+   * app that puts something on a member's record without needing the member list.
    */
-  members?: { read?: boolean; manage?: boolean; points?: boolean };
+  members?: { read?: boolean; manage?: boolean; points?: boolean; lookup?: boolean };
   /**
    * SDK 0.22.0: only for people at the venue (on its network or public address, or a
    * whitelisted one), even when the venue lets everyone else play from anywhere. A check-in
@@ -615,16 +618,19 @@ export function validateManifest(input: unknown): ManifestResult {
     else if (read) results = { read: true };
   }
   // SDK 0.22.0: members, and on-site only.
-  let members: { read?: boolean; manage?: boolean; points?: boolean } | undefined;
+  let members: { read?: boolean; manage?: boolean; points?: boolean; lookup?: boolean } | undefined;
   if (m.members !== undefined) {
     const mm = isObj(m.members) ? m.members : undefined;
-    if (!mm || (mm.read !== undefined && typeof mm.read !== "boolean") || (mm.manage !== undefined && typeof mm.manage !== "boolean") || (mm.points !== undefined && typeof mm.points !== "boolean")) errors.push('members: { "read"?: true, "manage"?: true, "points"?: true }');
+    if (!mm || (mm.read !== undefined && typeof mm.read !== "boolean") || (mm.manage !== undefined && typeof mm.manage !== "boolean") || (mm.points !== undefined && typeof mm.points !== "boolean") || (mm.lookup !== undefined && typeof mm.lookup !== "boolean")) errors.push('members: { "read"?: true, "manage"?: true, "points"?: true, "lookup"?: true }');
     else if (integration) warnings.push('members: integrations ask for the "members" permission instead; ignored');
     else {
       if (mm.manage && !display) warnings.push("members.manage: only apps manage members; a game gets read");
       const manage = mm.manage === true && display;
+      // SDK 0.34.0: "lookup": find one member by a phone or email (apps; the venue allows it per app).
+      if (mm.lookup && !display) warnings.push("members.lookup: only apps look members up; a game gets read");
+      const lookup = mm.lookup === true && display;
       // SDK 0.26.0: "points": this game or app awards points (the venue allows it per app).
-      if (mm.read === true || mm.manage === true || mm.points === true) members = { read: true, ...(manage ? { manage: true } : {}), ...(mm.points === true ? { points: true } : {}) };
+      if (mm.read === true || mm.manage === true || mm.points === true || mm.lookup === true) members = { read: true, ...(manage ? { manage: true } : {}), ...(mm.points === true ? { points: true } : {}), ...(lookup ? { lookup: true } : {}) };
     }
   }
   let openHoursOnly: boolean | undefined;

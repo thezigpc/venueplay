@@ -6,6 +6,8 @@
 //   - apps whose manifest says "members": { "manage": true } AND the venue approved
 //     (InstalledGame.membersApproved): /internal/members/*  (bg.members)
 //   - apps and games with "members": { "read": true }: /internal/members/public (bg.member)
+//   - apps with "members": { "lookup": true } AND the venue approved (InstalledGame.lookupApproved,
+//     box 0.53.0): /internal/members/lookup, one member by phone or email, a display name only
 //   - integrations the venue gave the "members" permission (POS connectors):
 //     /internal/integration/members/*, and "member" messages on their stream
 //   - the box admin: /api/members/*
@@ -16,6 +18,7 @@ import { MEMBER_LINK_TTL_MS, signToken, type JsonStore, type Logger } from "@bar
 import {
   checkPin,
   hashPin,
+  LookupLimiter,
   INTEGRATION_PATHS,
   isMemberId,
   maskEmail,
@@ -70,6 +73,7 @@ export function adminRow(m: Member) {
 export class Members {
   readonly book: MemberBook;
   private pinFails = new Map<string, { n: number; until: number }>();
+  private lookups = new LookupLimiter();
 
   constructor(private readonly d: MembersDeps) {
     this.book = new MemberBook(d.store.get(), (c) => this.changed(c));
@@ -123,9 +127,11 @@ export class Members {
 
   // ---------------------------------------------------------------- apps
 
-  private access(game: InstalledGame): { read: boolean; manage: boolean; points: boolean } {
+  private access(game: InstalledGame): { read: boolean; manage: boolean; points: boolean; lookup: boolean } {
     const m = game.manifest.members;
-    return { read: Boolean(game.enabled && m?.read), manage: Boolean(game.enabled && m?.manage && game.membersApproved), points: Boolean(game.enabled && m?.points && game.pointsApproved) };
+    const manage = Boolean(game.enabled && m?.manage && game.membersApproved);
+    // Lookup is a small part of manage, so an app allowed to manage may look up too.
+    return { read: Boolean(game.enabled && m?.read), manage, points: Boolean(game.enabled && m?.points && game.pointsApproved), lookup: manage || Boolean(game.enabled && m?.lookup && game.lookupApproved) };
   }
 
   private manage(req: Request): InstalledGame {
@@ -171,6 +177,26 @@ export class Members {
         if (!Number.isInteger(points) || points < 1 || points > 10_000) throw new HttpError(400, "points: a whole number from 1 to 10000");
         const after = book.award(m.id, { points, note: typeof req.body?.note === "string" ? req.body.note : undefined }, game.id);
         res.json({ memberId: m.id, points: after.points, added: points });
+      }),
+    );
+
+    // Box 0.53.0 (SDK 0.34.0): one member by a phone or email staff typed. A display name
+    // comes back, never contact, and the count of tries is kept so it can't walk the list.
+    app.post(
+      MEMBER_PATHS.lookup,
+      h((req, res) => {
+        const game = this.d.gameAuth(req);
+        if (!game.manifest.members?.lookup && !game.manifest.members?.manage) throw new HttpError(403, `this app's bargames.json doesn't declare "members": { "lookup": true }`);
+        if (!this.access(game).lookup) throw new HttpError(403, "The venue hasn't allowed this app to look members up (box admin → Settings → Members).");
+        try {
+          this.lookups.ask(game.id);
+        } catch (err) {
+          this.d.log.warn("members", "lookups refused: too many", { app: game.id });
+          throw err;
+        }
+        const found = book.lookup({ phone: typeof req.body?.phone === "string" ? req.body.phone : undefined, email: typeof req.body?.email === "string" ? req.body.email : undefined }, this.d.daySince());
+        if (!found) this.lookups.missed(game.id);
+        res.json({ member: found ?? null });
       }),
     );
 
@@ -303,7 +329,7 @@ export class Members {
 
   // ---------------------------------------------------------------- box admin (/api, signed-in staff)
 
-  mountAdmin(app: Express, apps: () => InstalledGame[], approve: (id: string, allow: boolean) => Promise<void>, approvePoints: (id: string, allow: boolean) => Promise<void> = async () => undefined): void {
+  mountAdmin(app: Express, apps: () => InstalledGame[], approve: (id: string, allow: boolean) => Promise<void>, approvePoints: (id: string, allow: boolean) => Promise<void> = async () => undefined, approveLookup: (id: string, allow: boolean) => Promise<void> = async () => undefined): void {
     const book = this.book;
     app.get(
       "/api/members",
@@ -320,13 +346,14 @@ export class Members {
           linked,
           // Who may manage members or award points, and whether the venue said yes.
           apps: apps()
-            .filter((g) => g.manifest.members?.manage || g.manifest.members?.points)
+            .filter((g) => g.manifest.members?.manage || g.manifest.members?.points || g.manifest.members?.lookup)
             .map((g) => ({
               id: g.id,
               name: g.branding.displayName ?? g.manifest.name,
               enabled: g.enabled,
               ...(g.manifest.members?.manage ? { manage: true, approved: Boolean(g.membersApproved) } : { approved: true }),
               ...(g.manifest.members?.points ? { points: true, pointsApproved: Boolean(g.pointsApproved) } : {}),
+              ...(g.manifest.members?.lookup ? { lookup: true, lookupApproved: Boolean(g.lookupApproved) } : {}),
             })),
         });
       }),
@@ -395,6 +422,13 @@ export class Members {
           if (!g?.manifest.members?.points) throw new HttpError(404, "that app doesn't ask to award points");
           await approvePoints(g.id, req.body.points);
           this.d.log.info("members", req.body.points ? "app allowed to award points" : "app no longer awards points", { app: g.id });
+          return void res.json({ ok: true });
+        }
+        // Box 0.53.0: { lookup: true|false } is the "find a member" switch.
+        if (typeof req.body?.lookup === "boolean") {
+          if (!g?.manifest.members?.lookup) throw new HttpError(404, "that app doesn't ask to look members up");
+          await approveLookup(g.id, req.body.lookup);
+          this.d.log.info("members", req.body.lookup ? "app allowed to look members up" : "app no longer looks members up", { app: g.id });
           return void res.json({ ok: true });
         }
         if (!g?.manifest.members?.manage) throw new HttpError(404, "that app doesn't ask to manage members");

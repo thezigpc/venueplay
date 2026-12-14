@@ -21,6 +21,29 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.34.0 (box 0.53.0: find one member by phone)
+
+- **`"members": { "lookup": true }`** (apps): for an app where staff type a guest's phone
+  number or email to put something on that member's record, and that has no need for the
+  member list. The venue switches it on for your app (Settings → Members → "Who can find a
+  member by phone").
+  - `await bg.members.lookup({ phone })` or `{ email }` answers
+    `{ memberId, displayName, maskedPhone?, checkedInRecently }`, or `undefined` for nobody
+    (and for a blocked member). `phone` is E.164 (`+18285550142`). `maskedPhone` comes only
+    with a phone lookup. Never a full number, email, note, tags, points or PIN.
+  - Keep the `memberId`; show the person later with `bg.describeMember(memberId)`.
+  - `bg.members.access()` now also says `lookup: true` once the venue allows it. On an older
+    box it's `false`: fall back to a typed name.
+  - Limits, per app: 30 lookups a minute, and 20 that find nobody in 10 minutes. Past that
+    the box answers MemberError 429 until the window passes. Staff typing numbers never get
+    near it; don't call lookup on every keystroke.
+  - Errors: MemberError 403 (not declared, or the venue hasn't allowed it), 429 (too many).
+- An app with `"manage": true` that the venue approved may call `lookup` too, so you can ship
+  with `manage` today and narrow the manifest to `lookup` later without changing the call.
+- Pretend box: it answers `lookup` as soon as your bargames.json declares `lookup` (or
+  `manage`), with the same limits; there's no venue switch there.
+- Nothing else changed.
+
 ## What's new in SDK 0.33.0 (box 0.51.0: the device that casts you opens your page)
 
 - **Open by itself after a cast.** Add `"autoOpen": true` to one `onCast` link and the phone

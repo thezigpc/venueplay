@@ -1339,11 +1339,16 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
   try {
     bg = createBarGames({ coreUrl: `http://127.0.0.1:${(box.core.address() as AddressInfo).port}`, token: "dev-token", gameId: "checkin" });
     const gw = `http://127.0.0.1:${(box.gateway.address() as AddressInfo).port}`;
-    assert.deepEqual(await bg.members.access(), { read: true, manage: true, points: false, box: "ok" });
+    assert.deepEqual(await bg.members.access(), { read: true, manage: true, points: false, lookup: true, box: "ok" });
     assert.equal(await bg.members.count(), 2);
     const known = await bg.members.find({ phone: MOCK_MEMBERS[0].phone });
     assert.equal(known?.nickname, "Big Sam");
     assert.equal(await bg.members.find({ phone: "+18285559999" }), undefined);
+    // SDK 0.34.0: a lookup answers a name and a masked number only (manage may look up too).
+    const seen = await bg.members.lookup({ phone: MOCK_MEMBERS[0].phone });
+    assert.deepEqual([seen?.memberId, seen?.displayName, Object.keys(seen ?? {}).sort()], [MOCK_MEMBERS[0].id, "Big Sam", ["checkedInRecently", "displayName", "maskedPhone", "memberId"]]);
+    assert.ok(!JSON.stringify(seen).includes(MOCK_MEMBERS[0].phone!));
+    assert.equal(await bg.members.lookup({ phone: "+18285559999" }), undefined);
     const made = await bg.members.create({ phone: "+18285559999", firstName: "Pat" });
     assert.ok(made.created && made.member.hasPin === false);
     assert.equal((await bg.members.recordVisit(made.member.id)).visit, 1);
@@ -1400,7 +1405,7 @@ test("0.22.0: members: the rules (MemberBook), the manifest, and the mock box en
 
     // Off a box: no members, and nothing throws for a game that only reads.
     const alone = createBarGames({ coreUrl: "", token: "", gameId: "checkin" });
-    assert.deepEqual(await alone.members.access(), { read: false, manage: false, points: false, box: "none" });
+    assert.deepEqual(await alone.members.access(), { read: false, manage: false, points: false, lookup: false, box: "none" });
     assert.equal(await alone.member({ headers: { "x-bargames-via": "1", "x-bargames-member": MOCK_MEMBERS[0].id } } as never), undefined);
     assert.equal(alone.onSite({ headers: { "x-bargames-via": "1", "x-bargames-on-site": "1" } } as never), undefined);
     assert.equal(await alone.memberSignInUrl(), undefined);
@@ -1714,4 +1719,30 @@ test("SDK 0.30.0: device rules (integrations' devices for TVs and Devices)", asy
   assert.match(String(cleanDeviceSet({ on: true }, { id: "s", name: "Door", kind: "sensor" })), /can't be switched/);
   assert.equal(levelLabel(d), "Brightness");
   assert.equal(levelLabel({ id: "pa", name: "PA", kind: "speaker", controls: { level: { label: "Mains" } } }), "Mains");
+});
+
+test("SDK 0.34.0: manifest members.lookup, and the lookup limit", async () => {
+  const { LookupLimiter, LOOKUP_MISSES, LOOKUP_MISS_WINDOW_MS, LOOKUP_PER_MINUTE, MemberError } = await import("./index.js");
+  const base = { id: "houseitems", name: "House Items", kind: "app", version: "0.1.0", image: "ghcr.io/acme/houseitems:0.1.0", port: 3000, sdk: { version: "0.34.0", level: 2 }, routes: { player: "/" } };
+  const ok = validateManifest({ ...base, members: { lookup: true } });
+  assert.ok(ok.ok, JSON.stringify(ok));
+  assert.deepEqual(ok.manifest.members, { read: true, lookup: true });
+  const game = validateManifest({ ...base, kind: "game", members: { lookup: true } });
+  assert.ok(game.ok && game.manifest.members?.lookup === undefined && game.warnings.some((w) => w.includes("members.lookup")), "games don't look members up");
+  const bad = validateManifest({ ...base, members: { lookup: "yes" } });
+  assert.ok(!bad.ok);
+
+  const lim = new LookupLimiter();
+  const t0 = 1_000_000;
+  for (let i = 0; i < LOOKUP_MISSES; i++) {
+    lim.ask("a", t0 + i * 3000);
+    lim.missed("a", t0 + i * 3000);
+  }
+  assert.throws(() => lim.ask("a", t0 + 61_000), (e: unknown) => e instanceof MemberError && e.status === 429, "20 misses: wait");
+  lim.ask("b", t0 + 61_000);
+  lim.ask("a", t0 + LOOKUP_MISS_WINDOW_MS + 60_000);
+  const fast = new LookupLimiter();
+  for (let i = 0; i < LOOKUP_PER_MINUTE; i++) fast.ask("a", t0 + i);
+  assert.throws(() => fast.ask("a", t0 + 100), (e: unknown) => e instanceof MemberError && e.status === 429, "30 a minute");
+  fast.ask("a", t0 + 60_001);
 });

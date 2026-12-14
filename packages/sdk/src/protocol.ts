@@ -4,7 +4,7 @@
 import type { DeviceSet } from "./devices.js";
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.33.0";
+export const SDK_VERSION = "0.34.0";
 /** Bumped only on breaking changes to VenueContext, events or commands. */
 export const PROTOCOL_VERSION = 1;
 
@@ -705,6 +705,11 @@ export const MEMBER_PATHS = {
    * points (1-10000), note? } → { memberId, points (the new balance), added }; GET ?id= → { memberId, points }.
    */
   award: "/internal/members/award",
+  /**
+   * SDK 0.34.0, apps with "members": { "lookup": true } the venue allowed (or "manage"):
+   * POST { phone?, email? } → { member: MemberLookup | null }. 429 when asked too often.
+   */
+  lookup: "/internal/members/lookup",
   /** POST { points, note? } → { member }. */
   points: (id: string) => `/internal/members/${encodeURIComponent(id)}/points`,
   /** PUT { pin } sets it; DELETE removes it; POST { pin } → { ok } checks it. */

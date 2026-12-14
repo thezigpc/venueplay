@@ -38,6 +38,7 @@ The rules are in `packages/sdk/src/members.ts` (`MemberBook`). Core keeps the bo
 | A check-in app | manifest `"members": { "manage": true }` **and** the venue's OK (Settings → Members) | `bg.members`: the whole list, check-ins, PINs, points, member links. |
 | A POS connector | integration permission `members`, approved under Settings → Smart home | Name and contact, its own link on each member, points, and changes on its stream. |
 | A game or app that gives points (SDK 0.26.0) | manifest `"members": { "points": true }` **and** the venue's OK (Settings → Members → Who can give points) | `bg.members.awardPoints` / `pointsOf`: add points (1-10000 at a time) and read a balance. How many, and for what, is the app's own setting. |
+| An app that puts something on a member's record (SDK 0.34.0, box 0.53.0) | manifest `"members": { "lookup": true }` **and** the venue's OK (Settings → Members → Who can find a member by phone) | `bg.members.lookup({ phone })` or `{ email }`: that one member's id, display name, "checked in today" and, for a phone lookup, the masked number. No list, no contact. At most 30 lookups a minute and 20 misses in 10 minutes per app (then 429), so it can't be used to walk the list. An app that manages members may call it too. |
 | Staff | signed in to the box admin | Settings → Members: find, note, tags, block, points, clear a PIN, export, delete. |
 
 ## How a phone becomes a member's

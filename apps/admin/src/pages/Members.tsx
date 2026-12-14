@@ -145,6 +145,20 @@ export function MembersPage() {
                 <small className="muted">Adds points to members (for a win, an entry…). How many is set in the app's own settings.{a.enabled ? "" : " (This app is turned off.)"}</small>
               </label>
             ))}
+          {data.apps.some((a) => a.lookup) && (
+            <>
+              <h2>Who can find a member by phone</h2>
+              {data.apps
+                .filter((a) => a.lookup)
+                .map((a) => (
+                  <label key={`l-${a.id}`} className="check">
+                    <input type="checkbox" checked={Boolean(a.lookupApproved)} onChange={(e) => void run(() => api.memberLookupAccess(a.id, e.target.checked))} />
+                    {a.name}
+                    <small className="muted">Staff type a number or email and it finds that one member's name. It can't see the list, numbers or emails.{a.enabled ? "" : " (This app is turned off.)"}</small>
+                  </label>
+                ))}
+            </>
+          )}
           {Object.keys(data.linked).length > 0 && (
             <p className="muted">
               Linked to other systems: {Object.entries(data.linked).map(([k, n]) => `${k} (${n})`).join(", ")}. Connectors are under Settings → Smart home.

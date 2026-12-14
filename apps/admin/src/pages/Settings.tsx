@@ -68,7 +68,7 @@ function Hub() {
   const integrations = useLoad(api.integrations, 30_000);
   const audio = useLoad(api.audio, 30_000);
   const members = useLoad(() => api.members(), 60_000);
-  const waitingApps = (members.data?.apps ?? []).filter((x) => x.enabled && (!x.approved || (x.points && !x.pointsApproved)));
+  const waitingApps = (members.data?.apps ?? []).filter((x) => x.enabled && (!x.approved || (x.points && !x.pointsApproved) || (x.lookup && !x.lookupApproved)));
 
   const v = venue.data;
   const a = access.data;
@@ -104,7 +104,7 @@ function Hub() {
           title="Members"
           level={waitingApps.length ? "warn" : undefined}
           badge={waitingApps.length ? String(waitingApps.length) : undefined}
-          detail={members.data ? (waitingApps.length ? `${waitingApps[0].name} is waiting for your OK to manage members` : members.data.count ? `${members.data.count} member${members.data.count === 1 ? "" : "s"}` : "None yet: they join by checking in") : members.error || "…"}
+          detail={members.data ? (waitingApps.length ? `${waitingApps[0].name} is waiting for your OK to use members` : members.data.count ? `${members.data.count} member${members.data.count === 1 ? "" : "s"}` : "None yet: they join by checking in") : members.error || "…"}
         />
         <Row
           to="internet"
