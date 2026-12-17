@@ -746,8 +746,8 @@ export function mockBox(o: MockBoxOptions) {
     }
     // SDK 0.9.0
     if (req.url === "/internal/attention" && req.method === "POST") {
-      const { items } = JSON.parse((await readBody(req)) || "{}") as { items?: { level: string; message: string }[] };
-      console.log(`${c.warn("attention")} ${(items ?? []).length ? (items ?? []).map((i) => `[${i.level}] ${i.message}`).join(" · ") : "(cleared)"}`);
+      const { items } = JSON.parse((await readBody(req)) || "{}") as { items?: { level: string; message: string; count?: number }[] };
+      console.log(`${c.warn("attention")} ${(items ?? []).length ? (items ?? []).map((i) => `[${i.level}] ${i.message}${i.count ? ` (${i.count})` : ""}`).join(" · ") : "(cleared)"}`);
       return json(200, { ok: true, count: (items ?? []).length });
     }
     if (req.url === "/internal/countdown" && req.method === "POST") {

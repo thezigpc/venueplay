@@ -21,6 +21,13 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.34.1 (a fix: the attention badge number)
+
+- **`bg.setAttention` now sends `count`.** Since SDK 0.21.0 the SDK dropped it before it
+  reached the box, so the number badge on Tonight never showed. A whole number from 1 to
+  9999 is kept; anything else is left out, as before. No box update needed (the box has
+  read `count` since 0.32.0), and nothing changes for a game that doesn't set it.
+
 ## What's new in SDK 0.34.0 (box 0.53.0: find one member by phone)
 
 - **`"members": { "lookup": true }`** (apps): for an app where staff type a guest's phone

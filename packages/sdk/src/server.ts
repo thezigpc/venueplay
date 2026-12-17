@@ -691,7 +691,7 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
     },
     async setAttention(items) {
       if (!connected) return;
-      const clean = (Array.isArray(items) ? items : []).slice(0, 20).map((i) => ({ level: i.level, message: String(i.message).slice(0, 200), ...(i.actionPath ? { actionPath: i.actionPath } : {}) }));
+      const clean = (Array.isArray(items) ? items : []).slice(0, 20).map((i) => ({ level: i.level, message: String(i.message).slice(0, 200), ...(i.actionPath ? { actionPath: i.actionPath } : {}), ...(typeof i.count === "number" && Number.isInteger(i.count) && i.count >= 1 && i.count <= 9999 ? { count: i.count } : {}) }));
       await core("POST", "/internal/attention", { items: clean }).catch(() => undefined);
     },
     async startCountdown(c) {

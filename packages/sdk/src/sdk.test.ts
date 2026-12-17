@@ -1746,3 +1746,34 @@ test("SDK 0.34.0: manifest members.lookup, and the lookup limit", async () => {
   assert.throws(() => fast.ask("a", t0 + 100), (e: unknown) => e instanceof MemberError && e.status === 429, "30 a minute");
   fast.ask("a", t0 + 60_001);
 });
+
+test("SDK 0.34.1: setAttention keeps a whole-number count", async () => {
+  let got: unknown;
+  const core = createServer((req, res) => {
+    let body = "";
+    req.on("data", (d) => (body += d));
+    req.on("end", () => {
+      if (req.url === "/internal/attention") got = JSON.parse(body);
+      res.setHeader("content-type", "application/json");
+      res.end("{}");
+    });
+  });
+  await new Promise<void>((r) => core.listen(0, "127.0.0.1", r));
+  try {
+    const bg = createBarGames({ gameId: "houseitems", coreUrl: `http://127.0.0.1:${(core.address() as AddressInfo).port}`, token: "test-token" });
+    await bg.setAttention([
+      { level: "warn", message: "3 items still out at closing", count: 3, actionPath: "/desk" },
+      { level: "info", message: "half", count: 1.5 },
+      { level: "info", message: "none", count: 0 },
+    ]);
+    assert.deepEqual(got, {
+      items: [
+        { level: "warn", message: "3 items still out at closing", actionPath: "/desk", count: 3 },
+        { level: "info", message: "half" },
+        { level: "info", message: "none" },
+      ],
+    });
+  } finally {
+    core.close();
+  }
+});
