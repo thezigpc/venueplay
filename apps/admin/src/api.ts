@@ -201,7 +201,7 @@ export type SceneStep =
   | { do: "input"; tvs: string[]; input: string }
   | { do: "app"; tvs: string[]; appId: string; appName?: string }
   | { do: "channel"; tvs: string[]; channel: string }
-  | { do: "game"; tvs: string[]; gameId: string; host?: HostMode }
+  | { do: "game"; tvs: string[]; gameId: string; host?: HostMode; /** Box 0.56.0: Roku TVs with the Venuebox app: the app, or the stream. */ how?: "app" | "stream" }
   | { do: "media"; tvs: string[]; gameId: string; itemId: string }
   | { do: "idle"; tvs: string[] }
   | { do: "captions"; tvs: string[]; on: boolean }
@@ -311,11 +311,12 @@ export interface Display {
   model?: string;
   isTv?: boolean;
   delivery?: string;
-  capabilities?: { delivery: string[]; power: boolean; inputs: string[]; remoteKeys?: string[]; apps?: boolean; text?: boolean; tvChannels?: boolean; control?: { paired: boolean }; moviePairing?: { paired: boolean }; touch?: { devices: string[] } };
+  capabilities?: { delivery: string[]; power: boolean; inputs: string[]; remoteKeys?: string[]; apps?: boolean; text?: boolean; tvChannels?: boolean; control?: { paired: boolean }; moviePairing?: { paired: boolean }; touch?: { devices: string[] }; app?: VenueboxAppInfo };
   /** Box 0.21.0: a plugged-in screen people may touch. */
   touch?: boolean;
   streamSettings?: StreamSettings;
-  health?: { online: boolean; powerMode?: string; detail?: string };
+  /** Box 0.56.0: `closed` = a Venuebox app that simply isn't open on its device (not a fault). */
+  health?: { online: boolean; closed?: boolean; powerMode?: string; detail?: string };
   content?: { kind: string; url?: string; title?: string; app?: string; provider?: string };
   stream?: { delivery: string; url: string; state: string; needsCode: boolean; detail?: string; settings?: string };
   /** Box 0.27.0: the TV can be handed a video to play. */
@@ -323,6 +324,20 @@ export interface Display {
   /** Box 0.15.2: set aside (at the other site…): not contacted, not used. */
   ignored?: boolean;
 }
+
+/** Box 0.56.0: the Venuebox app on a Roku TV (the TV and its app are one TV). */
+export interface VenueboxAppInfo {
+  device: string;
+  running: boolean;
+  version?: string;
+  sceneLevel?: number;
+  /** Rounded corners and blends are drawn (Roku OS 16+). */
+  effects?: boolean;
+  /** Minutes until the TV's screensaver starts; 0 = off. */
+  screensaver?: number;
+}
+/** Box 0.56.0: a cast's choice for TVs with a Venuebox app, by TV. */
+export type CastHow = Record<string, "app" | "stream">;
 
 export interface StreamSettings {
   resolution: "720p" | "1080p" | "2160p";
@@ -577,6 +592,8 @@ export const api = {
   /** Vizio TV control: no code → the TV shows a PIN; with the PIN → paired. */
   // Box 0.55.0: the Venuebox Roku app, installed by the box on a Roku TV in developer mode.
   rokuApp: (id: string) => call<RokuAppStatus>("GET", `/broker/displays/${encodeURIComponent(id)}/roku-app`),
+  /** Box 0.56.0: Roku TVs whose Venuebox app isn't the newest release. */
+  rokuAppUpdates: () => call<{ latest?: string; latestError?: string; tvs: { id: string; name: string; installed: string }[] }>("GET", "/broker/roku-app/updates"),
   rokuAppPassword: (id: string, password: string) => call<{ ok: boolean }>("PUT", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`, { password }),
   rokuAppForget: (id: string) => call<{ ok: boolean }>("DELETE", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`),
   rokuAppInstall: (id: string, force = false) => call<RokuAppInstall>("POST", `/broker/displays/${encodeURIComponent(id)}/roku-app/install`, { force }),
@@ -662,9 +679,9 @@ export const api = {
   /** Box 0.24.0: the players' page or a game's own start page on TVs (kiosks, host screens). */
   /** Box 0.38.2: the Venuebox apps' latest downloads. */
   venueboxDownloads: () => call<{ windows?: AppDownload; android?: AppDownload }>("GET", "/venuebox/downloads"),
-  castPage: (body: { page: "players" | "game" | "view"; gameId?: string; view?: string; displayIds?: string[]; group?: string }) =>
+  castPage: (body: { page: "players" | "game" | "view"; gameId?: string; view?: string; displayIds?: string[]; group?: string; how?: CastHow }) =>
     call<{ url: string; results: Record<string, ShowResult> }>("POST", "/cast/page", body),
-  cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean; preset?: string }) =>
+  cast: (body: { gameId: string; roomCode?: string; displayIds?: string[]; group?: string; firstJoinerHosts?: boolean; preset?: string; how?: CastHow }) =>
     call<{ roomCode?: string; created?: boolean; hostUrl?: string; url: string; results: Record<string, ShowResult> }>("POST", "/cast", body),
   castSettings: () => call<CastSettings>("GET", "/cast-settings"),
   saveCastSettings: (s: Partial<CastSettings>) => call<CastSettings>("PUT", "/cast-settings", s),

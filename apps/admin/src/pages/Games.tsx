@@ -206,6 +206,8 @@ function GameRow({ game, busy, run, update, rooms, waiting, open, toggle }: { ga
           <div className={`game-sub ${game.enabled && !app && rooms ? "ok" : "muted"}`}>
             {state}
             {isReady(game, update) ? " · Update ready" : ""}
+            {/* Box 0.56.0: its TV page has a version a Roku TV's Venuebox app draws itself. */}
+            {game.manifest.routes.scene || game.manifest.views?.some((v) => v.scene) ? " · Works on Roku TVs" : ""}
           </div>
         </div>
         <div className="game-actions">

@@ -1,4 +1,6 @@
-import { isSeek, redactUrls, type Capabilities, type DeliveryMethod, type DisplayContent, type DisplayDevice, type DisplayDriver, type Health, type ShowResult, type StreamService, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../../types.js";
+import type { CaptionFrame } from "@bargames/sdk";
+import type { TvAnnouncement } from "../../tvAnnouncement.js";
+import { isSeek, redactUrls, type VenueboxAppInfo, type Capabilities, type DeliveryMethod, type DisplayContent, type DisplayDevice, type DisplayDriver, type Health, type ShowResult, type StreamService, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../../types.js";
 import { AtvError, type AtvCall } from "../appletv/helper.js";
 import type { JsonStore } from "@bargames/common";
 import { RokuEcp, type RokuPlayer } from "./ecp.js";
@@ -21,8 +23,32 @@ export interface RokuAirplayAuth {
   airplay: Record<string, string>;
 }
 
+/**
+ * Box 0.56.0: the Venuebox app on a Roku TV (docs/NATIVE-CLIENTS.md). The TV and its app are
+ * one TV: a page that has a native scene goes to the app (drawn by the TV, no stream), anything
+ * else is streamed as before. The hub is the app's side; `start` opens the app on the TV.
+ */
+export interface RokuCompanion {
+  appAt(host: string): { display: DisplayDevice; info: VenueboxAppInfo } | undefined;
+  waitForApp(host: string, ms: number): Promise<boolean>;
+  show(device: DisplayDevice, content: DisplayContent, delivery: DeliveryMethod): Promise<ShowResult>;
+  streamState(device: DisplayDevice): StreamState | undefined;
+  caption(device: DisplayDevice, frame: CaptionFrame): Promise<string | undefined>;
+  announce(device: DisplayDevice, a: TvAnnouncement | null, on?: { video?: boolean }): Promise<string | undefined>;
+  /** Opens the app on the TV at `host` (ECP launch). Resolves with why not, or nothing. */
+  start(host: string): Promise<string | undefined>;
+  /** How long a cast waits for the app it just opened (default 25 s). */
+  waitMs?: number;
+}
+
 export class RokuDriver implements DisplayDriver {
   readonly id = "roku";
+  /** Box 0.56.0: set by the broker once the Venuebox hub exists. */
+  companion?: RokuCompanion;
+  /** TVs whose page is drawn by their Venuebox app right now. */
+  private readonly viaApp = new Set<string>();
+  /** Why the last cast that asked for the app went out as a stream instead (shown on the TV's tile). */
+  private readonly fellBack = new Map<string, string>();
   /** Playing a movie over AirPlay right now (not Roku's own player). */
   private readonly viaAirplay = new Set<string>();
   /** Answered 404 for Roku's own player: straight to AirPlay next time. */
@@ -132,8 +158,64 @@ export class RokuDriver implements DisplayDriver {
     };
   }
 
+  private host(device: DisplayDevice): string {
+    return new URL(device.address).hostname;
+  }
+
+  private app(device: DisplayDevice) {
+    return this.companion?.appAt(this.host(device));
+  }
+
+  /** The app's screen, standing in for this TV (its cookie names the TV). */
+  private appScreen(device: DisplayDevice, app: DisplayDevice): DisplayDevice {
+    const label = (device as DisplayDevice & { label?: string }).label;
+    return { ...app, screenAs: { id: device.id, name: label || device.name }, ...(device.screenView ? { screenView: device.screenView } : {}) };
+  }
+
+  drawsAnnouncements(device: DisplayDevice): boolean {
+    return this.viaApp.has(device.id);
+  }
+
+  async announce(device: DisplayDevice, a: TvAnnouncement | null, on?: { video?: boolean }): Promise<string | undefined> {
+    const app = this.app(device);
+    if (!app || !this.companion) return "this TV can't show it yet";
+    return this.companion.announce(this.appScreen(device, app.display), a, on);
+  }
+
+  /**
+   * Shows a page through the TV's Venuebox app. Resolves with the result, or a string: why it
+   * couldn't (the caller then streams it, unless this show must not start anything).
+   */
+  private async showInApp(device: DisplayDevice, content: DisplayContent): Promise<ShowResult | string> {
+    const c = this.companion;
+    const app = this.app(device);
+    if (!c || !app) return "its Venuebox app isn't installed";
+    if (!app.info.running) {
+      if (device.noLaunch) return { ok: false, message: `${device.name}: waiting for its Venuebox app to be opened` };
+      const why = await c.start(this.host(device));
+      if (why) return why;
+      if (!(await c.waitForApp(this.host(device), c.waitMs ?? 25_000))) return "its Venuebox app didn't connect in time";
+    }
+    const r = await c.show(this.appScreen(device, app.display), content, "scene");
+    if (!r.ok) return r.message?.replace(/^[^:]*: /, "") ?? "its Venuebox app couldn't show it";
+    // The app draws it now: a stream to the same TV would cover it.
+    if (this.streams.state?.(device.id)) await this.streams.stopFor(device.id).catch(() => undefined);
+    this.viaApp.add(device.id);
+    this.fellBack.delete(device.id);
+    return { ok: true, delivery: "scene" };
+  }
+
+  private async appOff(device: DisplayDevice): Promise<void> {
+    if (!this.viaApp.delete(device.id)) return;
+    const app = this.app(device);
+    if (app && this.companion) await this.companion.show(app.display, { kind: "off" }, "scene").catch(() => undefined);
+  }
+
   async capabilities(device: DisplayDevice): Promise<Capabilities> {
     const delivery: DeliveryMethod[] = [];
+    // Box 0.56.0: with the Venuebox app on the TV, pages that have a scene go to it first.
+    const app = this.app(device);
+    if (app) delivery.push("scene");
     // device-info doesn't always report AirPlay; unknown counts as "try it".
     if (device.meta?.supportsAirplay !== false) delivery.push("airplay");
     if (device.meta?.developerEnabled) delivery.push("roku-hls");
@@ -148,6 +230,7 @@ export class RokuDriver implements DisplayDriver {
       text: true,
       tvChannels: Boolean(device.isTv),
       ...(this.canAirplay(device) ? { moviePairing: { paired: Boolean(this.airCreds(device)) } } : {}),
+      ...(app ? { app: app.info } : {}),
     };
   }
 
@@ -234,7 +317,9 @@ export class RokuDriver implements DisplayDriver {
   }
 
   /** Box 0.40.0: captions on the page the box casts to this TV (not over the TV's own apps or movies). */
-  caption(device: DisplayDevice, _frame: unknown, script: string): Promise<string | undefined> {
+  caption(device: DisplayDevice, frame: CaptionFrame, script: string): Promise<string | undefined> {
+    const app = this.viaApp.has(device.id) ? this.app(device) : undefined;
+    if (app && this.companion) return this.companion.caption(app.display, frame);
     return this.streams.caption ? this.streams.caption(device.id, script) : Promise.resolve("can't draw captions");
   }
 
@@ -345,6 +430,26 @@ export class RokuDriver implements DisplayDriver {
     }
     if (content.kind === "idle") return { ok: false, message: "idle screen is rendered by the broker (Phase 3)" };
     if (content.kind === "external") return { ok: false, message: "an app on the TV: nothing to cast" };
+    let note: string | undefined;
+    if (delivery === "scene") {
+      // Only a page with a scene can go to the app; the rest is streamed, as on a TV without it.
+      if (content.kind === "url" && content.scene) {
+        const r = await this.showInApp(device, content);
+        if (typeof r !== "string") return r;
+        note = r;
+      }
+      const stream = (await this.capabilities(device)).delivery.find((x) => x !== "scene");
+      if (!stream) return { ok: false, message: note ? `${device.name}: ${note}` : `${device.name} has no version of this page it can show` };
+      delivery = stream;
+    }
+    await this.appOff(device);
+    if (note) this.fellBack.set(device.id, note);
+    else this.fellBack.delete(device.id);
+    const sent = await this.stream(device, content, delivery);
+    return note && sent.ok ? { ...sent, message: `Streamed instead of using the Venuebox app: ${note}.` } : sent;
+  }
+
+  private async stream(device: DisplayDevice, content: DisplayContent & { kind: "url" }, delivery: DeliveryMethod): Promise<ShowResult> {
     switch (delivery) {
       case "airplay":
         return this.streams.startAirplay(device, content);
@@ -362,6 +467,8 @@ export class RokuDriver implements DisplayDriver {
     // Ending the AirPlay session returns the Roku to what it showed before. (The HLS
     // app, when built, will need an ECP Home keypress here.)
     await this.streams.stopFor(device.id);
+    await this.appOff(device);
+    this.fellBack.delete(device.id);
   }
 
   /** AirPlay pairing: the screen to show while pairing is supplied by the registry. */
@@ -372,7 +479,15 @@ export class RokuDriver implements DisplayDriver {
   }
 
   streamState(device: DisplayDevice): StreamState | undefined {
-    return this.streams.state?.(device.id);
+    if (this.viaApp.has(device.id)) {
+      const app = this.app(device);
+      const st = app && this.companion?.streamState(app.display);
+      // The app was closed on the TV (someone pressed Home): say so, the page isn't on screen.
+      return st ?? { delivery: "scene", url: "", state: app?.info.running ? "connecting" : "app closed", needsCode: false, detail: app?.info.running ? undefined : "The Venuebox app isn't open on this TV. Cast again to open it." };
+    }
+    const st = this.streams.state?.(device.id);
+    const why = this.fellBack.get(device.id);
+    return st && why ? { ...st, detail: st.detail ?? `Streamed: ${why}` } : st;
   }
 
   async health(device: DisplayDevice): Promise<Health> {

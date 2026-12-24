@@ -314,6 +314,11 @@ await bg.sceneChanged({ room: code }); // only that room's TVs
 - **Pictures:** PNG or JPEG, at most 1920x1080 and about 1 MB, no larger than drawn.
 - **Text:** one font (Inter). A TV measures wider than a browser: leave 15% spare width.
 - **Moving parts:** `countdown` and `progress` items; the TV animates them from the fetch.
+- **SDK 0.36.0 (level 2):** up to 200 slides; slide `id`, `transition`, `overlay: false`,
+  `every` (minutes) and `next`; items `clock` (`zone: ctx.venue.timezone`), `column` and
+  `grid`; `radius`, `colorTo` and `border` on boxes; `image.required`; document `change`,
+  `captions` (a box for captions and announcements) and `offline { maxAge }`. No emoji:
+  `sceneText(s)`. The rules are in `docs/NATIVE-CLIENTS.md`, "Level 2".
 - **Only apps under a path of the venue's hostname** (`"routing": { "basePath": true }`)
   get a scene on a TV: the TV asks the box by its IP address.
 - **Check it:** `npx bargames check` validates the live scene; the mock box draws it at

@@ -416,7 +416,7 @@ Everything is laid out on 1920x1080, whatever the TV. Types and the check:
 | `refresh` | Seconds between fetches, 5-3600 (15) |
 | `transition` | `fade` (default) or `none` |
 | `overlay` | Items that stay above every slide |
-| `slides` | 1-60, looped. One slide simply stays. `seconds` 3-3600 (12). |
+| `slides` | 1-200 (60 before SDK 0.36.0), looped. One slide simply stays. `seconds` 3-3600 (12). |
 | `items` | At most 80 per slide, drawn in order |
 | `image` | `url`, `x y w h`, `fit`: `contain` (default), `cover`, `fill`. PNG or JPEG, at most 1920x1080 and about 1 MB; SVG isn't drawn. |
 | `text` | `text` (at most 500 characters), `x y`, `size` in pixels (40), `bold`, `color`, `w` with `align` `left`/`center`/`right`, `h`, `lines` (1; more wraps; too long ends in "...") |
@@ -433,6 +433,109 @@ Everything is laid out on 1920x1080, whatever the TV. Types and the check:
   the TV app and in the mock box's preview. A TV still measures a little wider than a
   browser: leave 15% spare width. The SDK's table helper does.
 
+### Level 2 (SDK 0.36.0): what was added
+Still `"v": 1`: everything here is optional and an app that doesn't know it skips it. A
+client that draws all of it says `hello.sceneLevel: 2`. The box never rewrites a document
+for an older client, so a scene must still make sense there: a 0.4.x Roku app reads the
+first 60 slides, plays an `every` slide in the rotation, and skips clocks, grids and
+columns. Pages must also look right with square corners and plain fills (see `radius`).
+
+```json
+{
+  "v": 1,
+  "change": "fade",
+  "captions": { "x": 160, "y": 900, "w": 1600, "h": 140 },
+  "offline": { "maxAge": 14400 },
+  "slides": [
+    { "id": "specials", "transition": "none", "items": [
+      { "type": "rect", "x": 80, "y": 80, "w": 800, "h": 300, "color": "#1b1026", "colorTo": "#000000", "radius": 24, "border": { "color": "#f2b33d", "width": 4 } },
+      { "type": "image", "url": "p/1.jpg?v=3", "x": 960, "y": 80, "w": 880, "h": 660, "radius": 24, "required": true },
+      { "type": "clock", "time": 68450, "format": "h:mm a", "shift": { "in": 201600, "by": 3600 }, "x": 1600, "y": 40, "size": 48 },
+      { "type": "column", "x": 100, "y": 420, "w": 760, "gap": 8, "items": [
+        { "text": "A title that may take two lines", "size": 56, "bold": true, "lines": 2 },
+        { "text": "2019 · 1 h 52 min", "size": 34, "color": "#cccccc" } ] },
+      { "type": "grid", "x": 100, "y": 700, "w": 1200, "h": 300, "rows": 2, "cols": 4, "gap": 6, "size": 40, "color": "#ffffff", "fill": "#ffffff14", "radius": 8,
+        "cells": ["B", { "text": "7", "fill": "#f2b33d", "color": "#000000", "bold": true }, "12", null] } ] },
+    { "id": "weather", "every": 10, "overlay": false, "seconds": 15, "items": [] },
+    { "id": "photo-812", "next": true, "items": [] }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `slides` | Now 1-200. The document limit stays 256 KB. |
+| `change` | `fade`: when a changed document arrives, the new picture fades in over the old one (about 250 ms). Default `none` (shown at once). |
+| `captions` | A box (at least 600 x 80) where the TV app draws live captions and staff announcements instead of its own bar. Both up: the announcement above, captions below, sharing the box. Text shrinks to 28 pixels at the smallest, then ends in "..."; when both don't fit at that size, only the announcement shows. |
+| `offline` | `{ maxAge }` in seconds, 60 to 604800. See "Offline". |
+| slide `id` | 1-40 of `A-Z a-z 0-9 _ -`, unique. Lets the TV keep its place and its timers when the document changes. |
+| slide `transition` | `fade` or `none`, for the change **to** this slide; overrides the document's. |
+| slide `overlay` | `false`: the overlay is hidden while this slide shows. |
+| slide `every` | Minutes, 1-1440. See "The order of slides". |
+| slide `next` | `true`. See "The order of slides". |
+| `rect` | Also `radius` (pixels; more than half the shorter side is cut to half, which makes a circle), `colorTo` (a vertical blend from `color` at the top to `colorTo` at the bottom), `border { color, width 1-40 }`, drawn inside the rect's edge. |
+| `image` | Also `radius`, promised only with `fit` `cover` or `fill` (with `contain` the frame may be rounded, not the picture), and `required: true`: while the picture can't be shown, its slide is skipped. If no slide could be shown that way, slides show with the gap: never a blank screen. |
+| `clock` | A text item (same look fields) showing the venue's time. `time`: seconds since local midnight **when sent**; the TV counts on from the fetch, wrapping at 86400. `format`: `h:mm a` (default, "9:05 PM"), `h:mm` ("9:05") or `H:mm` ("21:05"). `shift { in, by }`: `in` seconds after the fetch, add `by` seconds (a daylight-saving change in the next 8 days). After a `304` it keeps counting from the original fetch. |
+| `column` | `x y w`, `gap` (0), optional `h`; `items`: 1-12 texts (`text`, `size`, `bold`, `color`, `align`, `lines`), stacked from the top, each as tall as the lines it really takes. With `h`, items that don't fit are left out. |
+| `grid` | `x y w h`, `rows` x `cols` (at most 100 cells), `gap` (0), `size`, `bold`, `color` (text), `fill` (cells), `radius`, `align` (`center`). `cells`: row by row; each `null` (empty, no fill), a string, or `{ text?, color?, fill?, bold? }`. One line, at most 20 characters a cell. At most 4 grids and 200 cells on a slide (the overlay counts as its own). |
+
+- **Rounded corners, blends and borders** need Roku OS 16 and a capable device
+  (`hello.effects: true`). Elsewhere: square corners, the plain `color`, and a border
+  drawn as four thin boxes.
+- **Emoji aren't drawn.** Take them out of scene text (`sceneText(s)` does).
+- **A column or a grid counts as one item** toward the 80; its texts and cells don't.
+
+#### The order of slides
+- **The rotation** is the slides without `every`, in document order.
+- **`next: true`** (needs `id`): the slide is shown once, right after the slide now on
+  screen, wherever the rotation is; then the rotation carries on where it was. Once per
+  `id` per screen, for as long as the id stays in the document: one that leaves and comes
+  back jumps again. Ids already in the first document a screen loads don't jump (a
+  restarted TV doesn't replay them). The slide is also in the rotation at its place; if
+  that turn comes straight after its jump, the turn is skipped.
+- **`every: N`** (needs `id`): not in the rotation. Shown for its `seconds` when N minutes
+  have passed since it last began to show, or since this screen was given the scene. It
+  waits for the slide on screen to end. Timers go by `id` and survive a changed document.
+  Not together with `next`.
+- **When a slide ends:** waiting `next` slides first (oldest first), then the `every`
+  slide longest overdue, then the rotation. After an `every` slide at least one rotation
+  slide shows before the next `every` slide, so the rotation always runs. A document
+  needs at least one slide without `every`.
+- **One slide in the rotation** stays up as before; it ends after its `seconds` only when
+  a `next` or `every` slide is waiting.
+- **A changed document** continues from the slide with the same `id`, or the same position
+  when slides have no ids.
+
+#### The clock and the tag
+`sceneForWire` turns a server-side `{ "type": "clock", "zone": "America/New_York" }` into
+`time` and `shift`. `sceneEtag` adds each zone's offset and coming change to the tag, so it
+changes exactly when a TV needs new numbers (a change comes within 8 days, or has
+happened), never on every fetch.
+
+#### Offline
+Without `offline`, as before: a failed refresh keeps the last good document, pictures are
+fetched every time round and may come up empty. With `offline { maxAge }`:
+- The TV keeps each picture file (by its link) and draws from its copy, so slides stay
+  whole while the box or the network is away. **A picture's link must change when the
+  picture does.**
+- The TV keeps pictures up to its own limit (Roku: about 20 MB, in slide order); the
+  others load from their link as before.
+- After `maxAge` seconds with no `200` or `304` for the document (an error answer doesn't
+  count) the scene comes down and the app shows its status screen. Old prices or a
+  removed photo never stay longer than that. The app keeps asking, and shows the scene
+  again at the next `200`.
+- The copies belong to the scene on screen: files the newest document no longer names
+  are deleted, they may be deleted when another page is shown, and all go on unpairing.
+  The screen cookie is never stored with them.
+- A TV may drop kept files at any time (Roku's cache is not promised), and nothing is
+  kept across a power loss. Starting from a saved copy is not part of this.
+
+#### What the client tells the box
+In `hello`, and again in `state` when one changes: `sceneLevel` (2), `effects` (true when
+rounded corners and blends are drawn), `screensaver` (minutes until the TV's screensaver
+starts, 0 = off). A store app may not stop Roku's screensaver, so staff switch it off in
+the TV's settings; the box shows a warning on TVs where it is on.
+
 ### What the box serves for scenes
 - `GET /__bargames/qr.png?d=<text, up to 500 characters>&s=<64-1024 pixels>`: a QR code as
   a PNG (black on white, with its quiet border).
@@ -448,9 +551,11 @@ Everything is laid out on 1920x1080, whatever the TV. Types and the check:
 - `bg.sendScene(req, res, doc)` answers with the ETag (and `304`); give a countdown as
   `endsAt` and it goes out as the seconds left, without changing the tag while it runs.
 - `bg.sceneChanged({ room? })` makes the TVs drawing it fetch now.
-- `sceneTable(...)`, `scenePicture(...)`, `sceneQr(text, at)` build the common layouts.
-- `bargames check` fetches the scene and runs `checkScene` (a redirect fails); the mock box
-  draws it at `/__bargames/scene-preview?url=/tv.json`.
+- `sceneTable(...)`, `scenePicture(...)`, `sceneQr(text, at)` build the common layouts;
+  `sceneText(s)` takes emoji out. A clock is given as `zone` and goes out as numbers.
+- `bargames check` fetches the scene and runs `checkScene` (a redirect fails), then the
+  scene's pictures; the mock box draws it at `/__bargames/scene-preview?url=/tv.json`,
+  with "Older TV" (no rounded corners or blends) and the captions box.
 
 ### Limits
 - As far as we know, Roku draws app graphics at 1080p at most, also on 4K models, and at
@@ -496,6 +601,37 @@ TV's developer mode, and keep it up to date.
   names another repo.
 - **Not known yet:** whether the app survives every TV restart and Roku update. "Installed"
   in the admin is what the box last installed, not what the TV reports.
+
+## A Roku TV and its Venuebox app are one TV (box 0.56.0)
+
+Before 0.56.0 a Roku TV with the app showed up twice: the TV, and the app as a second
+screen that read "offline" whenever the app was closed. Now:
+
+- **One entry.** A paired device with `platform: "roku"` belongs to the Roku TV at the
+  address it connects from (`Device.host`). Its own screen is never listed
+  (`DisplayDriver.partOf`); the TV's capabilities carry `app { device, running, version,
+  sceneLevel, effects, screensaver }` and its deliveries start with `"scene"`.
+- **A cast picks the way.** A page that has a scene goes to the app; anything else is
+  streamed as before. Staff can choose per cast (`how: { "<tv id>": "app" | "stream" }`
+  on the broker's `/show`, core's `/api/cast` and `/api/cast/page`, and a scene's game
+  step), over the TV's own setting (Setup > delivery). The choice is kept with the TV
+  (`castHow`) for a restart.
+- **The cast opens the app** when it's closed: ECP `launch/dev?box=<box address>`, then it
+  waits up to 25 s for the app's `hello` before `show`. Never when the app is connected (a
+  launch may restart it), and never to put a page back after a restart or a reconnect:
+  then the TV waits, and gets its page when the app connects. If the app can't be opened
+  or doesn't connect in time, the page is streamed and the TV's tile says why.
+- **The screen cookie names the TV** (`roku:<serial>`), not the app, so `bg.screen(req)`
+  gives apps the id they already know.
+- **Captions and announcements** for the TV go to the app while it draws the page, and
+  to the stream's page otherwise.
+- **A closed app is not a fault.** A Venuebox screen whose app isn't connected reports
+  `health { online: false, closed: true }`: "App closed" in the admin, out of the status
+  page's offline count. This is true for every Venuebox client, not only Rokus.
+- **Updates:** `GET /roku-app/updates` lists TVs the box installed the app on whose
+  version isn't the newest release; the TVs page offers "Update all".
+- **The log** says when a client socket opens, why a hello was refused, and who closed a
+  connection with which code (`by: box | client | dropped`). Never the token.
 
 ## Box side (when building starts)
 

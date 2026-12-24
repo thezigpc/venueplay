@@ -4,7 +4,7 @@
 import type { DeviceSet } from "./devices.js";
 import type { SpecialHours, VenueHours } from "./hours.js";
 
-export const SDK_VERSION = "0.35.0";
+export const SDK_VERSION = "0.36.0";
 
 /** SDK 0.35.0: an app says its scene changed ({ room? }); box 0.54.0. */
 export const SCENE_CHANGED_PATH = "/internal/scene/changed";

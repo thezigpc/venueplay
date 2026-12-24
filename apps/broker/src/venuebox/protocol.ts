@@ -118,6 +118,16 @@ export interface HelloMsg {
    * that's playing a video, and tells staff "video playing".
    */
   announcementsOverVideo?: boolean;
+  /**
+   * Box 0.56.0 (SDK 0.36.0 scenes): `sceneLevel` 2 = it draws level 2 scenes; `effects` =
+   * rounded corners, blends and borders are drawn (Roku OS 16+ on a capable device);
+   * `screensaver` = minutes until the TV's own screensaver starts, 0 = off (a still scene
+   * would be covered; staff switch it off in the TV's settings and the box warns them).
+   * Each may come again in a `state` message when it changes.
+   */
+  sceneLevel?: number;
+  effects?: boolean;
+  screensaver?: number;
 }
 /** A screen was plugged in or unplugged (desktop): the full current list. */
 export interface ScreensMsg {
@@ -131,6 +141,9 @@ export interface StateMsg {
   showing: string;
   status: "playing" | "loading" | "error" | "off";
   detail?: string;
+  /** Box 0.56.0: as in hello, when one changed. */
+  effects?: boolean;
+  screensaver?: number;
 }
 export interface PreviewMsg {
   type: "preview";

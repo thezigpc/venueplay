@@ -38,6 +38,8 @@ interface Tv {
   hadVideo: boolean;
   /** Stopped or failed reads in a row. */
   misses: number;
+  /** A return is under way (the grace timer or the sweep): the other one leaves it alone. */
+  returning?: boolean;
   /** The video is over; the TV hasn't been returned yet. */
   over: boolean;
   timer?: NodeJS.Timeout;
@@ -190,7 +192,17 @@ export class VideoAfter {
 
   private async back(displayId: string): Promise<void> {
     const tv = this.tvs.get(displayId);
-    if (!tv || tv.starting) return;
+    // Box 0.56.0: the grace timer and the sweep could both get here for one video (two shows, two log lines).
+    if (!tv || tv.starting || tv.returning) return;
+    tv.returning = true;
+    try {
+      await this.backNow(displayId, tv);
+    } finally {
+      tv.returning = false;
+    }
+  }
+
+  private async backNow(displayId: string, tv: Tv): Promise<void> {
     const gen = tv.gen;
     const same = () => this.tvs.get(displayId) === tv && tv.gen === gen;
     // Whatever took the TV meanwhile (staff, a scene, closing time, the left-on watch) wins.

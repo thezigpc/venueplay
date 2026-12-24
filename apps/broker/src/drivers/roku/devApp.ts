@@ -262,6 +262,19 @@ export class RokuAppService {
     };
   }
 
+  /**
+   * Box 0.56.0: the TVs the box installed the app on (password still saved) whose version isn't
+   * the newest release. For the TVs page's "Update all".
+   */
+  async updates(): Promise<{ latest?: string; latestError?: string; tvs: { id: string; installed: string }[] }> {
+    const latest = await this.d.releases.latest().then((r) => ({ version: r.version }), (err: Error) => ({ error: err.message.slice(0, 160) }));
+    if (!("version" in latest)) return { latestError: latest.error, tvs: [] };
+    const tvs = Object.entries(this.d.store.get().tvs)
+      .filter(([, t]) => t.password && t.installed && t.installed.version !== latest.version)
+      .map(([id, t]) => ({ id, installed: t.installed!.version }));
+    return { latest: latest.version, tvs };
+  }
+
   /** Keeps the developer password staff chose on the TV. Never logged or returned. */
   async setPassword(tv: RokuTv, password: string): Promise<void> {
     await this.d.store.update((s) => void (s.tvs[tv.id] = { ...s.tvs[tv.id], password }));

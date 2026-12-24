@@ -22,6 +22,11 @@ export interface DisplayRecord extends DisplayDevice {
    * with all its settings but out of every list and target until the device reports it again.
    */
   absent?: boolean;
+  /**
+   * Box 0.56.0: what staff chose for the cast now on this TV, when they chose ("app": its
+   * Venuebox app, "stream"). Putting the page back after a restart keeps to it.
+   */
+  castHow?: "app" | "stream";
 }
 
 export interface DisplayView extends DisplayRecord {
@@ -60,7 +65,11 @@ export class DisplayRegistry {
   list(): DisplayRecord[] {
     // Box 0.30.1: a hidden driver's TVs (the virtual test TV while it's off) don't exist for anyone.
     // Box 0.38.5: and a Venuebox screen its device stopped reporting is remembered, not listed.
-    return this.store.get().displays.filter((d) => !d.absent && !this.drivers.get(d.driver)?.hidden?.());
+    // Box 0.56.0: a Roku's Venuebox app is part of its Roku TV, not a TV of its own.
+    return this.store.get().displays.filter((d) => {
+      const drv = this.drivers.get(d.driver);
+      return !d.absent && !drv?.hidden?.() && !drv?.partOf?.(d);
+    });
   }
 
   get(id: string): DisplayRecord | undefined {
@@ -356,13 +365,15 @@ export class DisplayRegistry {
     const d = this.list().find((x) => x.id === id && !x.ignored);
     if (!d) return "no such TV";
     const drv = this.drivers.get(d.driver);
+    // Box 0.56.0: a Roku TV draws it itself only while its Venuebox app shows the page.
+    const self = drv?.announce && (drv.drawsAnnouncements?.(d) ?? true) ? drv.announce.bind(drv) : undefined;
     // Taking it down reaches the app whatever the screen shows now.
-    if (drv?.announce && a === null) return drv.announce(d, null).catch(() => "error");
+    if (self && a === null) return self(d, null).catch(() => "error");
     if (!d.content || d.content.kind === "off") return "off";
     // Box 0.48.0: a screen that draws the announcement itself may draw it over a video it plays.
-    if (drv?.announce && a !== undefined && d.content.kind === "external" && d.content.app === "video") return drv.announce(d, a, { video: true }).catch(() => "error");
+    if (self && a !== undefined && d.content.kind === "external" && d.content.app === "video") return self(d, a, { video: true }).catch(() => "error");
     if (d.content.kind === "external") return d.content.app === "video" ? "video playing" : "TV app showing";
-    if (drv?.announce && a !== undefined) return drv.announce(d, a).catch(() => "error");
+    if (self && a !== undefined) return self(d, a).catch(() => "error");
     if (!drv?.caption || d.driver === "venuebox") return "this TV can't show it yet";
     return drv.caption(d, { lines: [], at: Date.now() }, script).catch(() => "error");
   }
@@ -488,20 +499,28 @@ export class DisplayRegistry {
     return { stopped, failed };
   }
 
-  /** Shows content on every target display; each display uses its own best delivery. */
-  async show(target: Target, content: DisplayContent): Promise<Record<string, ShowResult>> {
+  /**
+   * Shows content on every target display; each display uses its own best delivery.
+   * Box 0.56.0: `o.how` is this cast's choice per TV ("app": the TV's Venuebox app, "stream":
+   * the box's stream), over the TV's own setting; `o.noLaunch`: putting something back (a
+   * restart, a reconnect), so no app is opened on a TV for it.
+   */
+  async show(target: Target, content: DisplayContent, o: { how?: Record<string, "app" | "stream">; noLaunch?: boolean } = {}): Promise<Record<string, ShowResult>> {
     const results: Record<string, ShowResult> = {};
     await Promise.all(
       this.resolve(target).map(async (d) => {
         if (d.ignored) return void (results[d.id] = { ok: false, message: `${d.label || d.name} is ignored (TVs page: Stop ignoring)` });
         try {
           const drv = this.driverFor(d);
-          const delivery = d.delivery ?? (await drv.capabilities(d)).delivery[0];
+          const can = (await drv.capabilities(d)).delivery;
+          const how = o.how?.[d.id] ?? (o.noLaunch ? d.castHow : undefined);
+          const delivery = how === "app" && can.includes("scene") ? "scene" : how === "stream" ? can.find((x) => x !== "scene") : d.delivery && can.includes(d.delivery) ? d.delivery : can[0];
           if (!delivery) return void (results[d.id] = { ok: false, message: "no delivery method available" });
+          if (o.noLaunch) d = { ...d, noLaunch: true };
           // Box 0.38.0: an app view goes with the device into this show (its screen cookie says which).
           const view = content.kind === "url" && content.view && typeof content.view.app === "string" && typeof content.view.id === "string" ? { app: content.view.app, id: content.view.id } : undefined;
           results[d.id] = await drv.show(view ? { ...d, screenView: view } : d, playable(content), delivery);
-          if (results[d.id].ok) await this.setContent(d.id, content);
+          if (results[d.id].ok) await this.setContent(d.id, content, how);
         } catch (err) {
           results[d.id] = { ok: false, message: String(err) };
         }
@@ -549,14 +568,28 @@ export class DisplayRegistry {
   /** After a restart: put every TV back on what it was showing. */
   async resume(): Promise<void> {
     for (const d of this.list()) {
-      if (!d.ignored && d.content && playable(d.content).kind === "url") await this.show({ displayIds: [d.id] }, d.content).catch(() => undefined);
+      if (!d.ignored && d.content && playable(d.content).kind === "url") await this.show({ displayIds: [d.id] }, d.content, { noLaunch: true }).catch(() => undefined);
     }
   }
 
-  private async setContent(id: string, content: DisplayContent) {
+  private async setContent(id: string, content: DisplayContent, how?: "app" | "stream") {
     await this.store.update((s) => {
-      s.displays = s.displays.map((d) => (d.id === id ? { ...d, content } : d));
+      s.displays = s.displays.map((d) => {
+        if (d.id !== id) return d;
+        const { castHow: _h, ...rest } = d;
+        return { ...rest, content, ...(how ? { castHow: how } : {}) };
+      });
     });
+  }
+
+  /** Box 0.56.0: is a TV of this driver saved at this address? (Read straight from the store: `list` asks drivers.) */
+  hasAt(driver: string, host: string): boolean {
+    return this.store.get().displays.some((d) => d.driver === driver && !d.absent && hostOf(d.address) === host);
+  }
+
+  /** Box 0.56.0: the TV of this driver at this address. */
+  at(driver: string, host: string): DisplayRecord | undefined {
+    return this.list().find((d) => d.driver === driver && hostOf(d.address) === host);
   }
 }
 

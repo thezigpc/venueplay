@@ -705,6 +705,17 @@ function StepFields({ step, onChange, displays, castable, apps, games }: { step:
               <option value="ask">Ask first ("Host Bingo ABCD?")</option>
             </select>
           </label>
+          {/* Box 0.56.0: its TV page has a version a Roku TV's Venuebox app draws itself. */}
+          {games.find((g) => g.id === step.gameId)?.manifest.routes.scene && (
+            <label className="inline">
+              On Roku TVs with the Venuebox app
+              <select value={step.how ?? ""} onChange={(e) => onChange({ ...step, how: (e.target.value || undefined) as "app" | "stream" | undefined })}>
+                <option value="">Each TV's own setting</option>
+                <option value="app">Use the app (opens it on the TV)</option>
+                <option value="stream">Stream it</option>
+              </select>
+            </label>
+          )}
         </>
       )}
       {step.do === "app" && (

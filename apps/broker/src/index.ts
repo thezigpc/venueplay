@@ -17,7 +17,7 @@ import { AtvHelper } from "./drivers/appletv/helper.js";
 import { DeviceStore, Pairings, type Device } from "./venuebox/devices.js";
 import { VenueboxHub } from "./venuebox/hub.js";
 import { sceneChecker } from "./venuebox/sceneCheck.js";
-import { addressOnNetworkOf, RokuAppService, RokuReleases, type RokuDevFile } from "./drivers/roku/devApp.js";
+import { addressOnNetworkOf, launchDev, RokuAppService, RokuReleases, type RokuDevFile } from "./drivers/roku/devApp.js";
 import { networkInterfaces } from "node:os";
 import { advertiseVenuebox, lanAddresses } from "./venuebox/advertise.js";
 import { playable } from "./registry.js";
@@ -136,15 +136,44 @@ const venuebox = process.env.VENUEBOX !== "off"
       sceneCheck: sceneChecker(envNum("GATEWAY_PORT", 7080)),
       lanPort: envNum("LAN_HTTP_PORT", 80),
       lanAddress: () => lanAddresses()[0],
+      rokuAt: (host) => registry.hasAt("roku", host),
       reconnected: (ids) => {
         for (const id of ids) {
-          const d = registry.get(id);
-          if (d?.content && playable(d.content).kind === "url") void registry.show({ displayIds: [id] }, d.content).catch(() => undefined);
+          // Box 0.56.0: a Roku's app is part of its TV: the TV's page goes back to it (unless
+          // staff chose the stream for that cast). Nothing is opened for this.
+          const host = registry.get(id) ? undefined : venuebox?.hostOf(id);
+          const d = registry.get(id) ?? (host ? registry.at("roku", host) : undefined);
+          if (!d?.content || playable(d.content).kind !== "url" || d.ignored) continue;
+          if (host && (d.castHow === "stream" || d.delivery === "airplay" || d.delivery === "roku-hls")) continue;
+          void registry.show({ displayIds: [d.id] }, d.content, { noLaunch: true }).catch(() => undefined);
         }
       },
     })
   : undefined;
 if (venuebox) drivers.set(venuebox.id, venuebox);
+// Box 0.56.0: the box's address on a TV's own network (a box on wired and Wi-Fi has two).
+const boxAddressFor = (host: string): string | undefined => {
+  const mine = lanAddresses();
+  const nets = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).filter((i) => i.family === "IPv4" && !i.internal && mine.includes(i.address)).map((i) => ({ address: i.address, netmask: i.netmask })));
+  const a = addressOnNetworkOf(host, nets) ?? mine[0];
+  return a ? `${a}:${clientPort}` : undefined;
+};
+// Box 0.56.0: a Roku TV and the Venuebox app on it are one TV; a cast may open the app first.
+if (venuebox && roku && process.env.ROKU_APP !== "off") {
+  roku.companion = {
+    appAt: (host) => venuebox.appAt(host),
+    waitForApp: (host, ms) => venuebox.waitForApp(host, ms),
+    show: (device, content) => venuebox.show(device, content),
+    streamState: (device) => venuebox.streamState(device),
+    caption: (device, frame) => venuebox.caption(device, frame),
+    announce: (device, a, on) => venuebox.announce(device, a, on),
+    start: async (host) => {
+      const r = await launchDev({ host, box: boxAddressFor(host) });
+      log.info("roku", "opened the Venuebox app for a cast", { ok: r.ok, ...(r.ok ? {} : { why: r.reason }) });
+      return r.ok ? undefined : r.message.replace(/\.$/, "");
+    },
+  };
+}
 
 // Box 0.16.2: Venuebox apps find the box on the LAN by mDNS (_venuebox._tcp). DISCOVERY=off
 // turns it off. The id is made once and kept, so apps recognize the box after an IP change.
@@ -183,12 +212,7 @@ const rokuApp =
         releases: new RokuReleases({ repo: process.env.ROKU_APP_REPO || "thezigpc/VenueboxRokuClient" }),
         boxVersion: process.env.BARGAMES_VERSION || "dev",
         // Box 0.55.1: the box's address on the TV's own network (a box on wired and Wi-Fi has two).
-        boxAddress: (host) => {
-          const mine = lanAddresses();
-          const nets = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).filter((i) => i.family === "IPv4" && !i.internal && mine.includes(i.address)).map((i) => ({ address: i.address, netmask: i.netmask })));
-          const a = addressOnNetworkOf(host, nets) ?? mine[0];
-          return a ? `${a}:${clientPort}` : undefined;
-        },
+        boxAddress: boxAddressFor,
         setupCode: (host, name) => venuebox.setupCode(host, name),
         info: async (tv) => {
           const dev = registry.get(tv.id);

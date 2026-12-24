@@ -17,6 +17,12 @@ export interface Device {
   lastSeen?: string;
   /** Box 0.39.0: Wake-on-LAN MACs from its last hello. */
   wake?: { macs: string[] };
+  /** Box 0.56.0: the address it last connected from (a Roku app: that's its Roku TV). */
+  host?: string;
+  /** Box 0.56.0: what its last hello said it draws. */
+  sceneLevel?: number;
+  effects?: boolean;
+  screensaver?: number;
 }
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -50,7 +56,7 @@ export class DeviceStore {
     return { device, token };
   }
 
-  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen" | "wake">>): Promise<Device | undefined> {
+  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen" | "wake" | "host" | "sceneLevel" | "effects" | "screensaver">>): Promise<Device | undefined> {
     let out: Device | undefined;
     await this.store.update((s) => {
       s.devices = s.devices.map((d) => (d.id === id ? (out = { ...d, ...patch }) : d));

@@ -9,7 +9,7 @@
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { isApp, isIntegration, MANIFEST_FILE, scenePath, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
-import { checkScene } from "./scene.js";
+import { checkScene, SCENE_PICTURE_MAX, SCENE_QR_PATH, type SceneDocument } from "./scene.js";
 import { SCENE_FONT_PATH, SCENE_PREVIEW_PATH, scenePreviewHtml } from "./scenePreview.js";
 import { fileURLToPath } from "node:url";
 import { cleanDevices, cleanDeviceSet, cleanDeviceState, type IntegrationDevice } from "./devices.js";
@@ -1727,6 +1727,36 @@ export async function check(manifest: GameManifest, gameUrl: string, opts: { roo
     for (const w of res.warnings.slice(0, 10)) warn(`${what}: ${w}`);
     if (!res.ok) return fail(`${what} ${p}: ${res.errors.slice(0, 5).join("; ")}`);
     r.headers.get("etag") ? pass(`${what} ${p} → a valid scene, with an ETag`) : warn(`${what} ${p} is a valid scene but has no ETag (bg.sendScene sets one, so TVs skip unchanged fetches)`);
+    // SDK 0.36.0: the pictures as a TV fetches them (the first 20 on this server), and a
+    // reminder for looks an older TV doesn't draw.
+    const d = doc as SceneDocument;
+    const all = [...(d.overlay ?? []), ...d.slides.flatMap((sl) => sl.items ?? [])];
+    const links = [...new Set(all.flatMap((it) => (it && it.type === "image" && typeof it.url === "string" ? [it.url] : [])))];
+    let looked = 0;
+    for (const link of links) {
+      if (looked >= 20) break;
+      let u: URL;
+      try {
+        u = new URL(link, gameUrl + p);
+      } catch {
+        continue;
+      }
+      if (u.origin !== new URL(gameUrl).origin || u.pathname === SCENE_QR_PATH) continue;
+      looked++;
+      const pr = await fetch(u, { redirect: "manual", signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+      const short = link.length > 60 ? link.slice(0, 57) + "..." : link;
+      if (!pr || pr.status !== 200) {
+        warn(`${what}: picture ${short} → ${pr ? pr.status : "no answer"} (a TV sends only the screen cookie)`);
+        continue;
+      }
+      const bytes = new Uint8Array(await pr.arrayBuffer());
+      const size = pictureSize(bytes);
+      if (!size) warn(`${what}: picture ${short} isn't a PNG or JPEG; a TV won't draw it`);
+      else if (size.w > SCENE_PICTURE_MAX.width || size.h > SCENE_PICTURE_MAX.height) warn(`${what}: picture ${short} is ${size.w} x ${size.h}; at most ${SCENE_PICTURE_MAX.width} x ${SCENE_PICTURE_MAX.height}`);
+      if (bytes.length > SCENE_PICTURE_MAX.bytes) warn(`${what}: picture ${short} is ${Math.ceil(bytes.length / 1024)} KB; keep pictures to about 1 MB`);
+    }
+    if (looked) pass(`${what}: ${looked} picture${looked === 1 ? "" : "s"} fetched`);
+    if (all.some((it) => it && ((it.type === "rect" && (it.radius || it.colorTo)) || ((it.type === "image" || it.type === "grid") && it.radius)))) pass(`${what} uses rounded corners or blends: look at it with "Older TV" ticked in the preview (${SCENE_PREVIEW_PATH}?url=${p})`);
   };
   if (manifest.routes.scene) {
     if (!manifest.routes.scene.includes("{code}")) await checkSceneAt(manifest.routes.scene, "scene (routes.scene)");
@@ -1889,4 +1919,17 @@ export async function check(manifest: GameManifest, gameUrl: string, opts: { roo
 
   console.log(failed ? c.bad(`\n${failed} check(s) failed`) : c.ok("\nall checks passed"));
   return failed === 0;
+}
+
+/** A PNG's or JPEG's size from its first bytes; undefined for anything else. */
+function pictureSize(b: Uint8Array): { w: number; h: number } | undefined {
+  if (b.length > 24 && b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return { w: ((b[16] << 24) | (b[17] << 16) | (b[18] << 8) | b[19]) >>> 0, h: ((b[20] << 24) | (b[21] << 16) | (b[22] << 8) | b[23]) >>> 0 };
+  if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8) return undefined;
+  for (let i = 2; i + 9 < b.length; ) {
+    if (b[i] !== 0xff) return undefined;
+    const m = b[i + 1];
+    if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: (b[i + 7] << 8) | b[i + 8], h: (b[i + 5] << 8) | b[i + 6] };
+    i += 2 + ((b[i + 2] << 8) | b[i + 3]);
+  }
+  return { w: 0, h: 0 };
 }

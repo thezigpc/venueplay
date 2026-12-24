@@ -3,7 +3,7 @@
 
 import { isApp } from "@bargames/sdk";
 import { useEffect, useState } from "react";
-import { api, type Display, type Game, type MediaProvider, type RoomSummary } from "../api";
+import { api, type CastHow, type Display, type Game, type MediaProvider, type RoomSummary } from "../api";
 import { useMediaItems } from "./MediaControls";
 import { OnCastLinks, castLinks, openCastLink } from "./OnCastLinks";
 
@@ -26,6 +26,8 @@ export function CastFlow({ games, displays, media, preselect, preselectGame, onC
   const [picked, setPicked] = useState<string[]>(preselect ? [preselect] : []);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | undefined>();
+  // Box 0.56.0: for a TV with the Venuebox app, this cast's choice (absent: the TV's own setting).
+  const [how, setHow] = useState<CastHow>({});
 
   const game = castable.find((g) => `game:${g.id}` === what);
   const provider = providers.find((p) => `media:${p.gameId}` === what);
@@ -56,7 +58,7 @@ export function CastFlow({ games, displays, media, preselect, preselectGame, onC
   const nameOf = (id: string) => displays.find((d) => d.id === id)?.label || displays.find((d) => d.id === id)?.name || id;
   /** Why a TV can't be picked for this choice, if it can't. */
   const blocked = (d: Display): string | undefined => {
-    if (d.health?.online === false) return "offline";
+    if (d.health?.online === false) return d.health.closed ? "app closed" : "offline";
     if (provider && !provider.targets.some((t) => t.displayId === d.id)) return `not linked to ${provider.displayName}`;
     // Box 0.31.0: a kiosk (a page people tap) only goes on touch screens.
     if (game?.manifest.kiosk && !d.touch) return "not a touch screen";
@@ -66,6 +68,10 @@ export function CastFlow({ games, displays, media, preselect, preselectGame, onC
   const chosen = picked.filter((id) => usable.some((d) => d.id === id));
   const groups = [...new Set(usable.map((d) => d.group).filter(Boolean))] as string[];
   const toggle = (id: string) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  // A page with a version the TV draws itself, going to a TV that has the Venuebox app: staff may pick which.
+  const hasScene = Boolean(game?.manifest.routes.scene);
+  const withApp = hasScene ? usable.filter((d) => chosen.includes(d.id) && d.capabilities?.app) : [];
+  const howOf = (d: Display): "app" | "stream" => how[d.id] ?? (!d.delivery || d.delivery === "scene" ? "app" : "stream");
 
   const whatName = what === IDLE ? "The idle screen" : game ? game.context.game.displayName : provider ? provider.displayName : "";
   const roomText = !isGame ? "" : room === NEW ? ", a new room" : room === TYPED ? (typed.trim() ? `, room ${typed.trim().toUpperCase()}` : "") : `, room ${room}`;
@@ -92,7 +98,8 @@ export function CastFlow({ games, displays, media, preselect, preselectGame, onC
         setResult({ ok, lines });
       } else if (game) {
         const roomCode = !isGame || room === NEW ? undefined : room === TYPED ? typed.trim() : room;
-        const r = await api.cast({ gameId: game.id, roomCode, displayIds: chosen, ...(isGame && room === NEW ? { firstJoinerHosts: true, ...(preset ? { preset } : {}) } : {}) });
+        const picks = Object.fromEntries(withApp.filter((d) => how[d.id]).map((d) => [d.id, how[d.id]]));
+        const r = await api.cast({ gameId: game.id, roomCode, displayIds: chosen, ...(isGame && room === NEW ? { firstJoinerHosts: true, ...(preset ? { preset } : {}) } : {}), ...(Object.keys(picks).length ? { how: picks } : {}) });
         const entries = Object.entries(r.results);
         const failed = entries.filter(([, v]) => !v.ok);
         // Box 0.30.0: whoever started a new room hosts it: this device opens its host screen.
@@ -217,6 +224,28 @@ export function CastFlow({ games, displays, media, preselect, preselectGame, onC
             </div>
           )}
           {!displays.length && <p className="muted">No TVs yet: add them under TVs.</p>}
+
+          {withApp.length > 0 && (
+            <>
+              <h3>How</h3>
+              {withApp.map((d) => (
+                <div key={d.id} className="inline">
+                  <span>{d.label || d.name}</span>
+                  <div className="chips" role="group" aria-label={`How to show it on ${d.label || d.name}`}>
+                    <button type="button" className={`chip${howOf(d) === "app" ? " on" : ""}`} aria-pressed={howOf(d) === "app"} onClick={() => setHow((h) => ({ ...h, [d.id]: "app" }))}>
+                      Venuebox app
+                    </button>
+                    <button type="button" className={`chip${howOf(d) === "stream" ? " on" : ""}`} aria-pressed={howOf(d) === "stream"} onClick={() => setHow((h) => ({ ...h, [d.id]: "stream" }))}>
+                      Stream
+                    </button>
+                  </div>
+                </div>
+              ))}
+              <p className="muted small-print">
+                Venuebox app: the TV draws the page itself, sharp and with no delay, but without animation{withApp.some((d) => !d.capabilities?.app?.running) ? "; the box opens the app on the TV first, which takes over what's on it" : ""}. Stream: the full page, as on other TVs.
+              </p>
+            </>
+          )}
 
           {result && (
             <div className={`cast-result ${result.ok ? "ok" : "warn"}`} role="status">

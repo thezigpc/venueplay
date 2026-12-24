@@ -75,6 +75,13 @@ export interface DisplayDevice {
   /** Box 0.38.0: set by the registry for one show: the app view being shown (for the screen cookie). Never stored. */
   screenView?: { app: string; id: string };
   /**
+   * Box 0.56.0: for one show through a TV's Venuebox app: the TV this screen really is (a Roku
+   * TV and the app on it are one TV to staff and to apps), for the screen cookie. Never stored.
+   */
+  screenAs?: { id: string; name: string };
+  /** Box 0.56.0: for one show: putting back what was on (a restart, a reconnect): never start an app on the TV for it. Never stored. */
+  noLaunch?: boolean;
+  /**
    * Plugged-in screens (scaffolding): the HDMI-CEC adapter that controls this screen's
    * power and input, e.g. "/dev/ttyACM0" (Pulse-Eight USB-CEC). Not used yet.
    */
@@ -101,6 +108,22 @@ export interface Capabilities {
   moviePairing?: { paired: boolean };
   /** Box 0.21.0, plugged-in screens: touch can be switched on; `devices`: touchscreens the box sees. */
   touch?: { devices: string[] };
+  /** Box 0.56.0: the Venuebox app on this TV (a Roku TV with the app installed and paired). */
+  app?: VenueboxAppInfo;
+}
+
+/** Box 0.56.0: what a TV's Venuebox app last said about itself. */
+export interface VenueboxAppInfo {
+  /** The paired device's id (Venuebox devices list). */
+  device: string;
+  running: boolean;
+  version?: string;
+  /** 2: draws level 2 scenes (SDK 0.36.0). */
+  sceneLevel?: number;
+  /** Rounded corners and blends are drawn (Roku OS 16+). */
+  effects?: boolean;
+  /** Minutes until the TV's screensaver starts; 0 = off. Absent: the app didn't say. */
+  screensaver?: number;
 }
 
 export type DisplayContent =
@@ -134,6 +157,8 @@ export interface StreamState {
 
 export interface Health {
   online: boolean;
+  /** Box 0.56.0: not a fault: a Venuebox app that simply isn't open on its device. */
+  closed?: boolean;
   powerMode?: string;
   detail?: string;
 }
@@ -160,6 +185,10 @@ export interface DisplayDriver {
   forget?(device: DisplayDevice): Promise<void>;
   /** Live stream state for the admin UI. */
   streamState?(device: DisplayDevice): StreamState | undefined;
+  /** Box 0.56.0: this display is part of another TV (a Roku TV's Venuebox app): never listed by itself. */
+  partOf?(device: DisplayDevice): boolean;
+  /** Box 0.56.0: false while this TV's announcements go the page-script way though the driver has `announce`. */
+  drawsAnnouncements?(device: DisplayDevice): boolean;
   /** Presses a remote-control key (one of capabilities.remoteKeys). */
   keypress?(device: DisplayDevice, key: string): Promise<void>;
   /** What's on screen now (Roku: ECP active-app); app is our name for it when we know it. */

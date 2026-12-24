@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { test } from "node:test";
-import { checkScene, sceneEtag, sceneForWire, scenePath, scenePicture, sceneQr, sceneTable, SCENE_MAX_ITEMS, validateManifest, type SceneDocument } from "./index.js";
+import { checkScene, sceneClockNow, sceneEtag, sceneForWire, sceneText, scenePath, scenePicture, sceneQr, sceneTable, SCENE_MAX_ITEMS, validateManifest, type SceneDocument } from "./index.js";
 import { createBarGames } from "./server.js";
 
 const base = { id: "menu", name: "Menu", kind: "app", version: "1.0.0", image: "ghcr.io/acme/menu:1.0.0", port: 3000, sdk: { version: "0.35.0", level: 2 }, routes: { player: "/", table: "/tv" } };
@@ -112,4 +112,77 @@ test("SDK 0.35.0: the mock box's scene preview page", async () => {
   assert.doesNotThrow(() => new Function(script), "the page's script parses");
   assert.ok(script.includes(JSON.stringify('/menu/tv.json?x="1"')), "the link is quoted, not pasted");
   assert.ok(html.includes("Inter-Regular.ttf") && html.includes("Inter-Bold.ttf"));
+  assert.ok(html.includes('rel="icon"'), "no favicon request");
+  assert.ok(html.includes("Older TV"));
+});
+
+test("SDK 0.36.0: level 2 items and slide fields pass the check", () => {
+  const doc: SceneDocument = {
+    v: 1,
+    change: "fade",
+    captions: { x: 160, y: 900, w: 1600, h: 140 },
+    offline: { maxAge: 14400 },
+    slides: [
+      {
+        id: "specials",
+        transition: "none",
+        items: [
+          { type: "rect", x: 80, y: 80, w: 800, h: 300, color: "#1b1026", colorTo: "#000000", radius: 24, border: { color: "#f2b33d", width: 4 } },
+          { type: "image", url: "p/1.jpg?v=3", x: 960, y: 80, w: 880, h: 660, fit: "cover", radius: 24, required: true },
+          { type: "clock", time: 68450, format: "h:mm a", shift: { in: 201600, by: 3600 }, x: 1600, y: 40, size: 48 },
+          { type: "column", x: 100, y: 420, w: 760, gap: 8, items: [{ text: "A title", size: 56, bold: true, lines: 2 }, { text: "2019", size: 34, color: "#cccccc" }] },
+          { type: "grid", x: 100, y: 700, w: 1200, h: 300, rows: 2, cols: 4, gap: 6, size: 40, color: "#ffffff", fill: "#ffffff14", radius: 8, cells: ["B", { text: "7", fill: "#f2b33d", color: "#000000", bold: true }, "12", null] },
+        ],
+      },
+      { id: "weather", every: 10, overlay: false, seconds: 15, items: [] },
+      { id: "photo-812", next: true, items: [] },
+    ],
+  };
+  assert.deepEqual(checkScene(doc), { ok: true, errors: [], warnings: [] });
+  const slides = (n: number) => Array.from({ length: n }, () => ({ items: [] }));
+  assert.ok(checkScene({ v: 1, slides: slides(200) }).ok, "200 slides");
+  assert.ok(!checkScene({ v: 1, slides: slides(201) }).ok);
+  assert.ok(!checkScene({ v: 1, slides: [{ id: "a", every: 5, items: [] }] }).ok, "something must be in the rotation");
+  const noId = checkScene({ v: 1, slides: [{ every: 5, items: [] }, { next: true, items: [] }] });
+  assert.ok(noId.ok && noId.warnings.length === 2, "every and next without an id are ignored, with a warning");
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [] }, { id: "a", every: 5, next: true, items: [] }] }).ok, "every or next, not both");
+  assert.ok(checkScene({ v: 1, slides: [{ id: "a", items: [] }, { id: "a", items: [] }] }).warnings.some((w) => w.includes("twice")));
+  const grid = (rows: number, cols: number) => ({ type: "grid", x: 0, y: 0, w: 100, h: 100, rows, cols, cells: [] });
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [grid(11, 10)] }] }).ok, "100 cells a grid");
+  assert.ok(checkScene({ v: 1, slides: [{ items: [grid(5, 16), grid(5, 5), grid(5, 5)] }] }).ok, "a bingo board and two cards");
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [grid(10, 10), grid(10, 10), grid(1, 1)] }] }).ok, "200 cells a slide");
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [grid(1, 1), grid(1, 1), grid(1, 1), grid(1, 1), grid(1, 1)] }] }).ok, "4 grids a slide");
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [{ type: "grid", x: 0, y: 0, w: 9, h: 9, rows: 1, cols: 1, cells: ["x".repeat(21)] }] }] }).ok);
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [{ type: "clock", zone: "America/New_York", x: 0, y: 0 }] }] }).ok, "a zone never goes out");
+  assert.ok(!checkScene({ v: 1, slides: [{ items: [{ type: "column", x: 0, y: 0, w: 100, items: [] }] }] }).ok);
+  const soft = checkScene({ v: 1, captions: { x: 0, y: 0, w: 100, h: 10 }, offline: { maxAge: 5 }, slides: [{ items: [{ type: "text", text: "Party \u{1F389}", x: 0, y: 0 }, { type: "rect", x: 0, y: 0, w: 40, h: 40, color: "#fff", radius: 90 }] }] });
+  assert.ok(soft.ok && soft.warnings.length === 4, JSON.stringify(soft.warnings));
+});
+
+test("SDK 0.36.0: the clock on the wire, its tag, and text without emoji", () => {
+  const zone = "America/New_York";
+  const doc: SceneDocument = { v: 1, slides: [{ items: [{ type: "clock", zone, x: 0, y: 0 }, { type: "clock", zone: "Not/AZone", x: 0, y: 0 }] }] };
+  const summer = Date.UTC(2026, 6, 1, 16, 30, 5); // 12:30:05 in New York, no change near
+  const wire = sceneForWire(doc, summer);
+  assert.deepEqual(wire.slides[0].items, [{ type: "clock", x: 0, y: 0, time: 12 * 3600 + 30 * 60 + 5 }], "an unknown zone's clock is left out");
+  assert.ok(checkScene(wire).ok);
+  assert.equal(sceneEtag(doc, summer), sceneEtag(doc, summer + 3600_000), "the tag doesn't follow the time");
+  // Clocks go back at 06:00 UTC on 2026-11-01 (2 AM EDT becomes 1 AM EST).
+  const change = Date.UTC(2026, 10, 1, 6, 0, 0);
+  const before = sceneForWire(doc, change - 2 * 86400_000).slides[0].items[0] as { time: number; shift?: { in: number; by: number } };
+  assert.deepEqual(before.shift, { in: 2 * 86400, by: -3600 });
+  assert.equal(sceneClockNow(zone, change - 9 * 86400_000)?.shift, undefined, "more than 8 days off: not yet");
+  assert.notEqual(sceneEtag(doc, change - 9 * 86400_000), sceneEtag(doc, change - 7 * 86400_000), "a new tag when the change comes into view");
+  assert.equal(sceneEtag(doc, change - 7 * 86400_000), sceneEtag(doc, change - 60_000));
+  assert.notEqual(sceneEtag(doc, change - 60_000), sceneEtag(doc, change + 60_000), "and again once it has happened");
+  assert.equal(sceneClockNow(zone, change + 60_000)?.time, 3600 + 60);
+
+  assert.equal(sceneText("Happy  hour \u{1F37B}\u{1F389} tonight \u2764\uFE0F"), "Happy hour tonight");
+  assert.equal(sceneText("caf\u00e9 \u00a312 \u2013 50%"), "caf\u00e9 \u00a312 \u2013 50%", "ordinary signs stay");
+  assert.equal(sceneText("x".repeat(30), 10), "xxxxxxx...");
+  const pic = scenePicture({ url: "p/9.jpg", caption: "Cheers \u{1F37B}", id: "photo-9", next: true });
+  assert.equal(pic.id, "photo-9");
+  assert.equal(pic.next, true);
+  assert.ok(pic.items.some((i) => i.type === "text" && i.text === "Cheers"));
+  assert.deepEqual(checkScene({ v: 1, slides: [{ items: [] }, pic] }).warnings, []);
 });

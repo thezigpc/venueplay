@@ -502,6 +502,15 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
     return { id: dev.id, name: dev.label || dev.name, host };
   };
   app.get("/displays/:id/roku-app", h(async (req, res) => res.json(await d.rokuApp!.status(rokuTv(req.params.id)))));
+  /** Box 0.56.0: Roku TVs whose Venuebox app isn't the newest release (only TVs still on the box). */
+  app.get(
+    "/roku-app/updates",
+    h(async (_req, res) => {
+      if (!d.rokuApp) return void res.json({ tvs: [] });
+      const u = await d.rokuApp.updates();
+      res.json({ ...u, tvs: u.tvs.flatMap((t) => (d.registry.get(t.id) ? [{ ...t, name: d.registry.get(t.id)!.label || d.registry.get(t.id)!.name }] : [])) });
+    }),
+  );
   app.put(
     "/displays/:id/roku-app/password",
     h(async (req, res) => {
@@ -579,7 +588,10 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
         if (scene) content.scene = scene;
         else delete content.scene;
       }
-      res.json(await d.registry.show({ displayIds: req.body.displayIds, group: req.body.group }, content));
+      // Box 0.56.0: `how` = this cast's choice per TV: { "<display id>": "app" | "stream" }.
+      const how: Record<string, "app" | "stream"> = {};
+      if (req.body.how && typeof req.body.how === "object") for (const [k, v] of Object.entries(req.body.how as Record<string, unknown>)) if (v === "app" || v === "stream") how[k] = v;
+      res.json(await d.registry.show({ displayIds: req.body.displayIds, group: req.body.group }, content, { how }));
     }),
   );
 

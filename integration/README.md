@@ -21,6 +21,42 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.36.0 (box 0.56.0: scenes level 2, what the apps asked for)
+
+Everything is optional and additive (`"v"` stays 1); a scene from 0.35.0 works unchanged.
+Full rules: `docs/NATIVE-CLIENTS.md`, "Level 2 (SDK 0.36.0)". The Roku app draws these
+from the version that says `sceneLevel: 2`; an older Roku app skips what it doesn't know,
+so a scene must still make sense there.
+
+- **Up to 200 slides** (was 60). 256 KB a document, as before.
+- **Slides:** `id` (give every slide one), `transition` for that slide, `overlay: false`
+  (hide the overlay on it), `every: N` (not in the loop; shown every N minutes),
+  `next: true` (shown once right after the slide on screen: a new photo, a new order).
+- **New items:**
+  - `clock`: the venue's time, counted by the TV. Give `{ type: "clock", zone: ctx.venue.timezone, ... }`;
+    `bg.sendScene` sends the numbers and the tag stays put.
+  - `column`: texts stacked under each other when you can't know how many lines one takes.
+  - `grid`: rows x cols of one-line cells, each with its own colours (a board, a card).
+    One item, up to 100 cells; 4 grids and 200 cells a slide.
+- **Looks:** `rect` takes `radius`, `colorTo` (a top-to-bottom blend) and `border`;
+  `image` takes `radius` (with `cover` or `fill`). Only Roku OS 16+ draws them: the page
+  must look right with square corners and plain fills too.
+- **`image.required: true`:** skip the slide while its picture can't be shown.
+- **`change: "fade"`:** a changed document fades in instead of popping.
+- **`captions: { x, y, w, h }`:** where the TV draws live captions and announcements, so
+  they don't cover your layout (at least 600 x 80).
+- **`offline: { maxAge }`:** the TV keeps the pictures and keeps showing the scene while
+  the box or network is away, for at most `maxAge` seconds. **Change a picture's link when
+  the picture changes** (a version in the query is enough). Not across a power loss.
+- **No emoji on a TV.** `sceneText(s)` takes them out; `scenePicture` and `sceneTable`
+  already do. `checkScene` warns about any left in.
+- **`scenePicture`** takes `id` and `next`.
+- **Check and preview:** `npx bargames check` now also fetches the scene's pictures (type,
+  size, bytes). The preview has **Older TV** (square corners, plain fills) and **Captions
+  box**, and follows the slide order rules.
+- **The screensaver** is the venue's to switch off on each TV (a Roku app may not block
+  it); the box warns staff where it is on. Nothing for you to do.
+
 ## What's new in SDK 0.35.0 (box 0.54.0: native scenes, your TV page on a Roku)
 
 The Venuebox Roku app has no browser. It shows your TV page only if you also give it as a

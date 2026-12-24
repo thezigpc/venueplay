@@ -7,7 +7,7 @@ import type { Logger } from "@bargames/common";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DeliveryMethod, type DisplayContent, type DisplayDevice, type SceneRef, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../types.js";
+import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DeliveryMethod, type DisplayContent, type DisplayDevice, type SceneRef, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus, type VenueboxAppInfo } from "../types.js";
 import { type Device, type DeviceStore, type Pairings } from "./devices.js";
 import { screenCookieParams } from "../screenCookie.js";
 import { checkWakeMacs, sendWake } from "./wake.js";
@@ -52,6 +52,8 @@ interface Session {
   announced: Map<string, string>;
   remote: Map<string, VideoRemote[]>;
   replies: Map<string, (r: VideoReplyMsg | undefined) => void>;
+  /** Box 0.56.0: the box ended this connection (replaced, revoked, no pong), for the log. */
+  closedByBox?: boolean;
 }
 
 export interface HubDeps {
@@ -80,7 +82,19 @@ export interface HubDeps {
   lanPort?: number;
   /** The box's own LAN address, for a client whose connection doesn't say (it came over loopback). */
   lanAddress?: () => string | undefined;
+  /** Box 0.56.0: is there a Roku TV at this address? Its Venuebox app is then part of that TV. */
+  rokuAt?: (host: string) => boolean;
 }
+
+/** Box 0.56.0: what a client says about scenes, kept to sane values. */
+function sceneSays(m: { sceneLevel?: unknown; effects?: unknown; screensaver?: unknown }): { sceneLevel?: number; effects?: boolean; screensaver?: number } {
+  return {
+    ...(typeof m.sceneLevel === "number" && Number.isInteger(m.sceneLevel) && m.sceneLevel >= 1 && m.sceneLevel <= 99 ? { sceneLevel: m.sceneLevel } : {}),
+    ...(typeof m.effects === "boolean" ? { effects: m.effects } : {}),
+    ...(typeof m.screensaver === "number" && Number.isFinite(m.screensaver) && m.screensaver >= 0 && m.screensaver <= 1440 ? { screensaver: Math.round(m.screensaver) } : {}),
+  };
+}
+const peerOf = (address: string | undefined) => (address ?? "").replace(/^::ffff:/i, "");
 
 /** Box 0.36.0: a Venuebox screen's cookie lasts a day and is renewed every 6 hours, so a removed device's runs out soon. */
 export const VENUEBOX_COOKIE_TTL_MS = 24 * 3600_000;
@@ -98,6 +112,8 @@ export class VenueboxHub implements DisplayDriver {
   private readonly setups = new Map<string, { host: string; name: string; expiresAt: number }>();
   /** Box 0.54.0: screens drawing a native scene, and whose scene it is. */
   private readonly scenes = new Map<string, { app?: string; room?: string }>();
+  /** Box 0.56.0: waiting for some device to connect (a cast that just started a TV's app). */
+  private waiters: (() => void)[] = [];
 
   constructor(private readonly d: HubDeps) {}
 
@@ -164,7 +180,11 @@ export class VenueboxHub implements DisplayDriver {
 
   private accept(ws: WebSocket, req: IncomingMessage) {
     let session: Session | undefined;
+    const from = peerOf(req.socket.remoteAddress);
+    // Box 0.56.0: a client that can't get in is hard to debug from its side: say who and why (never the token).
+    this.d.log.info("venuebox", "client socket opened", { from });
     const fail = (code: number, msg: BoxMsg & { type: "error" }) => {
+      this.d.log.warn("venuebox", "hello refused", { from, why: msg.code, close: code });
       ws.send(JSON.stringify(msg));
       ws.close(code, msg.code);
     };
@@ -191,26 +211,33 @@ export class VenueboxHub implements DisplayDriver {
       this.onMessage(session, msg);
     });
     ws.on("pong", () => session && (session.alive = true));
-    ws.on("close", () => {
+    ws.on("close", (code, reason) => {
       clearTimeout(helloTimer);
+      // 1006 = the connection went away with no close message (the device, or the network).
+      const how = { code, ...(reason?.length ? { reason: String(reason).slice(0, 60) } : {}), by: session?.closedByBox ? "box" : code === 1006 ? "dropped" : "client" };
       if (session && this.sessions.get(session.device.id) === session) {
         this.sessions.delete(session.device.id);
         for (const done of session.previews.values()) done(undefined);
         for (const done of session.replies.values()) done(undefined);
-        this.d.log.info("venuebox", "device disconnected", { device: session.device.name });
-      }
+        this.d.log.info("venuebox", "device disconnected", { device: session.device.name, ...how });
+      } else if (!session) this.d.log.info("venuebox", "client socket closed before hello", { from, ...how });
     });
   }
 
   private async connected(s: Session, hello: ClientMsg & { type: "hello" }, req: IncomingMessage) {
     const old = this.sessions.get(s.device.id);
-    if (old) old.ws.close(CLOSE.replaced, "connected again elsewhere");
+    if (old) {
+      old.closedByBox = true;
+      old.ws.close(CLOSE.replaced, "connected again elsewhere");
+    }
     this.sessions.set(s.device.id, s);
     const prev = s.device.screens;
     const macs = checkWakeMacs(hello.wake);
-    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion, ...(macs ? { wake: macs.length ? { macs } : undefined } : {}) })) ?? s.device;
+    const host = peerOf(req.socket.remoteAddress);
+    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion, ...(macs ? { wake: macs.length ? { macs } : undefined } : {}), ...(host ? { host } : {}), sceneLevel: undefined, effects: undefined, screensaver: undefined, ...sceneSays(hello) })) ?? s.device;
     s.device = device;
     this.welcome(s);
+    for (const w of this.waiters.splice(0)) w();
     this.d.log.info("venuebox", "device connected", { device: device.name, platform: hello.platform, screens: s.screens.length, from: req.socket.remoteAddress });
     await this.syncDisplays(device, s.screens, prev);
     this.d.reconnected(s.screens.map((x) => displayId(device.id, x.id)));
@@ -226,6 +253,8 @@ export class VenueboxHub implements DisplayDriver {
   private onMessage(s: Session, msg: ClientMsg) {
     if (msg.type === "state" && typeof msg.screen === "string") {
       s.state.set(msg.screen, { showing: String(msg.showing ?? ""), status: String(msg.status ?? ""), detail: typeof msg.detail === "string" ? msg.detail.slice(0, 200) : undefined });
+      const says = sceneSays({ effects: msg.effects, screensaver: msg.screensaver });
+      if (Object.keys(says).length) void this.d.devices.update(s.device.id, says).then((d) => d && (s.device = d));
     } else if (msg.type === "screens") {
       const screens = checkScreens(msg.screens);
       if (!screens) return;
@@ -260,6 +289,8 @@ export class VenueboxHub implements DisplayDriver {
   private ping() {
     for (const s of this.sessions.values()) {
       if (!s.alive) {
+        s.closedByBox = true;
+        this.d.log.info("venuebox", "no pong in 30 s: closing", { device: s.device.name });
         s.ws.terminate();
         continue;
       }
@@ -312,6 +343,7 @@ export class VenueboxHub implements DisplayDriver {
     const s = this.sessions.get(id);
     if (s) {
       this.post(s, { type: "error", code: "revoked", message: "This device was removed from the box." });
+      s.closedByBox = true;
       s.ws.close(CLOSE.revoked, "revoked");
       this.sessions.delete(id);
     }
@@ -379,7 +411,53 @@ export class VenueboxHub implements DisplayDriver {
 
   /** Box 0.36.0: the signed screen cookie for this page's site (bg.screen in the venue's apps). */
   private cookieFor(device: DisplayDevice, url: string): ScreenCookie | undefined {
-    return screenCookieParams(this.d.screenKey, device, url, Date.now(), VENUEBOX_COOKIE_TTL_MS) as ScreenCookie | undefined;
+    // Box 0.56.0: through a TV's own app, the cookie names the TV (what staff and apps know).
+    const as = device.screenAs ? { ...device, id: device.screenAs.id, name: device.screenAs.name, label: undefined } : device;
+    return screenCookieParams(this.d.screenKey, as, url, Date.now(), VENUEBOX_COOKIE_TTL_MS) as ScreenCookie | undefined;
+  }
+
+  // ---------------------------------------------------------------- box 0.56.0: an app that is part of a TV
+
+  /** A Roku's Venuebox app belongs to the Roku TV at the address it connects from. */
+  partOf(device: DisplayDevice): boolean {
+    const dev = this.d.devices.get(device.id.split(":")[1]);
+    return Boolean(dev && dev.platform === "roku" && dev.host && this.d.rokuAt?.(dev.host));
+  }
+
+  /** The Venuebox app's screen on the Roku TV at `host`, when one is paired. */
+  appAt(host: string): { display: DisplayDevice; info: VenueboxAppInfo } | undefined {
+    const dev = this.d.devices
+      .list()
+      .filter((d) => d.platform === "roku" && d.host === host && d.screens.length)
+      .sort((a, b) => String(b.lastSeen ?? "").localeCompare(String(a.lastSeen ?? "")))[0];
+    if (!dev) return undefined;
+    const running = this.sessions.has(dev.id);
+    return {
+      display: this.toDisplay(dev, dev.screens[0]),
+      info: { device: dev.id, running, ...(dev.appVersion ? { version: dev.appVersion } : {}), ...(dev.sceneLevel ? { sceneLevel: dev.sceneLevel } : {}), ...(dev.effects !== undefined ? { effects: dev.effects } : {}), ...(dev.screensaver !== undefined ? { screensaver: dev.screensaver } : {}) },
+    };
+  }
+
+  /** The address the device behind this display last connected from. */
+  hostOf(id: string): string | undefined {
+    return this.d.devices.get(id.split(":")[1])?.host;
+  }
+
+  /** Resolves true as soon as the app at `host` is connected, false after `ms`. */
+  async waitForApp(host: string, ms: number): Promise<boolean> {
+    const until = Date.now() + ms;
+    for (;;) {
+      if (this.appAt(host)?.info.running) return true;
+      const left = until - Date.now();
+      if (left <= 0) return false;
+      await new Promise<void>((resolve) => {
+        const t = setTimeout(resolve, Math.min(left, 1000));
+        this.waiters.push(() => {
+          clearTimeout(t);
+          resolve();
+        });
+      });
+    }
   }
 
   /** Box 0.36.0: renew the cookies of what's showing on connected screens. */
@@ -525,7 +603,7 @@ export class VenueboxHub implements DisplayDriver {
 
   async health(device: DisplayDevice): Promise<Health> {
     const { s, screen } = this.find(device);
-    if (!s) return { online: false, detail: "app not connected" };
+    if (!s) return { online: false, closed: true, detail: "app closed" };
     if (!screen) return { online: false, detail: "screen unplugged" };
     return { online: true };
   }

@@ -25,7 +25,7 @@ export type SceneStep =
   | { do: "input"; tvs: string[]; input: string }
   | { do: "app"; tvs: string[]; appId: string; appName?: string }
   | { do: "channel"; tvs: string[]; channel: string }
-  | { do: "game"; tvs: string[]; gameId: string; host?: HostMode }
+  | { do: "game"; tvs: string[]; gameId: string; host?: HostMode; /** Box 0.56.0: TVs with a Venuebox app: the app, or the stream. Absent: each TV's own setting. */ how?: "app" | "stream" }
   | { do: "media"; tvs: string[]; gameId: string; itemId: string }
   | { do: "idle"; tvs: string[] }
   /** Box 0.42.0: live captions on (or off) for these TVs (whenever an app captions). */
@@ -372,7 +372,7 @@ export function cleanScene(v: unknown, exists: SceneExists): Scene | string {
       const channel = typeof a.channel === "string" ? a.channel.trim() : "";
       if (!TV_CHANNEL.test(channel)) return "channel: like 7 or 7.1";
       steps.push({ do: "channel", tvs, channel });
-    } else if (a.do === "game" && typeof a.gameId === "string" && exists.game(a.gameId)) steps.push({ do: "game", tvs, gameId: a.gameId, ...(a.host === "open" || a.host === "ask" ? { host: a.host } : {}) });
+    } else if (a.do === "game" && typeof a.gameId === "string" && exists.game(a.gameId)) steps.push({ do: "game", tvs, gameId: a.gameId, ...(a.host === "open" || a.host === "ask" ? { host: a.host } : {}), ...(a.how === "app" || a.how === "stream" ? { how: a.how } : {}) });
     else if (a.do === "media" && typeof a.gameId === "string" && exists.game(a.gameId) && typeof a.itemId === "string" && a.itemId) steps.push({ do: "media", tvs, gameId: a.gameId, itemId: a.itemId });
     else return `step for ${tvs.join(", ")}: do game | media | idle | off | power | input | app | channel | keys | tvVolume | speakerVolume | scene | wait | endRooms | announce | clearAnnouncement | countdown | clearCountdown | stopSound`;
   }

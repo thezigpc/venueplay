@@ -79,11 +79,12 @@ export function DisplaysPage({ selected, tab }: { selected?: string; tab?: strin
           </button>
         </div>
         {note && <p className="muted">{note}</p>}
+        <RokuAppUpdates reload={displays.reload} />
         {displays.error && <p className="error">{displays.error}</p>}
         {adding && (
           <div className="grid stack-gap">
             <AddTvCard busy={busy} run={run} setNote={setNote} previews={previews} togglePreviews={togglePreviews} hasStartup={Object.keys(startup.data ?? {}).length > 0} />
-            <VenueboxCard reload={displays.reload} />
+            <VenueboxCard reload={displays.reload} tvs={list} />
             <CastFromGames />
           </div>
         )}
@@ -158,14 +159,17 @@ const STREAM_LABEL: Record<string, string> = {
 
 /** One line on what a TV shows now, and whether that needs attention. */
 export function describeTv(d: Display, media: MediaProvider[] = []): { text: string; warn: boolean } {
-  if (d.health?.online === false) return { text: "Not answering", warn: true };
+  // Box 0.56.0: a Venuebox app that isn't open on its device is nothing to worry about.
+  if (d.health?.online === false) return d.health.closed ? { text: "App closed", warn: false } : { text: "Not answering", warn: true };
   const target = media.flatMap((p) => p.targets.filter((t) => t.displayId === d.id).map((t) => ({ p, t }))).find((x) => ["playing", "paused", "starting"].includes(x.t.state));
   if (target) return { text: `${target.p.displayName}${target.t.nowPlaying?.listName ? ` · ${target.t.nowPlaying.listName}` : ""} · ${target.t.state}`, warn: false };
   if (d.stream) {
     const state = d.stream.state === "streaming" ? "" : ` · ${STREAM_LABEL[d.stream.state] ?? d.stream.state}`;
+    // Box 0.56.0: a Roku TV with the Venuebox app says which way this cast went.
+    const via = d.capabilities?.app ? (d.stream.delivery === "scene" ? " · TV app" : " · stream") : "";
     // Box 0.23.1: a screen plugged into the box says what's really on it (a page opened by touch too).
     const shown = d.driver === "local" && d.onScreen ? d.onScreen.name : d.content?.kind === "idle" ? "Idle screen" : (d.content?.title ?? "Showing a page");
-    return { text: `${shown}${state}`, warn: d.stream.state !== "streaming" && d.stream.state !== "connecting" };
+    return { text: `${shown}${via}${state}`, warn: d.stream.state !== "streaming" && d.stream.state !== "connecting" };
   }
   // Box 0.20.0: the TV's own word on what's on it beats what the box last sent there.
   if (d.onScreen) return { text: d.onScreen.home ? "TV home screen" : `On the TV: ${d.onScreen.name}`, warn: false };
@@ -173,6 +177,9 @@ export function describeTv(d: Display, media: MediaProvider[] = []): { text: str
   if (d.content?.kind === "idle") return { text: "Idle screen", warn: false };
   return { text: "Nothing from the box", warn: false };
 }
+
+/** Box 0.56.0: delivery methods in staff's words. */
+const DELIVERY_NAME: Record<string, string> = { scene: "Venuebox app, when the page supports it", airplay: "Stream (AirPlay)" };
 
 const kindOf = (d: Display) => (d.driver === "airplay" ? (d.model ? `AirPlay · ${d.model}` : "AirPlay") : d.driver === "venuebox" ? "Venuebox app" : (d.model ?? d.driver));
 
@@ -184,7 +191,7 @@ export function TvTile({ d, media, previews, selected, cc, onClick, children }: 
       {previews && d.stream ? (
         <TvPreview id={d.id} />
       ) : (
-        <span className={`tv-screen${d.health?.online === false ? " offline" : ""}`}>{now.text}</span>
+        <span className={`tv-screen${d.health?.online === false && !d.health.closed ? " offline" : ""}`}>{now.text}</span>
       )}
       <b>
         {d.label || d.name}
@@ -449,9 +456,11 @@ function TvPanel({
           <label>
             How the box sends to it
             <select value={delivery} onChange={(e) => setDelivery(e.target.value)}>
-              <option value="">Auto ({d.capabilities?.delivery[0] ?? "none"})</option>
+              <option value="">Auto ({DELIVERY_NAME[d.capabilities?.delivery[0] ?? ""] ?? d.capabilities?.delivery[0] ?? "none"})</option>
               {(d.capabilities?.delivery ?? []).map((m) => (
-                <option key={m}>{m}</option>
+                <option key={m} value={m}>
+                  {DELIVERY_NAME[m] ?? m}
+                </option>
               ))}
             </select>
           </label>
@@ -676,7 +685,56 @@ function ShowOnTv({ d, games, reload }: { d: Display; games: Game[]; reload: () 
 }
 
 /** Venuebox apps (desktop, Android, iOS…): pair by the code they show; rename; remove. */
-function VenueboxCard({ reload }: { reload: () => unknown }) {
+/**
+ * Box 0.56.0: a newer Venuebox Roku app is out for TVs the box installed it on: one button
+ * updates them all, one after the other. A TV showing something else is skipped and named.
+ */
+function RokuAppUpdates({ reload }: { reload: () => unknown }) {
+  const updates = useLoad(api.rokuAppUpdates, 5 * 60_000);
+  const [busy, setBusy] = useState(false);
+  const [lines, setLines] = useState<string[]>([]);
+  const tvs = updates.data?.tvs ?? [];
+  if (!tvs.length && !lines.length) return null;
+  const run = async () => {
+    setBusy(true);
+    const out: string[] = [];
+    for (const tv of tvs) {
+      setLines([...out, `${tv.name}: installing…`]);
+      const r = await api.rokuAppInstall(tv.id).catch((e: Error) => ({ ok: false as const, message: e.message }));
+      out.push(`${tv.name}: ${r.ok ? `updated to ${r.version}` : r.message}`);
+    }
+    setLines(out);
+    setBusy(false);
+    await updates.reload();
+    void reload();
+  };
+  return (
+    <div className="card stack-gap" role="status">
+      {tvs.length > 0 && (
+        <div className="row">
+          <div>
+            <b>Venuebox app {updates.data?.latest} is out for Roku TVs</b>
+            <small>
+              {tvs.map((t) => `${t.name} (has ${t.installed})`).join(", ")}. Updating restarts the app on each TV, about a minute apiece.
+            </small>
+          </div>
+          <div className="buttons">
+            <button className="primary" disabled={busy} onClick={() => void run()}>
+              {busy ? "Updating…" : tvs.length === 1 ? "Update it" : `Update all ${tvs.length}`}
+            </button>
+          </div>
+        </div>
+      )}
+      {lines.map((l, i) => (
+        <p key={i} className="muted">
+          {l}
+        </p>
+      ))}
+    </div>
+  );
+}
+
+function VenueboxCard({ reload, tvs = [] }: { reload: () => unknown; tvs?: Display[] }) {
   const view = useLoad(api.venuebox, 10_000);
   const downloads = useLoad(api.venueboxDownloads);
   const [code, setCode] = useState("");
@@ -744,6 +802,8 @@ function VenueboxCard({ reload }: { reload: () => unknown }) {
             <small>
               {dv.platform}
               {dv.model ? ` · ${dv.model}` : ""} · {dv.screens.length} screen(s){dv.appVersion ? ` · app ${dv.appVersion}` : ""} · {dv.online ? "online" : dv.lastSeen ? `last seen ${new Date(dv.lastSeen).toLocaleString()}` : "never connected"}
+              {/* Box 0.56.0: a Roku's app isn't a TV of its own: it's listed with its TV. */}
+              {tvs.some((t) => t.capabilities?.app?.device === dv.id) ? ` · the app on ${tvs.find((t) => t.capabilities?.app?.device === dv.id)!.label || tvs.find((t) => t.capabilities?.app?.device === dv.id)!.name} (cast to that TV)` : ""}
             </small>
           </div>
           <div className="buttons">
@@ -1025,9 +1085,24 @@ function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
   };
   const name = d.label || d.name;
   const upToDate = st?.installed && st.latest && st.installed.version === st.latest;
+  const app = d.capabilities?.app;
   return (
     <div className="pairing">
       <h3 className="sub-head">Venuebox app on this Roku</h3>
+      {app && (
+        <>
+          <p className="muted">
+            {app.running ? "Running" : "Closed (a cast opens it)"}
+            {app.version ? ` · version ${app.version}` : ""}
+            {app.effects === false ? " · this TV draws square corners and plain fills (Roku OS 16 adds rounded ones)" : ""}
+          </p>
+          {app.screensaver !== undefined && app.screensaver > 0 && (
+            <p className="warn">
+              The TV's screensaver starts after {app.screensaver} minute{app.screensaver === 1 ? "" : "s"} and will cover a still page. Switch it off in the TV's own settings (Settings &gt; Theme &gt; Screensavers).
+            </p>
+          )}
+        </>
+      )}
       {!open ? (
         <button onClick={() => setOpen(true)}>Set up the Venuebox app</button>
       ) : (

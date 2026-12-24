@@ -1432,7 +1432,7 @@ export function createApp(d: AppDeps) {
           if (!playing.length) steps.push({ step: "no sound playing", ok: true });
         } else if (a.do === "game") {
           // One room on every TV of the step.
-          const r = await castGame(a.gameId, { displayIds: a.tvs }, { firstJoinerHosts: true });
+          const r = await castGame(a.gameId, { displayIds: a.tvs }, { firstJoinerHosts: true, how: castHow(a.how, { displayIds: a.tvs }) });
           for (const tv of a.tvs) steps.push({ step: `${tv}: ${a.gameId}`, ok: r.results[tv]?.ok !== false, message: r.results[tv]?.message });
           // Box 0.51.2: which TVs it reached, so the admin that ran the scene can offer (or open) the app's cast links.
           const reached = a.tvs.filter((tv) => r.results[tv]?.ok === true);
@@ -1631,10 +1631,11 @@ export function createApp(d: AppDeps) {
     h(async (_req, res) => {
       type Item = { level: "error" | "warn" | "info"; text: string; page: string };
       const items: Item[] = [];
-      const tvs = ((await brokerCall("GET", "/displays?health=1").catch(() => undefined)) as { name: string; label?: string; health?: { online?: boolean } }[] | undefined) ?? undefined;
+      const tvs = ((await brokerCall("GET", "/displays?health=1").catch(() => undefined)) as { name: string; label?: string; health?: { online?: boolean; closed?: boolean } }[] | undefined) ?? undefined;
       if (!tvs) items.push({ level: "error", text: "Can't reach the TV service (broker)", page: "system" });
       else {
-        const off = tvs.filter((t) => !t.health?.online).map((t) => t.label || t.name);
+        // Box 0.56.0: a Venuebox app that simply isn't open on its device isn't a TV gone missing.
+        const off = tvs.filter((t) => !t.health?.online && !t.health?.closed).map((t) => t.label || t.name);
         if (off.length) items.push({ level: "warn", text: off.length === 1 ? `${off[0]} is offline` : `${off.length} TVs offline: ${off.slice(0, 3).join(", ")}${off.length > 3 ? "…" : ""}`, page: "tvs" });
       }
       const on = d.games.all().filter((g) => g.enabled);
@@ -2646,7 +2647,17 @@ export function createApp(d: AppDeps) {
    * Puts a game's (or menu's) TV view on TVs. A game without a roomCode creates a venue
    * room first (standard "create_room"). Used by the admin and by TV startup rules.
    */
-  const castGame = async (gameId: string, target: { displayIds?: string[]; group?: string }, opts: { roomCode?: string; title?: string; firstJoinerHosts?: boolean; preset?: string } = {}) => {
+  /**
+   * Box 0.56.0: this cast's choice for TVs that have a Venuebox app (a Roku TV): "app" (the TV
+   * draws the page's scene itself) or "stream". One word for every TV, or a map by TV.
+   */
+  const castHow = (v: unknown, target: { displayIds?: string[] }): Record<string, "app" | "stream"> | undefined => {
+    const out: Record<string, "app" | "stream"> = {};
+    if (v === "app" || v === "stream") for (const id of target.displayIds ?? []) out[id] = v;
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v as Record<string, unknown>)) if (x === "app" || x === "stream") out[k] = x;
+    return Object.keys(out).length ? out : undefined;
+  };
+  const castGame = async (gameId: string, target: { displayIds?: string[]; group?: string }, opts: { roomCode?: string; title?: string; firstJoinerHosts?: boolean; preset?: string; how?: Record<string, "app" | "stream"> } = {}) => {
     const game = d.games.get(gameId);
     if (!game) throw new HttpError(404, "no such game");
     const ctx = buildContext(d.state.venue.get(), game);
@@ -2659,7 +2670,7 @@ export function createApp(d: AppDeps) {
     // Apps (menus…): no rooms, their TV view as is.
     if (isApp(game.manifest)) {
       const url = joinUrl(publicUrl, game.manifest.routes.table);
-      const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title: name } })) as Results;
+      const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title: name }, ...(opts.how ? { how: opts.how } : {}) })) as Results;
       d.log.info("cast", "shown", { game: game.id, displays: Object.keys(results).length, failed: Object.values(results).filter((x) => !x.ok).length });
       return { url, results } as { url: string; results: Results; roomCode?: string; created?: boolean; hostUrl?: string };
     }
@@ -2693,7 +2704,7 @@ export function createApp(d: AppDeps) {
     }
 
     const url = joinUrl(publicUrl, tableUrl(game.manifest, code)!);
-    const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title: `${name} · ${code}` } })) as Results;
+    const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title: `${name} · ${code}` }, ...(opts.how ? { how: opts.how } : {}) })) as Results;
     d.log.info("cast", "shown", { game: game.id, room: code, displays: Object.keys(results).length, failed: Object.values(results).filter((x) => !x.ok).length });
     return { roomCode: code, created: !roomCode, hostUrl, url, results };
   };
@@ -3050,7 +3061,8 @@ export function createApp(d: AppDeps) {
         url = ctx.game.publicUrl ? joinUrl(ctx.game.publicUrl, v.path) : undefined;
         title = `${ctx.game.displayName}: ${v.name}`;
         if (!url) throw new HttpError(400, "the app has no public address yet");
-        const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title, view: { app: game.id, id: v.id } } })) as Record<string, { ok: boolean; message?: string }>;
+        const how = castHow((req.body ?? {}).how, target);
+        const results = (await brokerCall("POST", "/show", { ...target, content: { kind: "url", url, title, view: { app: game.id, id: v.id } }, ...(how ? { how } : {}) })) as Record<string, { ok: boolean; message?: string }>;
         d.log.info("cast", "app view shown", { app: game.id, view: v.id, displays: Object.keys(results).length });
         return void res.json({ url, results });
       } else throw new HttpError(400, 'page: "players", "game" or "view"');
@@ -3063,7 +3075,8 @@ export function createApp(d: AppDeps) {
   app.post(
     "/api/cast",
     h(async (req, res) => {
-      const { gameId, roomCode, title, displayIds, group, firstJoinerHosts, preset } = (req.body ?? {}) as {
+      const { gameId, roomCode, title, displayIds, group, firstJoinerHosts, preset, how } = (req.body ?? {}) as {
+        how?: unknown;
         preset?: string;
         gameId?: string;
         roomCode?: string;
@@ -3075,7 +3088,7 @@ export function createApp(d: AppDeps) {
       const target = Array.isArray(displayIds) && displayIds.length ? { displayIds: displayIds.map(String) } : typeof group === "string" && group ? { group } : undefined;
       if (!d.games.get(String(gameId ?? ""))) throw new HttpError(404, "no such game");
       if (!target) throw new HttpError(400, "pick the TVs (displayIds or group)");
-      res.json(await castGame(String(gameId), target, { roomCode, title, firstJoinerHosts: firstJoinerHosts === true, ...(typeof preset === "string" ? { preset } : {}) }));
+      res.json(await castGame(String(gameId), target, { roomCode, title, firstJoinerHosts: firstJoinerHosts === true, ...(typeof preset === "string" ? { preset } : {}), how: castHow(how, target) }));
     }),
   );
 
