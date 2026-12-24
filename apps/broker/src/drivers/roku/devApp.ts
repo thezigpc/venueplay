@@ -116,6 +116,28 @@ export async function launchDev(o: { host: string; port?: number; box?: string; 
   }
 }
 
+/**
+ * Box 0.55.1: which of the box's addresses a TV should use. A box on two networks (wired and
+ * Wi-Fi) has to name the one on the TV's own network: through a router the TV's requests come
+ * from the router's address, so its setup code doesn't match and its connection may not hold.
+ * `nets`: the box's IPv4 addresses with their masks. Falls back to the first.
+ */
+export function addressOnNetworkOf(host: string, nets: { address: string; netmask: string }[]): string | undefined {
+  const n = (ip: string) => {
+    const p = ip.split(".").map(Number);
+    return p.length === 4 && p.every((x) => Number.isInteger(x) && x >= 0 && x <= 255) ? ((p[0] << 24) | (p[1] << 16) | (p[2] << 8) | p[3]) >>> 0 : undefined;
+  };
+  const h = n(host);
+  if (h !== undefined) {
+    for (const net of nets) {
+      const a = n(net.address);
+      const m = n(net.netmask);
+      if (a !== undefined && m !== undefined && m !== 0 && (a & m) >>> 0 === (h & m) >>> 0) return net.address;
+    }
+  }
+  return nets[0]?.address;
+}
+
 // ---------------------------------------------------------------- the app's releases
 
 export interface RokuRelease {
@@ -212,8 +234,8 @@ export interface RokuAppDeps {
   store: JsonStore<RokuDevFile>;
   releases: RokuReleases;
   boxVersion: string;
-  /** "192.168.1.20:7210": where the app finds this box. */
-  boxAddress: () => string | undefined;
+  /** "192.168.1.20:7210": where the app on the TV at `host` finds this box. */
+  boxAddress: (host: string) => string | undefined;
   /** A one-time setup code that pairs the app coming from this TV's address under this name. */
   setupCode: (host: string, name: string) => string;
   /** What ECP says: developer mode, and what's on screen. Undefined: no answer. */
@@ -273,7 +295,7 @@ export class RokuAppService {
       return r;
     }
     await this.d.store.update((s) => void (s.tvs[tv.id] = { ...s.tvs[tv.id], installed: { version: rel.version, at: new Date().toISOString() } }));
-    const box = this.d.boxAddress();
+    const box = this.d.boxAddress(tv.host);
     const started = await (this.d.launch ?? launchDev)({ host: tv.host, ...(box ? { box, setup: this.d.setupCode(tv.host, tv.name) } : {}) });
     this.d.log.info("roku", "app installed", { tv: tv.name, version: rel.version, unchanged: r.unchanged, started: started.ok });
     return { ok: true, version: rel.version, unchanged: r.unchanged, started: started.ok, ...(started.ok ? {} : { message: `Installed, but the box couldn't start it: ${started.message}` }) };

@@ -7,7 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { checkRelease, compareVersions, digest, installerOn, installZip, launchDev, RokuAppService, RokuReleases, type RokuDevFile } from "./devApp.js";
+import { addressOnNetworkOf, checkRelease, compareVersions, digest, installerOn, installZip, launchDev, RokuAppService, RokuReleases, type RokuDevFile } from "./devApp.js";
 
 const md5 = (s: string) => createHash("md5").update(s).digest("hex");
 const SECRET = "tv-dev-pass";
@@ -81,6 +81,11 @@ test("box 0.55.0: the app's release is checked, and a deploy goes step by step",
   assert.equal(typeof checkRelease({ version: "0.4.0", file: "../evil.zip", size: 10, sha256: "a".repeat(64) }), "string");
   assert.equal(typeof checkRelease({ version: "0.4.0", file: "venuebox-roku-0.4.0.zip", size: 10, sha256: "short" }), "string");
   assert.equal(typeof checkRelease({ version: "0.4.0", file: "venuebox-roku-0.4.0.zip", size: 99_000_000, sha256: "a".repeat(64) }), "string");
+  const nets = [{ address: "192.168.1.5", netmask: "255.255.255.0" }, { address: "192.168.50.127", netmask: "255.255.255.0" }];
+  assert.equal(addressOnNetworkOf("192.168.50.223", nets), "192.168.50.127", "box 0.55.1: the box's address on the TV's own network");
+  assert.equal(addressOnNetworkOf("192.168.1.77", nets), "192.168.1.5");
+  assert.equal(addressOnNetworkOf("10.0.0.9", nets), "192.168.1.5", "no match: the first");
+  assert.equal(addressOnNetworkOf("192.168.50.223", []), undefined);
   assert.ok(compareVersions("0.54.0", "0.9.12") > 0 && compareVersions("0.54.0", "0.54.0") === 0 && compareVersions("0.53.9", "0.54.0") < 0);
 
   const zip = Buffer.from("the app");

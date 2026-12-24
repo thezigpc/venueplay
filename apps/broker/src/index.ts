@@ -17,7 +17,8 @@ import { AtvHelper } from "./drivers/appletv/helper.js";
 import { DeviceStore, Pairings, type Device } from "./venuebox/devices.js";
 import { VenueboxHub } from "./venuebox/hub.js";
 import { sceneChecker } from "./venuebox/sceneCheck.js";
-import { RokuAppService, RokuReleases, type RokuDevFile } from "./drivers/roku/devApp.js";
+import { addressOnNetworkOf, RokuAppService, RokuReleases, type RokuDevFile } from "./drivers/roku/devApp.js";
+import { networkInterfaces } from "node:os";
 import { advertiseVenuebox, lanAddresses } from "./venuebox/advertise.js";
 import { playable } from "./registry.js";
 import { DisplayRegistry, type DisplayRecord } from "./registry.js";
@@ -181,7 +182,13 @@ const rokuApp =
         store: new JsonStore<RokuDevFile>(path.join(dataDir, "roku-dev.json"), { tvs: {} }, 0o600),
         releases: new RokuReleases({ repo: process.env.ROKU_APP_REPO || "thezigpc/VenueboxRokuClient" }),
         boxVersion: process.env.BARGAMES_VERSION || "dev",
-        boxAddress: () => (lanAddresses()[0] ? `${lanAddresses()[0]}:${clientPort}` : undefined),
+        // Box 0.55.1: the box's address on the TV's own network (a box on wired and Wi-Fi has two).
+        boxAddress: (host) => {
+          const mine = lanAddresses();
+          const nets = Object.values(networkInterfaces()).flatMap((list) => (list ?? []).filter((i) => i.family === "IPv4" && !i.internal && mine.includes(i.address)).map((i) => ({ address: i.address, netmask: i.netmask })));
+          const a = addressOnNetworkOf(host, nets) ?? mine[0];
+          return a ? `${a}:${clientPort}` : undefined;
+        },
         setupCode: (host, name) => venuebox.setupCode(host, name),
         info: async (tv) => {
           const dev = registry.get(tv.id);
