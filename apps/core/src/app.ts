@@ -3280,7 +3280,7 @@ export function createApp(d: AppDeps) {
         method: req.method,
         headers: { authorization: `Bearer ${d.config.brokerToken}`, "content-type": "application/json" },
         body: ["GET", "HEAD"].includes(req.method) ? undefined : JSON.stringify(req.body ?? {}),
-        signal: AbortSignal.timeout(15_000),
+        signal: AbortSignal.timeout(/\/roku-app\/install$/.test(sub) ? 120_000 : 15_000) /* box 0.55.0: installing the Roku app fetches and uploads it */,
       }).catch(() => {
         throw new HttpError(502, "broker unreachable");
       });

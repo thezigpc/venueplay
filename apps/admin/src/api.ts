@@ -575,6 +575,11 @@ export const api = {
   addVizio: (host: string) => call<Display>("POST", "/broker/displays/vizio", { host }),
   addAppleTv: (host: string) => call<Display>("POST", "/broker/displays/appletv", { host }),
   /** Vizio TV control: no code → the TV shows a PIN; with the PIN → paired. */
+  // Box 0.55.0: the Venuebox Roku app, installed by the box on a Roku TV in developer mode.
+  rokuApp: (id: string) => call<RokuAppStatus>("GET", `/broker/displays/${encodeURIComponent(id)}/roku-app`),
+  rokuAppPassword: (id: string, password: string) => call<{ ok: boolean }>("PUT", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`, { password }),
+  rokuAppForget: (id: string) => call<{ ok: boolean }>("DELETE", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`),
+  rokuAppInstall: (id: string, force = false) => call<RokuAppInstall>("POST", `/broker/displays/${encodeURIComponent(id)}/roku-app/install`, { force }),
   pairControl: (id: string, code?: string) => call<ShowResult>("POST", `/broker/displays/${encodeURIComponent(id)}/pair-control`, code ? { code } : {}),
   setInput: (id: string, input: string) => call("POST", `/broker/displays/${encodeURIComponent(id)}/input`, { input }),
   patchDisplay: (id: string, patch: { label?: string; group?: string; delivery?: string; streamSettings?: StreamSettings | null; touch?: boolean }) =>
@@ -861,3 +866,16 @@ export interface TlsCheck {
   addresses: string[];
   pointsHere: boolean;
 }
+
+/** Box 0.55.0: the Venuebox Roku app on one Roku TV. */
+export interface RokuAppStatus {
+  /** Developer mode is on (absent: the TV didn't answer). */
+  developer?: boolean;
+  hasPassword: boolean;
+  installed?: { version: string; at: string };
+  latest?: string;
+  latestError?: string;
+  /** What the TV shows now, when it isn't its home screen. */
+  showing?: string;
+}
+export type RokuAppInstall = { ok: true; version: string; unchanged: boolean; started: boolean; message?: string } | { ok: false; reason: string; message: string };

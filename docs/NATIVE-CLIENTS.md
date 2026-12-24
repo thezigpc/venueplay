@@ -460,6 +460,43 @@ Everything is laid out on 1920x1080, whatever the TV. Types and the check:
 - Remote paging (a menu's next/previous) isn't in v1. One app can't switch between a scene
   and the stream while it runs until the stream exists.
 
+## Installing the Roku app from the box (box 0.55.0)
+
+The Venuebox Roku app isn't in Roku's store. The box can put it on a Roku TV through the
+TV's developer mode, and keep it up to date.
+
+- **Roku's terms:** the developer agreement allows loading your own app on your own devices
+  to test it, not for commercial use, and Roku may switch the access off. The admin says so
+  next to the button; whether a TV customers watch counts is the venue owner's call. A store
+  app is the long-term answer.
+- **By hand, once per TV:** on the TV's remote, Home 3 times, Up 2 times, Right, Left,
+  Right, Left, Right; accept Roku's terms; choose a password; the TV restarts. The box never
+  does this part: accepting the agreement is the owner's act.
+- **In the admin** (TVs & Devices > the Roku > Setup > "Venuebox app on this Roku"): type
+  that password once, then Install. The box:
+  1. checks the TV answers, developer mode is on, and nothing else is on screen (staff can
+     install anyway);
+  2. reads the app's latest release (`thezigpc/VenueboxRokuClient`, `venuebox-roku.json`:
+     `{ version, file, size, sha256, minBoxVersion }`), downloads the zip and checks its
+     size and checksum;
+  3. uploads it to `http://<tv>/plugin_install` (Digest auth, user `rokudev`). Another
+     sideloaded app on that TV is replaced: a Roku has one slot;
+  4. starts it: `POST http://<tv>:8060/launch/dev?box=<box address>:7210&setup=<one-time code>`.
+- **One-step pairing:** an unpaired app sends `setup` back in `POST /pair/start`. A code is
+  good once, for 5 minutes, and only from the TV's own address; then the box approves the
+  pairing itself, named after the TV. A paired app ignores `box` and `setup`. Without a
+  good code, pairing is the usual 6-digit code.
+- **The password** is kept per TV in `data/broker/roku-dev.json` (0600). It is never logged,
+  never returned by the API, never in a message, and in a settings backup only with a
+  passphrase.
+- **Broker API:** `GET /displays/:id/roku-app` (developer mode, password saved, installed
+  and newest version), `PUT` / `DELETE /displays/:id/roku-app/password`,
+  `POST /displays/:id/roku-app/install { force? }`. Code:
+  `apps/broker/src/drivers/roku/devApp.ts`. `ROKU_APP=off` turns it off; `ROKU_APP_REPO`
+  names another repo.
+- **Not known yet:** whether the app survives every TV restart and Roku update. "Installed"
+  in the admin is what the box last installed, not what the TV reports.
+
 ## Box side (when building starts)
 
 1. Core: pairing endpoints and the device registry (data/core/devices.json), LAN-only.

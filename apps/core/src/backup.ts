@@ -28,6 +28,9 @@ const CORE_FILE = /^[a-z0-9-]+\.json$/;
 export const PENDING_FILE = "restore-pending.json.gz";
 /** Box HTTPS: holds the certificate's private key, so only a backup with a passphrase has it. */
 export const TLS_FILE = "tls.json";
+/** Box 0.55.0: the broker's file with Roku TVs' developer passwords. */
+export const ROKU_DEV_FILE = "roku-dev.json";
+export const ROKU_DEV_SKIPPED = "the Roku TVs' developer passwords aren't in a backup without a passphrase";
 export const TLS_SKIPPED = "the HTTPS certificate isn't in a backup without a passphrase";
 
 export interface BackupFile {
@@ -77,6 +80,11 @@ export async function createBackup(d: BackupDeps): Promise<BackupFile> {
     skipped.push("TV settings and pairings (the broker didn't answer)");
     return {};
   });
+  // Box 0.55.0: the Roku TVs' developer passwords go only into a backup with a passphrase.
+  if (!d.encrypted && ROKU_DEV_FILE in broker) {
+    delete (broker as Record<string, string>)[ROKU_DEV_FILE];
+    skipped.push(ROKU_DEV_SKIPPED);
+  }
   const games: Record<string, string> = {};
   for (const id of d.gameIds()) {
     if (!d.exportData) break;

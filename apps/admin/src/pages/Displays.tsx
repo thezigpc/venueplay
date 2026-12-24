@@ -5,7 +5,7 @@ import { Remote, TvApps } from "./Remote";
 import { RoomDevices, TvCaptions } from "./RoomDevices";
 import { OnCastLinks, castLinks, openCastLink } from "./OnCastLinks";
 import { go } from "../nav";
-import { api, type CastSettings, type Display, type Game, type MediaProvider, type StartupRule, type StreamSettings, type VideoEnds } from "../api";
+import { api, type CastSettings, type Display, type Game, type MediaProvider, type RokuAppStatus, type StartupRule, type StreamSettings, type VideoEnds } from "../api";
 
 const PREVIEWS_KEY = "bargames.tvPreviews";
 export const readPreviews = () => {
@@ -493,6 +493,7 @@ function TvPanel({
           {d.capabilities?.control && <ControlPairing d={d} paired={d.capabilities.control.paired} reload={reload} />}
           {d.capabilities?.moviePairing && <ControlPairing d={d} paired={d.capabilities.moviePairing.paired} reload={reload} movies />}
           {canPair && <Pairing d={d} needsCode={Boolean(stream?.needsCode)} reload={reload} />}
+          {d.driver === "roku" && <RokuAppSetup d={d} reload={reload} />}
           <div className="forget-tv">
             <h3 className="sub-head">Ignore this TV</h3>
             <p className="muted small-print">
@@ -974,6 +975,99 @@ function ControlPairing({ d, paired, reload, movies = false }: { d: Display; pai
         <button disabled={phase === "starting"} onClick={() => void start()}>
           {phase === "starting" ? "Pairing…" : paired ? "Pair TV control again" : "Pair TV control"}
         </button>
+      )}
+      {msg && <p className="muted">{msg}</p>}
+    </div>
+  );
+}
+
+/**
+ * Box 0.55.0: the Venuebox app on a Roku TV. Staff switch developer mode on at the TV and
+ * choose its password there; here they save that password once, and the box installs and
+ * updates the app. The password is sent to the box and never shown again.
+ */
+function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
+  const [st, setSt] = useState<RokuAppStatus | undefined>();
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState("");
+  const [busy, setBusy] = useState<"" | "saving" | "installing">("");
+  const [msg, setMsg] = useState("");
+  const load = () => api.rokuApp(d.id).then(setSt, (e: Error) => setMsg(e.message));
+  useEffect(() => {
+    if (open && !st) void load();
+  }, [open]);
+  const save = async () => {
+    setBusy("saving");
+    try {
+      await api.rokuAppPassword(d.id, password);
+      setPassword("");
+      setMsg("Password saved.");
+      await load();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setBusy("");
+  };
+  const install = async (force = false) => {
+    setBusy("installing");
+    setMsg("Installing… this takes up to a minute.");
+    try {
+      const r = await api.rokuAppInstall(d.id, force);
+      if (r.ok) setMsg(r.message ?? (r.unchanged ? `Version ${r.version} was already on the TV. Started it.` : `Installed version ${r.version} and started it. It pairs with the box by itself in a moment.`));
+      else if (r.reason === "in-use" && window.confirm(`${r.message}\n\nInstall anyway?`)) return void install(true);
+      else setMsg(r.message);
+      await load();
+      void reload();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setBusy("");
+  };
+  const name = d.label || d.name;
+  const upToDate = st?.installed && st.latest && st.installed.version === st.latest;
+  return (
+    <div className="pairing">
+      <h3 className="sub-head">Venuebox app on this Roku</h3>
+      {!open ? (
+        <button onClick={() => setOpen(true)}>Set up the Venuebox app</button>
+      ) : (
+        <>
+          <p className="muted small-print">
+            The app lets this TV show the box's pages itself, with no AirPlay stream. The box installs it through the TV's developer mode. Roku's developer terms allow that for testing your own app; a TV that customers watch is your call.
+          </p>
+          <ol className="muted small-print">
+            <li>On the TV's remote press Home 3 times, Up 2 times, then Right, Left, Right, Left, Right. Accept Roku's terms, choose a password, and let the TV restart.</li>
+            <li>Type that password here once. The box keeps it for {name} and never shows it again.</li>
+            <li>Press Install. Another sideloaded app on this TV is replaced.</li>
+          </ol>
+          {!st ? (
+            <p className="muted">Asking the TV…</p>
+          ) : (
+            <>
+              <p className="muted">
+                Developer mode: {st.developer === undefined ? "the TV isn't answering" : st.developer ? "on" : "off"} · Password: {st.hasPassword ? "saved" : "not saved"} · App:{" "}
+                {st.installed ? `version ${st.installed.version} installed` : "not installed by the box"}
+                {st.latest ? ` · newest: ${st.latest}` : st.latestError ? ` · newest: unknown (${st.latestError})` : ""}
+              </p>
+              <div className="buttons">
+                <input type="password" autoComplete="off" placeholder={st.hasPassword ? "New developer password" : "Developer password"} value={password} onChange={(e) => setPassword(e.target.value.slice(0, 100))} />
+                <button disabled={!password || busy !== ""} onClick={() => void save()}>
+                  {busy === "saving" ? "Saving…" : "Save password"}
+                </button>
+              </div>
+              <div className="buttons">
+                <button className="primary" disabled={!st.hasPassword || st.developer === false || busy !== ""} onClick={() => void install()}>
+                  {busy === "installing" ? "Installing…" : st.installed ? (upToDate ? "Install again" : "Update the app") : "Install the app"}
+                </button>
+                {st.hasPassword && (
+                  <button disabled={busy !== ""} onClick={() => window.confirm(`Forget the developer password saved for ${name}? The app stays on the TV.`) && void api.rokuAppForget(d.id).then(load)}>
+                    Forget password
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </>
       )}
       {msg && <p className="muted">{msg}</p>}
     </div>

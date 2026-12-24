@@ -94,6 +94,8 @@ export class VenueboxHub implements DisplayDriver {
   private renewer?: NodeJS.Timeout;
   /** Box 0.36.0: what each screen shows (http(s) only), to renew its cookie. */
   private readonly shown = new Map<string, { device: DisplayDevice; url: string }>();
+  /** Box 0.55.0: one-time setup codes the box gave an app it just installed (the Roku app). */
+  private readonly setups = new Map<string, { host: string; name: string; expiresAt: number }>();
   /** Box 0.54.0: screens drawing a native scene, and whose scene it is. */
   private readonly scenes = new Map<string, { app?: string; room?: string }>();
 
@@ -146,6 +148,10 @@ export class VenueboxHub implements DisplayDriver {
       );
       if (!p) return this.send(res, 429, { error: "too many pairing requests; wait a few minutes" });
       this.d.log.info("venuebox", "pairing requested", { name, platform, screens: screens.length, from: req.socket.remoteAddress });
+      // Box 0.55.0: an app the box itself just installed and started hands back its one-time
+      // setup code. From the address it was given to, once, it's approved without staff typing.
+      const setup = typeof body.setup === "string" ? this.takeSetup(body.setup, req.socket.remoteAddress) : undefined;
+      if (setup) await this.approve(p.code, setup.name).catch((err: Error) => this.d.log.warn("venuebox", "setup code pairing failed", { err: err.message }));
       return this.send(res, 200, { pairingId: p.id, code: p.code, expiresAt: new Date(p.expiresAt).toISOString(), pollMs: 2000 });
     }
     if (req.method === "GET" && url.pathname === "/pair/status") {
@@ -277,6 +283,26 @@ export class VenueboxHub implements DisplayDriver {
     await this.syncDisplays(device, device.screens);
     this.d.log.info("venuebox", "device paired", { device: device.name, screens: device.screens.length });
     return device;
+  }
+
+  /**
+   * Box 0.55.0: a one-time code for an app the box is about to start on the device at `host`.
+   * It pairs that app as `name`, once, from that address only, within 5 minutes.
+   */
+  setupCode(host: string, name: string): string {
+    const now = Date.now();
+    for (const [k, v] of this.setups) if (v.expiresAt < now) this.setups.delete(k);
+    const code = randomBytes(12).toString("base64url");
+    this.setups.set(code, { host, name: name.slice(0, 60), expiresAt: now + 5 * 60_000 });
+    return code;
+  }
+
+  private takeSetup(code: string, from: string | undefined): { name: string } | undefined {
+    const s = this.setups.get(code);
+    if (!s) return undefined;
+    this.setups.delete(code);
+    const peer = (from ?? "").replace(/^::ffff:/i, "");
+    return s.expiresAt >= Date.now() && peer === s.host ? { name: s.name } : undefined;
   }
 
   async revoke(id: string): Promise<boolean> {

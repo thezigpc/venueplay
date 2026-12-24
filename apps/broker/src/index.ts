@@ -17,6 +17,7 @@ import { AtvHelper } from "./drivers/appletv/helper.js";
 import { DeviceStore, Pairings, type Device } from "./venuebox/devices.js";
 import { VenueboxHub } from "./venuebox/hub.js";
 import { sceneChecker } from "./venuebox/sceneCheck.js";
+import { RokuAppService, RokuReleases, type RokuDevFile } from "./drivers/roku/devApp.js";
 import { advertiseVenuebox, lanAddresses } from "./venuebox/advertise.js";
 import { playable } from "./registry.js";
 import { DisplayRegistry, type DisplayRecord } from "./registry.js";
@@ -173,7 +174,25 @@ if (venuebox) venuebox.listen(clientPort).on("listening", () => log.info("boot",
 const audio = audioFromEnv(registry, dataDir, log, { python: atvPython, script: atvScript });
 
 // restart: exit and let compose (restart: unless-stopped) start it with the restored files.
-const brokerApp = createBrokerApp({ registry, virtual, roku, airplay: airplayDriver, vizio, appletv, venuebox, audio, separate: airplay ? (tvs: string[]) => airplay.separate(tvs) : undefined, token, log, dataDir, setBoxName: boxName.set, restart: () => process.kill(process.pid, "SIGTERM") });
+// Box 0.55.0: the box installs the Venuebox Roku app on Roku TVs in developer mode. Off with ROKU_APP=off.
+const rokuApp =
+  venuebox && roku && process.env.ROKU_APP !== "off"
+    ? new RokuAppService({
+        store: new JsonStore<RokuDevFile>(path.join(dataDir, "roku-dev.json"), { tvs: {} }, 0o600),
+        releases: new RokuReleases({ repo: process.env.ROKU_APP_REPO || "thezigpc/VenueboxRokuClient" }),
+        boxVersion: process.env.BARGAMES_VERSION || "dev",
+        boxAddress: () => (lanAddresses()[0] ? `${lanAddresses()[0]}:${clientPort}` : undefined),
+        setupCode: (host, name) => venuebox.setupCode(host, name),
+        info: async (tv) => {
+          const dev = registry.get(tv.id);
+          if (!dev) return undefined;
+          const [info, showing] = await Promise.all([roku.ecp(dev).deviceInfo().catch(() => undefined), roku.foregroundApp(dev).catch(() => undefined)]);
+          return info ? { developer: info.developerEnabled, ...(showing ? { showing: { id: showing.id, name: showing.name, home: showing.home } } : {}) } : undefined;
+        },
+        log,
+      })
+    : undefined;
+const brokerApp = createBrokerApp({ registry, virtual, roku, airplay: airplayDriver, vizio, appletv, venuebox, rokuApp, audio, separate: airplay ? (tvs: string[]) => airplay.separate(tvs) : undefined, token, log, dataDir, setBoxName: boxName.set, restart: () => process.kill(process.pid, "SIGTERM") });
 let started = false;
 for (const host of listen.hosts) {
   brokerApp.listen(port, host, () => {

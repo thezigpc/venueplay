@@ -8,6 +8,7 @@ import type { RokuDriver } from "./drivers/roku/index.js";
 import type { VizioDriver } from "./drivers/vizio/index.js";
 import type { AppleTvDriver } from "./drivers/appletv/index.js";
 import type { VenueboxHub } from "./venuebox/hub.js";
+import type { RokuAppService, RokuTv } from "./drivers/roku/devApp.js";
 import { mountAudio, type BoxAudio } from "./audio/index.js";
 import { BoxCaptions } from "./captions.js";
 import { scanNetwork, type ScanResult } from "./scan.js";
@@ -25,7 +26,7 @@ const BACKUP_FILE = /^[a-z0-9-]+\.json$/;
 const httpErr = (status: number, message: string) => Object.assign(new Error(message), { status });
 
 /** Broker API. Only core calls it (bearer token); it never faces players. */
-export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; audio?: BoxAudio; captions?: BoxCaptions; separate?: (tvs: string[]) => Promise<void>; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
+export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: VirtualScreenDriver; roku?: RokuDriver; airplay?: AirplayDriver; vizio?: VizioDriver; appletv?: AppleTvDriver; venuebox?: VenueboxHub; rokuApp?: RokuAppService; audio?: BoxAudio; captions?: BoxCaptions; separate?: (tvs: string[]) => Promise<void>; token: string; log: Logger; dataDir?: string; restart?: () => void; setBoxName?: (name: string) => void }) {
   const app = express();
   app.disable("x-powered-by");
   // Settings restores (box 0.16.0) carry every TV pairing file; everything else is small.
@@ -484,6 +485,42 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       res.set("cache-control", "no-store").type("image/jpeg").send(jpeg);
     }),
   );
+
+  // ---- Box 0.55.0: the Venuebox Roku app, installed by the box on a Roku TV in developer mode.
+  // Staff switch developer mode on at the TV and choose its password there; the box keeps the
+  // password for that TV (never logged, never returned) and does the rest.
+  const rokuTv = (id: string): RokuTv => {
+    const dev = one(id);
+    if (dev.driver !== "roku") throw Object.assign(new Error("only Roku TVs take the Venuebox Roku app this way"), { status: 400 });
+    if (!d.rokuApp) throw Object.assign(new Error("installing the Roku app is turned off on this box"), { status: 400 });
+    let host: string;
+    try {
+      host = new URL(dev.address).hostname;
+    } catch {
+      throw Object.assign(new Error("the box doesn't know this TV's address"), { status: 400 });
+    }
+    return { id: dev.id, name: dev.label || dev.name, host };
+  };
+  app.get("/displays/:id/roku-app", h(async (req, res) => res.json(await d.rokuApp!.status(rokuTv(req.params.id)))));
+  app.put(
+    "/displays/:id/roku-app/password",
+    h(async (req, res) => {
+      const tv = rokuTv(req.params.id);
+      const password = (req.body ?? {}).password;
+      if (typeof password !== "string" || !password || password.length > 100) return void res.status(400).json({ error: "password: the one chosen on the TV" });
+      await d.rokuApp!.setPassword(tv, password);
+      res.json({ ok: true });
+    }),
+  );
+  app.delete(
+    "/displays/:id/roku-app/password",
+    h(async (req, res) => {
+      await d.rokuApp!.forget(rokuTv(req.params.id).id);
+      res.json({ ok: true });
+    }),
+  );
+  /** { force? }: installs or updates the app and starts it. `force`: also when the TV shows something else. */
+  app.post("/displays/:id/roku-app/install", h(async (req, res) => res.json(await d.rokuApp!.deploy(rokuTv(req.params.id), { force: (req.body ?? {}).force === true }))));
 
   app.post(
     "/displays/:id/input",
