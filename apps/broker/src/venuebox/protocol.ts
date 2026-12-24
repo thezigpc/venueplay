@@ -26,7 +26,8 @@ export interface Screen {
   touch?: boolean;
 }
 
-export type Delivery = "native-url" | "hls";
+/** "scene" (box 0.54.0): the client draws scene documents itself (a TV app with no browser). */
+export type Delivery = "native-url" | "hls" | "scene";
 
 /**
  * Box 0.28.0: a client that can play a video link itself (full screen, over the page it was
@@ -238,6 +239,8 @@ export type BoxMsg =
   | ShowMsg
   | VideoMsg
   | { type: "key"; screen: string; key: string }
+  /** Box 0.54.0: the scene this screen draws changed: fetch it now (at most once a second). */
+  | { type: "scene"; screen: string; changed: true }
   /** Box 0.36.0: a fresh screen cookie for what's showing (set it; don't reload the page). */
   | { type: "cookie"; screen: string; cookie: ScreenCookie }
   | { type: "off"; screen: string }

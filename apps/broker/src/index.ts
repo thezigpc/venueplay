@@ -16,6 +16,7 @@ import { AppleTvDriver, type AppleTvAuth } from "./drivers/appletv/index.js";
 import { AtvHelper } from "./drivers/appletv/helper.js";
 import { DeviceStore, Pairings, type Device } from "./venuebox/devices.js";
 import { VenueboxHub } from "./venuebox/hub.js";
+import { sceneChecker } from "./venuebox/sceneCheck.js";
 import { advertiseVenuebox, lanAddresses } from "./venuebox/advertise.js";
 import { playable } from "./registry.js";
 import { DisplayRegistry, type DisplayRecord } from "./registry.js";
@@ -129,6 +130,10 @@ const venuebox = process.env.VENUEBOX !== "off"
       displaysChanged: (found, removed, prefix) => registry.syncScreens(found, removed, prefix),
       knownDisplays: (prefix) => registry.knownIds(prefix),
       screenKey: screenKey(token),
+      // Box 0.54.0: native scenes are checked through the gateway on this box before a TV gets one.
+      sceneCheck: sceneChecker(envNum("GATEWAY_PORT", 7080)),
+      lanPort: envNum("LAN_HTTP_PORT", 80),
+      lanAddress: () => lanAddresses()[0],
       reconnected: (ids) => {
         for (const id of ids) {
           const d = registry.get(id);

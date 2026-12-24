@@ -7,7 +7,7 @@ import type { Logger } from "@bargames/common";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { WebSocketServer, type WebSocket } from "ws";
-import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DisplayContent, type DisplayDevice, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../types.js";
+import { isSeek, redactUrls, VIDEO_KEYS, videoKeyAction, type VideoRemote, type VideoTracks, type Capabilities, type DeliveryMethod, type DisplayContent, type DisplayDevice, type SceneRef, type DisplayDriver, type Health, type ShowResult, type StreamState, type VideoAction, type VideoInfo, type VideoRequest, type VideoResult, type VideoStatus } from "../types.js";
 import { type Device, type DeviceStore, type Pairings } from "./devices.js";
 import { screenCookieParams } from "../screenCookie.js";
 import { checkWakeMacs, sendWake } from "./wake.js";
@@ -30,6 +30,8 @@ interface Session {
   device: Device;
   screens: Screen[];
   deliveries: Delivery[];
+  /** Box 0.54.0: the box address this device connected to: the one it can reach the box on. */
+  localAddress?: string;
   /** Last state each screen reported. */
   state: Map<string, { showing: string; status: string; detail?: string }>;
   previews: Map<string, (jpeg: Buffer | undefined) => void>;
@@ -68,6 +70,16 @@ export interface HubDeps {
   reconnected: (displayIds: string[]) => void;
   /** Box 0.36.0: the key for screen cookies (screenKey(brokerToken)); absent: no cookies. */
   screenKey?: string;
+  /**
+   * Box 0.54.0: asks the box's own gateway for a scene before a TV is sent to it. Answers
+   * why it can't be shown (a redirect, an error page, not a scene), or nothing when it's good.
+   * Absent: not checked (tests).
+   */
+  sceneCheck?: (scene: SceneRef) => Promise<string | undefined>;
+  /** The host port TVs reach the gateway's plain-HTTP listener on (80). */
+  lanPort?: number;
+  /** The box's own LAN address, for a client whose connection doesn't say (it came over loopback). */
+  lanAddress?: () => string | undefined;
 }
 
 /** Box 0.36.0: a Venuebox screen's cookie lasts a day and is renewed every 6 hours, so a removed device's runs out soon. */
@@ -82,6 +94,8 @@ export class VenueboxHub implements DisplayDriver {
   private renewer?: NodeJS.Timeout;
   /** Box 0.36.0: what each screen shows (http(s) only), to renew its cookie. */
   private readonly shown = new Map<string, { device: DisplayDevice; url: string }>();
+  /** Box 0.54.0: screens drawing a native scene, and whose scene it is. */
+  private readonly scenes = new Map<string, { app?: string; room?: string }>();
 
   constructor(private readonly d: HubDeps) {}
 
@@ -163,8 +177,8 @@ export class VenueboxHub implements DisplayDriver {
         const device = this.d.devices.byToken(msg.token);
         if (!device) return fail(CLOSE.badToken, { type: "error", code: "bad-token", message: "not paired with this box (or revoked): pair again" });
         const screens = checkScreens(msg.screens) ?? device.screens;
-        const deliveries = (Array.isArray(msg.deliveries) ? msg.deliveries : ["native-url"]).filter((x): x is Delivery => x === "native-url" || x === "hls");
-        session = { ws, device, screens, deliveries, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true, announcements: msg.announcements === true, announcementsOverVideo: msg.announcements === true && msg.announcementsOverVideo === true, announced: new Map() };
+        const deliveries = (Array.isArray(msg.deliveries) ? msg.deliveries : ["native-url"]).filter((x): x is Delivery => x === "native-url" || x === "hls" || x === "scene");
+        session = { ws, device, screens, deliveries, localAddress: req.socket.localAddress, state: new Map(), previews: new Map(), alive: true, video: checkVideoCaps(msg.video), videoState: new Map(), replies: new Map(), keys: checkKeys(msg.keys), remote: new Map(), captions: msg.captions === true, announcements: msg.announcements === true, announcementsOverVideo: msg.announcements === true && msg.announcementsOverVideo === true, announced: new Map() };
         void this.connected(session, msg, req);
         return;
       }
@@ -387,7 +401,9 @@ export class VenueboxHub implements DisplayDriver {
     // Box 0.36.0: staff can switch Touch on for any Venuebox screen (a kiosk); `devices`: the app found a touchscreen.
     const screen = this.find(device).screen ?? this.d.devices.list().find((d) => d.id === device.id.split(":")[1])?.screens.find((x) => x.id === device.id.split(":")[2]);
     const touch = { devices: screen?.touch ? ["the app's touchscreen"] : [] };
-    return { delivery: s ? s.deliveries.filter((x) => x === "native-url") : ["native-url"], power: false, inputs: [], ...(remoteKeys.length ? { remoteKeys } : {}), touch };
+    // Box 0.54.0: a client with no browser that draws scenes (the Roku app) takes "scene".
+    const delivery: DeliveryMethod[] = !s || s.deliveries.includes("native-url") ? ["native-url"] : s.deliveries.includes("scene") ? ["scene"] : [];
+    return { delivery, power: false, inputs: [], ...(remoteKeys.length ? { remoteKeys } : {}), touch };
   }
 
   /** Box 0.29.0: a remote key. While a video plays, Play/Rev/Fwd/Back drive it; other keys go to the client if it takes them. */
@@ -422,18 +438,59 @@ export class VenueboxHub implements DisplayDriver {
     if (!s || !screen) return { ok: false, message: `${device.name} isn't connected to the box right now.` };
     if (content.kind === "off") {
       this.shown.delete(device.id);
+      this.scenes.delete(device.id);
       this.post(s, { type: "off", screen: screen.id });
       // The app drops its announcement on "off": send it again when the screen shows something.
       s.announced.delete(screen.id);
       return { ok: true, delivery: "native-url" };
     }
     if (content.kind === "external") return { ok: false, message: "an app on the TV: nothing to send" };
+    if (!s.deliveries.includes("native-url")) return this.showScene(device, s, screen, content);
+    this.scenes.delete(device.id);
     if (!content.url) return { ok: false, message: "nothing to show" };
     const cookie = this.cookieFor(device, content.url);
     if (cookie) this.shown.set(device.id, { device, url: content.url });
     else this.shown.delete(device.id);
     this.post(s, { type: "show", screen: screen.id, url: content.url, kind: "native-url", title: content.title, ...(device.touch ? { touch: true } : {}), ...(cookie ? { cookie } : {}) });
     return { ok: true, delivery: "native-url" };
+  }
+
+  /**
+   * Box 0.54.0: a client with no browser. It gets the page as a native scene when the page
+   * has one: a link on the box's LAN address (the address the client itself connected to),
+   * with the screen cookie it sends along. Otherwise staff are told why not.
+   */
+  private async showScene(device: DisplayDevice, s: Session, screen: Screen, content: DisplayContent): Promise<ShowResult> {
+    const name = device.name;
+    if (!s.deliveries.includes("scene")) return { ok: false, message: `${name} can't show pages: its app has no browser and doesn't draw scenes (update its Venuebox app)` };
+    const scene = content.kind === "url" || content.kind === "idle" ? content.scene : undefined;
+    if (!scene) return { ok: false, message: `${name} has no browser, and this page has no version a TV can draw itself yet` };
+    const why = await this.d.sceneCheck?.(scene).catch((err: Error) => `the box couldn't check it (${err.message})`);
+    if (why) return { ok: false, message: `${name}: this page's scene can't be shown: ${why}` };
+    const host = lanHost(s.localAddress) ?? lanHost(this.d.lanAddress?.());
+    if (!host) return { ok: false, message: `${name}: the box doesn't know which of its addresses this TV reaches` };
+    const port = this.d.lanPort ?? 80;
+    const url = `http://${host}${port === 80 ? "" : `:${port}`}${scene.path}`;
+    const cookie = this.cookieFor(device, url);
+    if (cookie) this.shown.set(device.id, { device, url });
+    else this.shown.delete(device.id);
+    this.scenes.set(device.id, { ...(scene.app ? { app: scene.app } : {}), ...(scene.room ? { room: scene.room } : {}) });
+    this.post(s, { type: "show", screen: screen.id, url, kind: "scene", title: "title" in content ? content.title : undefined, ...(cookie ? { cookie } : {}) });
+    return { ok: true, delivery: "scene" };
+  }
+
+  /** Box 0.54.0: an app's scene changed: the screens drawing it fetch it now. Returns how many were told. */
+  sceneChanged(app: string, room?: string): number {
+    let told = 0;
+    for (const [id, what] of this.scenes) {
+      if (what.app !== app || (room && what.room !== room)) continue;
+      const [, deviceId, screenId] = id.split(":");
+      const s = this.sessions.get(deviceId);
+      if (!s || !s.screens.some((x) => x.id === screenId)) continue;
+      this.post(s, { type: "scene", screen: screenId, changed: true });
+      told++;
+    }
+    return told;
   }
 
   async stop(device: DisplayDevice): Promise<void> {
@@ -452,7 +509,8 @@ export class VenueboxHub implements DisplayDriver {
     const st = screen && s?.state.get(screen.id);
     if (!st || !st.showing) return undefined;
     const map: Record<string, string> = { playing: "streaming", loading: "connecting", error: "error" };
-    return { delivery: "native-url", url: st.showing, state: map[st.status] ?? st.status, needsCode: false, detail: st.detail, settings: `${screen!.w}×${screen!.h} · rendered on the device` };
+    const scene = this.scenes.has(device.id);
+    return { delivery: scene ? "scene" : "native-url", url: st.showing, state: map[st.status] ?? st.status, needsCode: false, detail: st.detail, settings: `${screen!.w}×${screen!.h} · ${scene ? "drawn by the TV app" : "rendered on the device"}` };
   }
 
   // ---------------------------------------------------------------- video (box 0.28.0)
@@ -629,6 +687,14 @@ const VIDEO_STATES = new Set<string>(["loading", "playing", "paused", "stopped",
 const seconds = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? Math.floor(v) : undefined);
 /** A client's message, short and with any link taken out (it may echo the media server's key). */
 const clean = (v: unknown) => (typeof v === "string" && v.trim() ? redactUrls(v.trim()).slice(0, 200) : undefined);
+
+/** The box address a client connected to, as a URL host ("192.168.1.20", "[fd00::1]"); never loopback. */
+export function lanHost(address: string | undefined): string | undefined {
+  if (!address) return undefined;
+  const a = address.replace(/^::ffff:/i, "");
+  if (a === "::1" || a.startsWith("127.")) return undefined;
+  return a.includes(":") ? `[${a.replace(/%.*$/, "")}]` : a;
+}
 
 function readBody(req: IncomingMessage, limit: number): Promise<string> {
   return new Promise((resolve, reject) => {

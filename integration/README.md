@@ -21,6 +21,31 @@ level-3 game in about 150 lines, see `C:\CodeProjects\GameBroker\examples\hello-
 **Don't edit anything under `C:\CodeProjects\GameBroker`.** If you need something from
 the SDK or the platform, write it under "SDK requests" in your report (step 9).
 
+## What's new in SDK 0.35.0 (box 0.54.0: native scenes, your TV page on a Roku)
+
+The Venuebox Roku app has no browser. It shows your TV page only if you also give it as a
+**scene**: JSON (pictures, text, boxes on 1920x1080) that the TV draws itself. Optional:
+without it, nothing changes for you, and a Roku just can't show your page yet.
+
+- **Manifest:** `"routes": { ..., "scene": "/tv.json" }` next to `routes.table`. A game's
+  carries `{code}` exactly when its `table` does. A `views[]` entry may have its own `scene`.
+- **Answer it** with `bg.sendScene(req, res, doc)`: it sets the ETag, answers `304`, and
+  turns a countdown's `endsAt` into the seconds left. No sign-in on that link or on its
+  pictures; no redirect.
+- **Say when it changed:** `await bg.sceneChanged()` or `({ room })`. TVs fetch at once.
+  Without it they fetch every `refresh` seconds (5 at the fastest).
+- **Helpers** (from `@bargames/sdk`): `sceneTable` (paged rows), `scenePicture` (a
+  full-screen picture with a caption), `sceneQr` (the box draws the QR picture),
+  `checkScene`.
+- **Rules:** PNG or JPEG pictures, at most 1920x1080 and about 1 MB; text up to 500
+  characters an item; 80 items a slide; 60 slides; 256 KB a document. Leave 15% spare
+  width for text.
+- **Needs** `"routing": { "basePath": true }` (the TV asks the box by IP, so your path has
+  to say it's you).
+- **Try it without a Roku:** `npx bargames check` validates the live scene; the mock box
+  draws it at `/__bargames/scene-preview?url=/tv.json`.
+- Full format: `docs/NATIVE-CLIENTS.md`, "Native scenes". Guide: `docs/SDK.md`.
+
 ## What's new in SDK 0.34.1 (a fix: the attention badge number)
 
 - **`bg.setAttention` now sends `count`.** Since SDK 0.21.0 the SDK dropped it before it
@@ -1509,9 +1534,11 @@ accounts or secrets beyond the repo's own `GITHUB_TOKEN`.
    `version`). Run `npx bargames validate .`.
 3. **Stop and hand over to the user.** Pushing is their call (rule 6). Tell them:
    - push `main`; the "Publish image" workflow should go green. **On a brand-new repo**
-     the first push doesn't trigger the `bargames.json` path filter, so start the first
-     run by hand (Actions tab > Publish image > Run workflow, or
-     `gh workflow run publish-image.yml`);
+     the first push may or may not start it (GitHub has done both): look at the Actions
+     tab, and if nothing ran, start it by hand (Actions tab > Publish image > Run
+     workflow, or `gh workflow run publish-image.yml`). If the user wants the repo on
+     GitHub but the image not published yet, push without the workflow file and add it
+     when they OK publishing;
    - **first publish only:** GHCR packages start out *private*. Open
      `https://github.com/users/<owner>/packages/container/<name>/settings`, go to
      "Danger Zone", choose "Change visibility", and select **Public**. Otherwise the box

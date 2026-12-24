@@ -8,6 +8,8 @@ import { timingSafeEqual } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { basePathFromEnv, joinUrl } from "./base.js";
 import { standaloneContext } from "./context.js";
+import { sceneEtag, sceneForWire, type SceneDocument } from "./scene.js";
+import { SCENE_CHANGED_PATH } from "./protocol.js";
 import {
   ENV,
   HEADERS,
@@ -219,6 +221,19 @@ export interface BarGames {
    * box-wide); pass the client's IP (bg.clientIp(req)). Always false off a box.
    */
   checkVenuePassword(password: string, clientIp?: string): Promise<boolean>;
+
+  // ---------------------------------------------------------------- SDK 0.35.0: native scenes
+  /**
+   * Answers a scene request (manifest routes.scene): JSON with an ETag, or 304 when the TV
+   * already has this one. Countdowns given as `endsAt` go out as the seconds left now, and
+   * don't change the tag while they run. Works off a box too.
+   */
+  sendScene(req: IncomingMessage, res: ServerResponse, doc: SceneDocument): void;
+  /**
+   * The scene changed (a score, a buzz, a new slide): TVs showing it fetch it now instead of
+   * at their next refresh. `room`: only that room's TVs. Cheap to call often; no-op off a box.
+   */
+  sceneChanged(o?: { room?: string }): Promise<void>;
 
   // ---------------------------------------------------------------- SDK 0.9.0
   /** Staff should look at these (shown on the box's Tonight page). Pass [] to clear. No-op off a box. */
@@ -688,6 +703,23 @@ export function createBarGames(opts: BarGamesOptions = {}): BarGames {
       } catch {
         return false;
       }
+    },
+    sendScene(_req, res, doc) {
+      const tag = sceneEtag(doc);
+      res.setHeader("ETag", tag);
+      res.setHeader("Cache-Control", "no-cache");
+      const had = _req.headers["if-none-match"];
+      if (typeof had === "string" && had.split(",").some((t) => t.trim().replace(/^W\//, "") === tag)) {
+        res.statusCode = 304;
+        return void res.end();
+      }
+      res.statusCode = 200;
+      res.setHeader("Content-Type", "application/json; charset=utf-8");
+      res.end(JSON.stringify(sceneForWire(doc)));
+    },
+    async sceneChanged(o) {
+      if (!connected) return;
+      await core("POST", SCENE_CHANGED_PATH, o?.room ? { room: String(o.room).slice(0, 40) } : {}).catch(() => undefined);
     },
     async setAttention(items) {
       if (!connected) return;

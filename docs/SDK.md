@@ -280,6 +280,47 @@ example `x-pool-break`.
 **Standard commands:**
 `start`, `pause`, `resume`, `next_round`, `end`.
 
+### Native scenes: your TV page on TVs with no browser (SDK 0.35.0, box 0.54.0)
+
+A Roku running the Venuebox app has no browser. It can still show your TV page if you also
+describe that page as a **scene**: JSON with pictures, text and boxes on a 1920x1080 layout,
+which the TV draws itself. The full format is in `docs/NATIVE-CLIENTS.md` ("Native scenes").
+
+```jsonc
+// bargames.json
+"routes": { "player": "/", "table": "/tv", "scene": "/tv.json" }
+// a game: "table": "/room/{code}?role=table", "scene": "/room/{code}/scene.json"
+```
+
+```ts
+import { sceneTable, sceneQr, type SceneDocument } from "@bargames/sdk";
+
+app.get("/tv.json", (req, res) => {
+  const doc: SceneDocument = {
+    v: 1,
+    background: "#101528",
+    overlay: [sceneQr(joinLink, { x: 1660, y: 820, size: 200 })],
+    slides: sceneTable({ title: "Standings", columns: [{ label: "#", width: 1 }, { label: "Name", width: 6 }, { label: "Pts", width: 2, align: "right" }], rows }),
+  };
+  bg.sendScene(req, res, doc); // ETag and 304; a countdown's endsAt goes out as seconds left
+});
+
+await bg.sceneChanged();              // a score changed: TVs fetch now, not at the next refresh
+await bg.sceneChanged({ room: code }); // only that room's TVs
+```
+
+- **No sign-in on the scene link or its pictures.** The TV sends only the box's screen
+  cookie, so `bg.screen(req)` works. Answer `200` directly: a redirect is refused.
+- **Pictures:** PNG or JPEG, at most 1920x1080 and about 1 MB, no larger than drawn.
+- **Text:** one font (Inter). A TV measures wider than a browser: leave 15% spare width.
+- **Moving parts:** `countdown` and `progress` items; the TV animates them from the fetch.
+- **Only apps under a path of the venue's hostname** (`"routing": { "basePath": true }`)
+  get a scene on a TV: the TV asks the box by its IP address.
+- **Check it:** `npx bargames check` validates the live scene; the mock box draws it at
+  `/__bargames/scene-preview?url=/tv.json`.
+- A TV with a browser (desktop, Android, AirPlay, plugged-in screens) keeps getting
+  `routes.table`. Off a box nothing changes.
+
 ## 4. Browser: `@bargames/sdk/client`
 
 ```ts

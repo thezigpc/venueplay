@@ -11,9 +11,11 @@
   "dependencies": {
     "@bargames/common": "*",
     "@bargames/sdk": "*",
-    "http-proxy": "^1.18.1"
+    "http-proxy": "^1.18.1",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "@types/http-proxy": "^1.17.15"
+    "@types/http-proxy": "^1.17.15",
+    "@types/qrcode": "^1.5.5"
   }
 }

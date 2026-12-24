@@ -8,9 +8,12 @@
 
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type ServerResponse } from "node:http";
 import { connect } from "node:net";
-import { isApp, isIntegration, MANIFEST_FILE, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
+import { isApp, isIntegration, MANIFEST_FILE, scenePath, tableUrl, validateManifest, type GameManifest } from "./manifest.js";
+import { checkScene } from "./scene.js";
+import { SCENE_FONT_PATH, SCENE_PREVIEW_PATH, scenePreviewHtml } from "./scenePreview.js";
+import { fileURLToPath } from "node:url";
 import { cleanDevices, cleanDeviceSet, cleanDeviceState, type IntegrationDevice } from "./devices.js";
-import { AUDIO_PATHS, CAPTION_PATHS, LISTEN_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioInput, type AudioOutput, type AudioPlayOptions, type ListenSession, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
+import { SCENE_CHANGED_PATH, AUDIO_PATHS, CAPTION_PATHS, LISTEN_PATHS, MEMBER_PATHS, GUEST_PATHS, HEADERS, INTEGRATION_PATHS, MATCH_PATHS, PATHS, PROTOCOL_VERSION, STANDARD_EVENTS, type AudioEndReason, type AudioInput, type AudioOutput, type AudioPlayOptions, type ListenSession, type MatchRecord, type MatchStart, type GuestLinkInfo, type GuestRole, type AudioSession, type BoxTvVideo, type VideoRemote, type VideoTracks, type IntegrationCatalog, type IntegrationMessage, type IntegrationReport, type CastDisplay, type CastTargets, type Countdown, type GameStatus, type GameResult, type ResultRecord, type MediaItem, type VenueContext, type VenueTheme } from "./protocol.js";
 import { DEFAULT_THEME } from "./theme.js";
 import { roomExtrasProblems } from "./status.js";
 import { checkPin, hashPin, isMemberId, LookupLimiter, MemberBook, MemberError, memberView, visitTime, type Member } from "./members.js";
@@ -745,6 +748,12 @@ export function mockBox(o: MockBoxOptions) {
       }
     }
     // SDK 0.9.0
+    // SDK 0.35.0: an app says its scene changed.
+    if (req.url === SCENE_CHANGED_PATH && req.method === "POST") {
+      const { room } = JSON.parse((await readBody(req)) || "{}") as { room?: string };
+      console.log(`${c.ok("scene")} changed${room ? ` (room ${room})` : ""}: TVs drawing it would fetch it now`);
+      return json(200, { ok: true });
+    }
     if (req.url === "/internal/attention" && req.method === "POST") {
       const { items } = JSON.parse((await readBody(req)) || "{}") as { items?: { level: string; message: string; count?: number }[] };
       console.log(`${c.warn("attention")} ${(items ?? []).length ? (items ?? []).map((i) => `[${i.level}] ${i.message}${i.count ? ` (${i.count})` : ""}`).join(" · ") : "(cleared)"}`);
@@ -1275,6 +1284,27 @@ export function mockBox(o: MockBoxOptions) {
     return p.startsWith(base + "/") ? { path: url.slice(base.length) } : {};
   };
   const gateway = createServer((req, res) => {
+    // SDK 0.35.0: draws a scene document the way a TV app would: /__bargames/scene-preview?url=/tv.json
+    if (req.method === "GET" && req.url?.split("?")[0] === SCENE_PREVIEW_PATH) {
+      const q = new URL(req.url, "http://x").searchParams;
+      const asked = q.get("url") || (o.manifest?.routes.scene && !o.manifest.routes.scene.includes("{code}") ? (base ?? "") + o.manifest.routes.scene : "");
+      if (!asked) {
+        res.writeHead(400, { "content-type": "text/plain; charset=utf-8" });
+        return void res.end(`Add ?url=<your scene's path>, for example ${SCENE_PREVIEW_PATH}?url=/tv.json`);
+      }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+      return void res.end(scenePreviewHtml(asked));
+    }
+    if (req.method === "GET" && req.url?.startsWith(SCENE_FONT_PATH)) {
+      const name = req.url.slice(SCENE_FONT_PATH.length).split("?")[0];
+      const file = /^Inter-(Regular|Bold)\.ttf$/.test(name) ? path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "assets", "fonts", name) : "";
+      if (!file || !existsSync(file)) {
+        res.writeHead(404);
+        return void res.end();
+      }
+      res.writeHead(200, { "content-type": "font/ttf", "cache-control": "max-age=86400" });
+      return void res.end(readFileSync(file));
+    }
     // Pretend staff sign-in: what the box's "Settings" link does (no box login to check here).
     // /__bargames/staff?next=/admin signs you in; ?off=1 signs you out.
     const staffPath = req.url?.split("?")[0];
@@ -1678,6 +1708,32 @@ export async function check(manifest: GameManifest, gameUrl: string, opts: { roo
     const css = await callGame(gameUrl, PATHS.themeCss, undefined, "");
     css.status === 200 && String(css.body).includes("--venue-bg") ? pass(`${PATHS.themeCss} served`) : fail(`${PATHS.themeCss} → ${css.status}`);
   }
+
+  // SDK 0.35.0: native scenes. A TV app fetches the link itself, so it has to answer 200 with
+  // a valid scene directly: no redirect (the TV would follow it with its screen cookie).
+  const checkSceneAt = async (p: string, what: string) => {
+    const r = await fetch(gameUrl + p, { redirect: "manual", signal: AbortSignal.timeout(5000) }).catch(() => undefined);
+    if (!r) return fail(`${what} ${p}: no answer`);
+    if (r.status >= 300 && r.status < 400) return fail(`${what} ${p} → ${r.status}: a scene link must not redirect`);
+    if (r.status !== 200) return fail(`${what} ${p} → ${r.status}`, "answer it without a sign-in: the TV sends only the box's screen cookie");
+    const raw = await r.text();
+    let doc: unknown;
+    try {
+      doc = JSON.parse(raw);
+    } catch {
+      return fail(`${what} ${p}: not JSON`, "answer with bg.sendScene(req, res, doc)");
+    }
+    const res = checkScene(doc, raw);
+    for (const w of res.warnings.slice(0, 10)) warn(`${what}: ${w}`);
+    if (!res.ok) return fail(`${what} ${p}: ${res.errors.slice(0, 5).join("; ")}`);
+    r.headers.get("etag") ? pass(`${what} ${p} → a valid scene, with an ETag`) : warn(`${what} ${p} is a valid scene but has no ETag (bg.sendScene sets one, so TVs skip unchanged fetches)`);
+  };
+  if (manifest.routes.scene) {
+    if (!manifest.routes.scene.includes("{code}")) await checkSceneAt(manifest.routes.scene, "scene (routes.scene)");
+    else if (opts.room) await checkSceneAt(scenePath(manifest, opts.room)!, `scene of room ${opts.room}`);
+    else warn("routes.scene: pass --room CODE to check a room's scene");
+  }
+  for (const v of manifest.views ?? []) if (v.scene) await checkSceneAt(v.scene, `scene of view "${v.id}"`);
 
   if (isApp(manifest)) {
     // Apps: a phone page and (usually) a TV view, no rooms. Room checks don't apply.

@@ -38,6 +38,7 @@ The broker already has the slots (`apps/broker/src/types.ts`, `DeliveryMethod`):
 - `roku-hls`: the box renders + encodes HLS; the client plays it. Apple TV uses it too
   (rename to `hls` when it's built). Today `hlsUrl()` throws "not built".
 - `airplay`: unchanged, for TVs without our app.
+- `scene` (box 0.54.0): the client draws the page itself from a scene document. See "Native scenes" below.
 
 Each paired screen is a **display** like any other (a `venuebox` driver), so casting, idle
 screens, startup choices, previews and the TVs page all work unchanged.
@@ -352,6 +353,112 @@ for those.
   `bargames-tv-announcement`, and set `--bargames-announcement-bottom` on `<html>` to the
   bar's height while a bottom bar is up (pages and the caption bar leave that room). Draw it
   again after each page load, because a new page has no bar.
+
+## Native scenes: TV pages without a browser (box 0.54.0, SDK 0.35.0, still protocol v1)
+
+A Roku has no web view. For TV pages that are mostly pictures and text, the app's server
+describes the page as JSON and the TV app draws it: no encoder on the box, no stream delay.
+Pages with real animation (bingo calls, a pool table) wait for the HLS stream.
+
+### How a screen gets one
+1. An app declares `routes.scene` in `bargames.json` (for example `"/tv.json"`), next to
+   `routes.table`. A game's may contain `{code}`, exactly when `routes.table` does. A view
+   (`views[]`) may carry its own `scene`.
+2. The client says it draws scenes: `hello.deliveries` includes `"scene"` (the Roku app
+   sends `["hls", "scene"]`).
+3. For a client **without** `native-url`, the box sends
+   `show { screen, kind: "scene", url, title?, cookie? }` when the page has a scene.
+   Otherwise the show fails and staff are told why (no stream yet). Clients with
+   `native-url` are unchanged. The box's own idle screen has a scene too
+   (`/__bargames/idle-scene.json`).
+4. `url` is plain HTTP on **the box's LAN address** (the address the client's own
+   connection reached): `http://192.168.1.20/menu/tv.json`. The box has asked for the
+   scene itself first: a link that redirects, errors or isn't a scene is never sent.
+
+### What the client does
+- **Fetch `url`**, and pictures, itself. Send `show.cookie` (name=value) as a `Cookie`
+  header on the document and on pictures **of the same origin**, never elsewhere, never
+  logged. It's the same screen cookie kiosks get, renewed by the same `cookie` message; it
+  tells the app which TV asks (`bg.screen(req)`). No sign-in, nothing else.
+- **Fetch again** every `refresh` seconds, with `If-None-Match: <last ETag>`; `304` or an
+  unchanged body changes nothing on screen. Also fetch at once on
+  `{ type: "scene", screen, changed: true }` (at most one fetch a second; collapse bursts).
+- **First show fails** (no answer, not JSON, `"v"` newer than it draws): report it in the
+  usual `state` message as `status: "error"` with a short `detail`. A failed *refresh*
+  keeps the last good document.
+- A changed document is shown at once, from the slide the TV is on. Announcements,
+  captions and identify are drawn by the TV app as usual.
+
+### The document
+Everything is laid out on 1920x1080, whatever the TV. Types and the check:
+`packages/sdk/src/scene.ts` (`checkScene`).
+
+```json
+{
+  "v": 1,
+  "refresh": 15,
+  "transition": "fade",
+  "background": "#101528",
+  "overlay": [{ "type": "image", "url": "/__bargames/qr.png?d=https%3A%2F%2Fplay.example.com&s=180", "x": 1700, "y": 860, "w": 180, "h": 180 }],
+  "slides": [
+    { "seconds": 12, "background": "#1b1026", "items": [
+      { "type": "text", "text": "Happy hour", "x": 100, "y": 80, "size": 110, "bold": true, "color": "#f2b33d" },
+      { "type": "rect", "x": 1080, "y": 0, "w": 840, "h": 1080, "color": "#f2b33d" },
+      { "type": "image", "url": "slides/a.jpg", "x": 1120, "y": 200, "w": 760, "h": 570, "fit": "cover" },
+      { "type": "countdown", "seconds": 272, "x": 100, "y": 600, "size": 150, "format": "m:ss" },
+      { "type": "progress", "x": 100, "y": 1000, "w": 800, "h": 12, "color": "#ffffff", "track": "#ffffff33", "value": 0.4, "to": 1, "seconds": 130 } ] }
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `refresh` | Seconds between fetches, 5-3600 (15) |
+| `transition` | `fade` (default) or `none` |
+| `overlay` | Items that stay above every slide |
+| `slides` | 1-60, looped. One slide simply stays. `seconds` 3-3600 (12). |
+| `items` | At most 80 per slide, drawn in order |
+| `image` | `url`, `x y w h`, `fit`: `contain` (default), `cover`, `fill`. PNG or JPEG, at most 1920x1080 and about 1 MB; SVG isn't drawn. |
+| `text` | `text` (at most 500 characters), `x y`, `size` in pixels (40), `bold`, `color`, `w` with `align` `left`/`center`/`right`, `h`, `lines` (1; more wraps; too long ends in "...") |
+| `rect` | `x y w h color` |
+| `countdown` | A text item (same look fields) showing `seconds` left **counted from the fetch**, never from the TV's clock. `format` `m:ss` (default) or `s`; `done` is shown at zero. After a `304` it keeps counting from the original fetch. |
+| `progress` | `x y w h color`, `track`; `value` 0..1, moving evenly to `to` over `seconds` from the fetch. Without `to` it stays still. |
+
+- **Links:** absolute http(s), relative to the document, or `/...` on the document's host.
+  At most 2,000 characters.
+- **Colours:** `#rgb`, `#rrggbb` or `#rrggbbaa`.
+- **Size:** the document is at most 256 KB.
+- **Unknown item types and bad items are skipped**, so new types can be added later.
+- **Font:** Inter 4.1, Regular and Bold (static TTFs from the release's `extras/ttf`), in
+  the TV app and in the mock box's preview. A TV still measures a little wider than a
+  browser: leave 15% spare width. The SDK's table helper does.
+
+### What the box serves for scenes
+- `GET /__bargames/qr.png?d=<text, up to 500 characters>&s=<64-1024 pixels>`: a QR code as
+  a PNG (black on white, with its quiet border).
+- `GET /__bargames/idle-scene.json`: the venue's idle screen (name, "Scan to play", the
+  Wi-Fi code, the venue countdown). Only for the venue's own network: it carries the
+  Wi-Fi code, as the idle TVs do.
+- **By IP:** on the box's plain-HTTP port, a `GET` from the venue LAN to an app's own path
+  (`/menu/...`), to a QR picture or to the idle scene finds its route by the path alone
+  (`lanRoute` in the gateway). So only apps served under a path of the venue's hostname
+  have scenes; an app on its own hostname has none.
+
+### For apps (SDK)
+- `bg.sendScene(req, res, doc)` answers with the ETag (and `304`); give a countdown as
+  `endsAt` and it goes out as the seconds left, without changing the tag while it runs.
+- `bg.sceneChanged({ room? })` makes the TVs drawing it fetch now.
+- `sceneTable(...)`, `scenePicture(...)`, `sceneQr(text, at)` build the common layouts.
+- `bargames check` fetches the scene and runs `checkScene` (a redirect fails); the mock box
+  draws it at `/__bargames/scene-preview?url=/tv.json`.
+
+### Limits
+- As far as we know, Roku draws app graphics at 1080p at most, also on 4K models, and at
+  720p on some sticks. Video isn't bound by that.
+- **Screensaver:** a still scene isn't video, so Roku's screensaver may start over it. Not
+  tested on a real Roku yet.
+- Remote paging (a menu's next/previous) isn't in v1. One app can't switch between a scene
+  and the stream while it runs until the stream exists.
 
 ## Box side (when building starts)
 

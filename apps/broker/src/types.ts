@@ -9,7 +9,19 @@ import type { CaptionFrame } from "@bargames/sdk";
  * airplay:    the box renders + encodes and mirrors over AirPlay (doubletake).
  * roku-hls:   the box renders + encodes HLS; a sideloaded Roku app plays it.
  */
-export type DeliveryMethod = "native-url" | "airplay" | "roku-hls" | "local" | "mock";
+/** "scene" (box 0.54.0): the TV app draws the page itself from a scene document (no browser). */
+export type DeliveryMethod = "native-url" | "airplay" | "roku-hls" | "local" | "mock" | "scene";
+
+/**
+ * Box 0.54.0: where a page is as a native scene (docs/NATIVE-CLIENTS.md), worked out by core:
+ * a path on the venue's hostname, and whose it is (so "it changed" reaches the right TVs).
+ */
+export interface SceneRef {
+  host: string;
+  path: string;
+  app?: string;
+  room?: string;
+}
 
 /** How the box renders and encodes for a TV (AirPlay). TVs with the same page and settings share one encoder. */
 export interface StreamSettings {
@@ -93,9 +105,9 @@ export interface Capabilities {
 
 export type DisplayContent =
   /** `view` (box 0.38.0): the app view this page is (manifest "views"); it goes in the signed screen cookie. */
-  | { kind: "url"; url: string; title?: string; view?: { app: string; id: string } }
+  | { kind: "url"; url: string; title?: string; view?: { app: string; id: string }; scene?: SceneRef }
   /** The venue's idle screen. `url` is the page core rendered for it (data: or http). */
-  | { kind: "idle"; url?: string; title?: string }
+  | { kind: "idle"; url?: string; title?: string; scene?: SceneRef }
   | { kind: "off" }
   /** An app on the TV itself is showing (e.g. YouTube started by a media provider). Recorded, never cast. */
   | { kind: "external"; provider: string; app: string; title?: string };

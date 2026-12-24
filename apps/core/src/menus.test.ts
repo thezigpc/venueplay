@@ -1257,3 +1257,41 @@ test("box 0.38.3: a touch-only app view goes on a screen whose Touch is on", asy
     b.close();
   }
 });
+
+test("box 0.54.0, native scenes: a shown page carries its scene, and an app says when it changed", async () => {
+  const broker: unknown[] = [];
+  const b = await boot((url, init) => {
+    if (url === "http://broker/scene-changed") {
+      broker.push(JSON.parse(String(init?.body)));
+      return reply({ ok: true, told: 1 });
+    }
+    return undefined;
+  });
+  try {
+    const sceneMenu = { ...menu, sdk: { version: "0.35.0", level: 2 }, routes: { ...menu.routes, scene: "/tv.json" }, routing: { basePath: true } };
+    for (const m of [bingo, sceneMenu]) {
+      assert.equal((await b.json("POST", "/api/games/install", { manifest: m, devTarget: `http://${m.id}` }, b.authed)).status, 200);
+      await b.json("PATCH", `/api/games/${m.id}`, { enabled: true }, b.authed);
+    }
+    // The menu lives under a path of the venue's hostname, so a TV can ask for its scene by the box's IP.
+    const cast = await b.json("POST", "/api/cast", { gameId: "menu", displayIds: ["tv2"] }, b.authed);
+    assert.equal(cast.status, 200);
+    const shown = b.shows.at(-1)!.content as { url: string; scene?: { host: string; path: string; app?: string } };
+    const u = new URL(shown.url);
+    assert.equal(u.pathname, "/menu/tv");
+    assert.deepEqual(shown.scene, { host: u.host, path: "/menu/tv.json", app: "menu" });
+    // The box's own idle screen has the box's idle scene.
+    await b.json("POST", "/api/tvs/idle", { displayIds: ["tv2"] }, b.authed);
+    assert.equal((b.shows.at(-1)!.content as { scene?: { path: string } }).scene?.path, "/__bargames/idle-scene.json");
+
+    // The app says its scene changed: the broker hears it once for a burst; an app with no scene is refused.
+    const token = (id: string) => ({ authorization: `Bearer ${b.games.get(id)!.token}` });
+    for (let i = 0; i < 5; i++) assert.equal((await b.json("POST", "/internal/scene/changed", {}, token("menu"))).status, 200);
+    assert.equal((await b.json("POST", "/internal/scene/changed", { room: "AB12" }, token("menu"))).status, 200);
+    assert.equal((await b.json("POST", "/internal/scene/changed", {}, token("bingo"))).status, 403);
+    await new Promise((r) => setTimeout(r, 400));
+    assert.deepEqual(broker, [{ app: "menu" }, { app: "menu", room: "AB12" }]);
+  } finally {
+    b.close();
+  }
+});

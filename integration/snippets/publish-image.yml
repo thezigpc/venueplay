@@ -5,9 +5,10 @@
 #   "image":   "ghcr.io/<owner>/<name>:0.2.0"
 # Versions are immutable: an already-published tag is skipped, never overwritten.
 # First publish only:
-#   - a brand-new repo's first push does not trigger the paths filter, so start the
-#     first run by hand: Actions tab > Publish image > Run workflow (or
-#     `gh workflow run publish-image.yml`);
+#   - a brand-new repo's first push may or may not start a run (GitHub has done both).
+#     Look at the Actions tab: if nothing ran, start it by hand (Actions tab > Publish
+#     image > Run workflow, or `gh workflow run publish-image.yml`). If the image must
+#     not be published yet, push without this file and add it when publishing is OK'd;
 #   - make the package Public in its GitHub settings (see the guide, step 10).
 
 name: Publish image

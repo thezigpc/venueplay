@@ -1,6 +1,6 @@
 {
   "name": "@bargames/sdk",
-  "version": "0.34.1",
+  "version": "0.35.0",
   "description": "Game SDK for the Bar Games platform: venue branding, events, commands and the bargames.json manifest.",
   "type": "module",
   "license": "MIT",
@@ -15,7 +15,7 @@
     "./package.json": "./package.json"
   },
   "bin": { "bargames": "./dist/cli.js" },
-  "files": ["dist"],
+  "files": ["dist", "assets"],
   "sideEffects": false,
   "scripts": {
     "build": "tsc -b"

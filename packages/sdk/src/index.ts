@@ -11,3 +11,4 @@ export * from "./status.js";
 export * from "./members.js";
 export * from "./hours.js";
 export * from "./devices.js";
+export * from "./scene.js";

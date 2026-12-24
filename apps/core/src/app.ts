@@ -9,7 +9,7 @@ import { cleanClosing, cleanScene, cleanSchedule, closingSchedules, closingTimeS
 import { cleanResult, board, Leaderboards, nightStart } from "./leaderboard.js";
 import { rewardsHook } from "./rewards.js";
 import { Members } from "./members.js";
-import { cleanHours, CONTENT_LEVELS, hoursError, onPrimary, roomExtras, specialHoursError } from "@bargames/sdk";
+import { cleanHours, CONTENT_LEVELS, hoursError, onPrimary, roomExtras, SCENE_CHANGED_PATH, specialHoursError } from "@bargames/sdk";
 import {
   checkTheme,
   HEADERS,
@@ -60,6 +60,7 @@ import { RoomCache } from "./roomCache.js";
 import { TvWatch } from "./tvWatch.js";
 import { VideoWatch, type VideoDisplay } from "./videoWatch.js";
 import { VideoAfter, type BrokerContent } from "./videoAfter.js";
+import { hasScene, sceneFor } from "./sceneContent.js";
 import type { GameRuntime } from "./runtime/types.js";
 import { videoEndsOf, type AccessSettings, type CastSettings, type InstalledGame, type State, type VenueSettings, type VideoEnds } from "./state.js";
 import { allHosts, buildContext, buildGatewayConfig, gameHost, gameTarget, liveAnnouncement, upcomingSpecial, venueInfo } from "./venue.js";
@@ -1008,6 +1009,29 @@ export function createApp(d: AppDeps) {
       }
       void roomCache.refresh(game.id).catch(() => undefined);
       res.json({ ok: r.result.ok, message: r.result.message });
+    }),
+  );
+
+  // ------------------------------------------------------------ SDK 0.35.0: native scenes
+  // An app says its scene changed: the TVs drawing it fetch it now. Bursts are collapsed to
+  // one message a quarter second per app and room (the TV fetches at most once a second anyway).
+  const sceneTimers = new Map<string, NodeJS.Timeout>();
+  app.post(
+    SCENE_CHANGED_PATH,
+    h(async (req, res) => {
+      const game = gameAuth(req);
+      if (!hasScene(game.manifest)) throw new HttpError(403, 'This app has no scene: add "routes": { "scene": "/tv.json" } to bargames.json.');
+      const room = typeof req.body?.room === "string" && req.body.room ? req.body.room.slice(0, 40) : undefined;
+      const key = `${game.id}|${room ?? ""}`;
+      if (!sceneTimers.has(key)) {
+        const t = setTimeout(() => {
+          sceneTimers.delete(key);
+          void brokerCall("POST", "/scene-changed", { app: game.id, ...(room ? { room } : {}) }).catch(() => undefined);
+        }, 250);
+        t.unref?.();
+        sceneTimers.set(key, t);
+      }
+      res.json({ ok: true });
     }),
   );
 
@@ -3083,7 +3107,18 @@ export function createApp(d: AppDeps) {
 
   // ------------------------------------------------------------ broker (displays) passthrough
 
+  /** Box 0.54.0: what's shown, plus where it is as a native scene (for TV apps with no browser). */
+  const withScene = (body: unknown): unknown => {
+    const b = body as { content?: Record<string, unknown> } | undefined;
+    if (!b?.content || typeof b.content !== "object" || "scene" in b.content) return body;
+    const venue = d.state.venue.get();
+    const games = d.games.list().map((g) => ({ id: g.id, enabled: g.enabled, manifest: g.manifest, publicUrl: buildContext(venue, g).game.publicUrl }));
+    const scene = sceneFor(b.content, games, venueInfo(venue, venueExtras()).playUrl);
+    return scene ? { ...b, content: { ...b.content, scene } } : body;
+  };
+
   async function brokerCall(method: string, sub: string, body?: unknown): Promise<unknown> {
+    if (method === "POST" && sub === "/show") body = withScene(body);
     const r = await doFetch(`${d.config.brokerUrl}${sub}`, {
       method,
       headers: { authorization: `Bearer ${d.config.brokerToken}`, "content-type": "application/json" },

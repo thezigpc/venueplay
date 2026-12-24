@@ -1,5 +1,5 @@
 import { ADMIN_COOKIE, certNames, GATEWAY_PROOF_HEADER, tlsCovers, GUEST_COOKIE_PREFIX, MEMBER_COOKIE, MEMBER_TTL_MS, memberOfLink, safeEqual, SCREEN_COOKIE, signMember, signToken, verifyMember, STAFF_COOKIE, verifyScreen, STAFF_LINK_TTL_MS, STAFF_TTL_MS, verifyToken, type GatewayConfig, type GatewayGuest, type GatewayRoute, type Logger } from "@bargames/common";
-import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, themeToCss, venueOpen, type HoursMargin, type VenueContext } from "@bargames/sdk";
+import { GAMES_LINK_CSS, gamesLinkHtml, HEADERS, PATHS, SCENE_IDLE_PATH, SCENE_QR_PATH, sceneEtag, sceneForWire, themeToCss, venueOpen, type HoursMargin, type VenueContext } from "@bargames/sdk";
 import httpProxy from "http-proxy";
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -8,6 +8,7 @@ import { createSecureContext, type SecureContext } from "node:tls";
 import type { Duplex } from "node:stream";
 import { checkAccess, type AccessDecision } from "./ipgate.js";
 import { PinLimiter } from "./pinLimit.js";
+import { idleScene, qrPng, qrRequest } from "./scenes.js";
 import { closedPage, hoursPage, hubPage, joinWifiPage, onSitePage, pinPage, roomLinkPage, simplePage } from "./pages.js";
 
 const PIN_COOKIE = "bg_pin";
@@ -310,7 +311,7 @@ export function createGateway(d: GatewayDeps): Gateway {
       }
     }
     if (!cfg) return send(res, 503, simplePage(undefined, "Starting up", "The game box is starting. Try again in a moment."));
-    const route = findRoute(cfg, req) ?? consoleRoute(cfg, req, d.dockerGateway);
+    const route = findRoute(cfg, req) ?? lanRoute(cfg, req, d.dockerGateway) ?? consoleRoute(cfg, req, d.dockerGateway);
     if (!route) return send(res, 404, simplePage(cfg.venue, "Not found", "There's nothing at this address."));
     const asked = req.url ?? "/";
     if (route.redirectTo) {
@@ -332,6 +333,29 @@ export function createGateway(d: GatewayDeps): Gateway {
 
     const decision = decide(req, cfg, route);
     if (!decision.allowed) return send(res, 403, joinWifiPage(cfg.venue));
+
+    // Box 0.54.0, native scenes: QR pictures and the idle screen as a scene, for TV apps that
+    // draw pages themselves. Public things (a QR of a text the asker gave; what the idle TVs
+    // show), behind the venue's access rules above.
+    if (req.method === "GET" && url.pathname === SCENE_QR_PATH) {
+      const q = qrRequest(url);
+      if (!q) return send(res, 400, JSON.stringify({ error: "d: the text, up to 500 characters" }), "application/json");
+      const png = await qrPng(q.text, q.size).catch(() => undefined);
+      if (!png) return send(res, 400, JSON.stringify({ error: "that text doesn't fit a QR code" }), "application/json");
+      res.writeHead(200, { "content-type": "image/png", "content-length": png.length, "cache-control": "public, max-age=86400" });
+      return void res.end(png);
+    }
+    // The idle scene carries the Wi-Fi code, as the idle TVs do: only for the venue's own network.
+    if (req.method === "GET" && url.pathname === SCENE_IDLE_PATH && route.kind !== "admin" && decision.reason === "local") {
+      const doc = idleScene(cfg.venue);
+      const tag = sceneEtag(doc);
+      if (header(req, "if-none-match") === tag) {
+        res.writeHead(304, { etag: tag, "cache-control": "no-cache" });
+        return void res.end();
+      }
+      res.writeHead(200, { "content-type": "application/json; charset=utf-8", etag: tag, "cache-control": "no-cache" });
+      return void res.end(JSON.stringify(sceneForWire(doc)));
+    }
 
     // The announcement and countdown only: idle TV pages (a data: page, so CORS) follow it.
     // Public text, so no PIN; still behind the venue's access rules above.
@@ -588,6 +612,26 @@ function consoleRoute(cfg: GatewayConfig, req: IncomingMessage, dockerGateway?: 
   const p = (req.url ?? "/").split("?")[0];
   const { path: _p, redirectTo: _r, ...rest } = admin;
   return p === "/admin" || p.startsWith("/admin/") ? { ...rest, host: "", path: "/admin" } : { ...rest, host: "" };
+}
+
+/**
+ * Box 0.54.0: a TV app on the venue's network that draws scenes itself (a Roku) asks by the
+ * box's IP address, where no hostname says which app it wants. For those, a GET straight
+ * from the LAN to an app's own path ("/menu/tv.json"), to a box QR picture or to the idle
+ * scene finds its route by the path alone. Plain HTTP only (port 80), never the tunnel, and
+ * the route's own rules (on, at the venue, open hours) still apply after this.
+ */
+export function lanRoute(cfg: GatewayConfig, req: IncomingMessage, dockerGateway?: string): GatewayRoute | undefined {
+  if (listenerOf(req) !== "direct" || (req.method !== "GET" && req.method !== "HEAD")) return undefined;
+  const local = checkAccess({ cfIp: undefined, remote: req.socket.remoteAddress, direct: true, dockerGateway }, { venueCidrs: [], whitelist: [] });
+  if (local.reason !== "local") return undefined;
+  const path = (req.url ?? "/").split("?")[0];
+  if (path === SCENE_QR_PATH || path === SCENE_IDLE_PATH) {
+    const hub = cfg.routes.find((r) => r.kind === "hub" && !r.path && !r.redirectTo);
+    return hub && { ...hub, host: "" };
+  }
+  const game = cfg.routes.find((r) => r.kind === "game" && r.path && !r.redirectTo && path.startsWith(`${r.path}/`));
+  return game && { ...game, host: "" };
 }
 
 function header(req: IncomingMessage, name: string): string | undefined {

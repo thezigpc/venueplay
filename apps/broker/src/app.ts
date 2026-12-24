@@ -13,7 +13,7 @@ import { BoxCaptions } from "./captions.js";
 import { scanNetwork, type ScanResult } from "./scan.js";
 import { TvAnnouncer, type TvAnnouncement } from "./tvAnnouncement.js";
 import type { DisplayRegistry } from "./registry.js";
-import { checkStreamSettings, checkVideo, checkVideoAction, type DeliveryMethod, type DisplayContent, type StreamSettings } from "./types.js";
+import { checkStreamSettings, checkVideo, checkVideoAction, type DeliveryMethod, type DisplayContent, type SceneRef, type StreamSettings } from "./types.js";
 
 const h =
   (fn: (req: Request, res: Response) => unknown): RequestHandler =>
@@ -536,7 +536,23 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       if (!content || !["url", "idle", "off"].includes(content.kind)) return void res.status(400).json({ error: "content.kind must be url, idle or off" });
       if (content.kind === "url" && !/^https?:\/\//.test(content.url)) return void res.status(400).json({ error: "content.url must be http(s)" });
       if (content.kind === "idle" && content.url !== undefined && !/^(https?:\/\/|data:text\/html[;,])/.test(content.url)) return void res.status(400).json({ error: "idle url must be http(s) or a data:text/html page" });
+      // Box 0.54.0: where the page is as a native scene (core works it out); anything odd is dropped.
+      if (content.kind === "url" || content.kind === "idle") {
+        const scene = cleanScene((content as { scene?: unknown }).scene);
+        if (scene) content.scene = scene;
+        else delete content.scene;
+      }
       res.json(await d.registry.show({ displayIds: req.body.displayIds, group: req.body.group }, content));
+    }),
+  );
+
+  /** Box 0.54.0, { app, room? }: that app's scene changed; the TV apps drawing it fetch it now. */
+  app.post(
+    "/scene-changed",
+    h(async (req, res) => {
+      const { app: id, room } = (req.body ?? {}) as { app?: unknown; room?: unknown };
+      if (typeof id !== "string" || !id) return void res.status(400).json({ error: "app required" });
+      res.json({ ok: true, told: d.venuebox?.sceneChanged(id, typeof room === "string" && room ? room : undefined) ?? 0 });
     }),
   );
 
@@ -614,4 +630,18 @@ export function hostInterfaces(text: string): { name: string; rxBytes: number; t
       return { name: name.trim(), rxBytes: n[0] ?? 0, txBytes: n[8] ?? 0 };
     })
     .filter((i) => i.name !== "lo" && !/^(veth|docker|br-)/.test(i.name));
+}
+
+/** Box 0.54.0: a scene reference as core sends it, or undefined when it isn't one. */
+export function cleanScene(v: unknown): SceneRef | undefined {
+  if (!v || typeof v !== "object") return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.host !== "string" || !/^[a-z0-9.-]{1,253}(:\d{1,5})?$/i.test(o.host)) return undefined;
+  if (typeof o.path !== "string" || !o.path.startsWith("/") || o.path.startsWith("//") || o.path.length > 2000 || /[\s\\]/.test(o.path)) return undefined;
+  return {
+    host: o.host,
+    path: o.path,
+    ...(typeof o.app === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(o.app) ? { app: o.app } : {}),
+    ...(typeof o.room === "string" && o.room.length <= 40 ? { room: o.room } : {}),
+  };
 }

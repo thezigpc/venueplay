@@ -586,5 +586,5 @@ export function dropAirplayDuplicates(found: DisplayDevice[], known: DisplayDevi
 
 /** Drivers only stream pages: an idle screen with a page is streamed like any URL. */
 export function playable(content: DisplayContent): DisplayContent {
-  return content.kind === "idle" && content.url ? { kind: "url", url: content.url, title: content.title ?? "Idle" } : content;
+  return content.kind === "idle" && content.url ? { kind: "url", url: content.url, title: content.title ?? "Idle", ...(content.scene ? { scene: content.scene } : {}) } : content;
 }

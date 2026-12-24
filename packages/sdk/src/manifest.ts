@@ -187,6 +187,8 @@ export interface ManifestView {
   touch?: boolean;
   /** For staff eyes (a counter screen): never shown to patrons. */
   staff?: boolean;
+  /** SDK 0.35.0: this view as a scene document, for TVs with no browser. */
+  scene?: string;
 }
 
 export interface GameManifest {
@@ -215,6 +217,11 @@ export interface GameManifest {
     host?: string;
     /** The game's own admin (settings) page, linked from the box with staff sign-in (SDK 0.7.0). */
     admin?: string;
+    /**
+     * SDK 0.35.0: the TV view as a scene document (JSON: pictures, text, boxes) for TVs with no
+     * browser, such as the Venuebox Roku app. "{code}" as in `table`; a query is kept.
+     */
+    scene?: string;
   };
   /** Health endpoint returning 2xx when ready. */
   health: string;
@@ -388,8 +395,8 @@ export function validateManifest(input: unknown): ManifestResult {
   // routes (an integration has no pages: "/" stands in)
   const routes = isObj(m.routes) ? m.routes : integration && m.routes === undefined ? { player: "/" } : undefined;
   if (!routes || !isStr(routes.player) || !routes.player.startsWith("/")) errors.push("routes.player: required path starting with /");
-  for (const k of ["table", "host", "admin"] as const) {
-    if (routes && routes[k] !== undefined && (!isStr(routes[k]) || !(routes[k] as string).startsWith("/"))) {
+  for (const k of ["table", "host", "admin", "scene"] as const) {
+    if (routes && routes[k] !== undefined && (!isStr(routes[k]) || !(routes[k] as string).startsWith("/") || (k === "scene" && (routes[k] as string).startsWith("//")))) {
       errors.push(`routes.${k}: must be a path starting with /`);
     }
   }
@@ -397,6 +404,11 @@ export function validateManifest(input: unknown): ManifestResult {
     warnings.push(display ? "routes.table: no TV view; this app can't be cast to TVs or used on idle TVs" : "routes.table: no big-screen view; this game cannot be cast to TVs");
   }
   if (display && routes && isStr(routes.table) && routes.table.includes("{code}")) errors.push("routes.table: apps have no rooms, so no {code}");
+  if (routes && isStr(routes.scene)) {
+    if (integration) warnings.push("routes.scene: integrations have no TV pages; ignored");
+    else if (!isStr(routes.table)) warnings.push("routes.scene: needs routes.table (the page other TVs get); ignored");
+    else if (routes.scene.includes("{code}") !== routes.table.includes("{code}")) errors.push('routes.scene: "{code}" exactly when routes.table has it');
+  }
   if (integration && routes && (routes.table !== undefined || routes.host !== undefined)) warnings.push("routes: integrations have no TV or host pages; only routes.admin is used");
   // SDK 0.13.1: an app that declares events uses level 2 (integrations hear them), so no warning.
   const declaresEvents = Array.isArray(m.events) && m.events.length > 0;
@@ -547,7 +559,9 @@ export function validateManifest(input: unknown): ManifestResult {
         if (out.some((x) => x.id === o.id)) { errors.push(`views: "${o.id}" twice`); continue; }
         if (typeof o.name !== "string" || !o.name.trim() || o.name.length > 60) { errors.push(`views.${o.id}.name: up to 60 characters`); continue; }
         if (typeof o.path !== "string" || !o.path.startsWith("/") || o.path.startsWith("//")) { errors.push(`views.${o.id}.path: a path like "/counter"`); continue; }
-        out.push({ id: o.id, name: o.name.trim(), path: o.path, ...(o.touch === true ? { touch: true } : {}), ...(o.staff === true ? { staff: true } : {}) });
+        if (o.scene !== undefined && (typeof o.scene !== "string" || !o.scene.startsWith("/") || o.scene.startsWith("//"))) { errors.push(`views.${o.id}.scene: a path like "/counter.json"`); continue; }
+        if (o.scene !== undefined && o.touch === true) warnings.push(`views.${o.id}.scene: a touch-only page has no scene; ignored`);
+        out.push({ id: o.id, name: o.name.trim(), path: o.path, ...(o.touch === true ? { touch: true } : {}), ...(o.staff === true ? { staff: true } : {}), ...(typeof o.scene === "string" && o.touch !== true ? { scene: o.scene } : {}) });
       }
       if (out.length) views = out;
     }
@@ -670,6 +684,7 @@ export function validateManifest(input: unknown): ManifestResult {
       table: routes!.table as string | undefined,
       host: routes!.host as string | undefined,
       admin: routes!.admin as string | undefined,
+      ...(!integration && isStr(routes!.scene) && isStr(routes!.table) ? { scene: routes!.scene as string } : {}),
     },
     health: health as string,
     events: events as string[],
@@ -757,6 +772,14 @@ export const isDisplayModule = isApp;
 /** Fills a table route template with a room code. */
 export function tableUrl(manifest: Pick<GameManifest, "routes">, roomCode: string): string | undefined {
   return manifest.routes.table?.replace("{code}", encodeURIComponent(roomCode));
+}
+
+/** SDK 0.35.0: the scene document's path for a room ("{code}" filled in), or for an app as it is. */
+export function scenePath(manifest: Pick<GameManifest, "routes">, roomCode?: string): string | undefined {
+  const s = manifest.routes.scene;
+  if (!s) return undefined;
+  if (!s.includes("{code}")) return s;
+  return roomCode ? s.replace("{code}", encodeURIComponent(roomCode)) : undefined;
 }
 
 /**
