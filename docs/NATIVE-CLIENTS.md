@@ -466,7 +466,7 @@ columns. Pages must also look right with square corners and plain fills (see `ra
 |---|---|
 | `slides` | Now 1-200. The document limit stays 256 KB. |
 | `change` | `fade`: when a changed document arrives, the new picture fades in over the old one (about 250 ms). Default `none` (shown at once). |
-| `captions` | A box (at least 600 x 80) where the TV app draws live captions and staff announcements instead of its own bar. Both up: the announcement above, captions below, sharing the box. Text shrinks to 28 pixels at the smallest, then ends in "..."; when both don't fit at that size, only the announcement shows. |
+| `captions` | A box (at least 600 x 80) where the TV app draws live captions and staff announcements instead of its own bar. Both up: the announcement above, captions below, sharing the box. Text shrinks to 28 pixels at the smallest, then ends in "..."; when both don't fit at that size, the announcement shows, with the newest caption line when there is room for it. |
 | `offline` | `{ maxAge }` in seconds, 60 to 604800. See "Offline". |
 | slide `id` | 1-40 of `A-Z a-z 0-9 _ -`, unique. Lets the TV keep its place and its timers when the document changes. |
 | slide `transition` | `fade` or `none`, for the change **to** this slide; overrides the document's. |
@@ -498,13 +498,17 @@ columns. Pages must also look right with square corners and plain fills (see `ra
   waits for the slide on screen to end. Timers go by `id` and survive a changed document.
   Not together with `next`.
 - **When a slide ends:** waiting `next` slides first (oldest first), then the `every`
-  slide longest overdue, then the rotation. After an `every` slide at least one rotation
-  slide shows before the next `every` slide, so the rotation always runs. A document
-  needs at least one slide without `every`.
+  slide longest overdue, then the rotation. After an `every` slide at least one other
+  slide (by turn, or a `next` slide) shows before the next `every` slide, so the rotation
+  always runs. A document needs at least one slide without `every`. An `every` slide
+  whose required picture is missing is passed over and tried again N minutes later.
 - **One slide in the rotation** stays up as before; it ends after its `seconds` only when
   a `next` or `every` slide is waiting.
-- **A changed document** continues from the slide with the same `id`, or the same position
-  when slides have no ids.
+- **A changed document** keeps the slide on screen (found by its `id`). The rotation's
+  place is the last slide shown **by turn**, not a `next` or `every` slide that happens to
+  be up: after a b c d with x jumping in after a, a change while x shows is followed by
+  b. If that slide is gone, the one now in its place is next. Without ids: the same
+  position.
 
 #### The clock and the tag
 `sceneForWire` turns a server-side `{ "type": "clock", "zone": "America/New_York" }` into
@@ -518,8 +522,9 @@ fetched every time round and may come up empty. With `offline { maxAge }`:
 - The TV keeps each picture file (by its link) and draws from its copy, so slides stay
   whole while the box or the network is away. **A picture's link must change when the
   picture does.**
-- The TV keeps pictures up to its own limit (Roku: about 20 MB, in slide order); the
-  others load from their link as before.
+- The TV keeps slide pictures up to its own limit (Roku: about 20 MB, in slide order);
+  the others load from their link as before. Overlay pictures stay loaded while the
+  document does, so they need no copy.
 - After `maxAge` seconds with no `200` or `304` for the document (an error answer doesn't
   count) the scene comes down and the app shows its status screen. Old prices or a
   removed photo never stay longer than that. The app keeps asking, and shows the scene
@@ -575,8 +580,13 @@ TV's developer mode, and keep it up to date.
   next to the button; whether a TV customers watch counts is the venue owner's call. A store
   app is the long-term answer.
 - **By hand, once per TV:** on the TV's remote, Home 3 times, Up 2 times, Right, Left,
-  Right, Left, Right; accept Roku's terms; choose a password; the TV restarts. The box never
-  does this part: accepting the agreement is the owner's act.
+  Right, Left, Right; accept Roku's terms; choose a password; the TV restarts. Accepting
+  the agreement and choosing the password are the owner's acts: the box never does them.
+- **The keys from the box (box 0.56.1):** the sequence is hard to time by hand, so the card
+  has "Open developer settings on the TV". The box presses those ten keys over ECP, evenly
+  spaced (one more Home first when a channel is open; it asks before taking a TV that shows
+  something). It only opens the screen. Not yet confirmed on a TV that the sequence is
+  accepted from the network; the remote always works.
 - **In the admin** (TVs & Devices > the Roku > Setup > "Venuebox app on this Roku"): type
   that password once, then Install. The box:
   1. checks the TV answers, developer mode is on, and nothing else is on screen (staff can
@@ -596,7 +606,8 @@ TV's developer mode, and keep it up to date.
   passphrase.
 - **Broker API:** `GET /displays/:id/roku-app` (developer mode, password saved, installed
   and newest version), `PUT` / `DELETE /displays/:id/roku-app/password`,
-  `POST /displays/:id/roku-app/install { force? }`. Code:
+  `POST /displays/:id/roku-app/install { force? }`,
+  `POST /displays/:id/roku-app/developer { force? }` (the key sequence). Code:
   `apps/broker/src/drivers/roku/devApp.ts`. `ROKU_APP=off` turns it off; `ROKU_APP_REPO`
   names another repo.
 - **Not known yet:** whether the app survives every TV restart and Roku update. "Installed"

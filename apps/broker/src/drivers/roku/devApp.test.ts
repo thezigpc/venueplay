@@ -154,3 +154,41 @@ test("box 0.55.0: the app's release is checked, and a deploy goes step by step",
   await svc.forget(tv.id);
   assert.deepEqual(store.get().tvs, {});
 });
+
+test("the developer-settings keys: the sequence in order, an extra Home from inside a channel, never on a TV in use unasked", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "roku-dev-"));
+  let info: { developer: boolean; showing?: { id: string; name: string; home: boolean } } | undefined = { developer: false, showing: { id: "562859", name: "Roku Dynamic Menu", home: true } };
+  const keys: string[] = [];
+  let fail = false;
+  const svc = new RokuAppService({
+    store: new JsonStore<RokuDevFile>(path.join(dir, "roku-dev.json"), { tvs: {} }, 0o600),
+    releases: new RokuReleases({ repo: "acme/roku", fetch: (async () => new Response("{}")) as typeof fetch }),
+    boxVersion: "0.56.1",
+    boxAddress: () => undefined,
+    setupCode: () => "x",
+    info: async () => info,
+    key: async (_tv, k) => {
+      if (fail) throw new Error("HTTP 403");
+      keys.push(k);
+    },
+    keyGapMs: 0,
+    log: createLogger("test", "error"),
+  });
+  const tv = { id: "roku:X1", name: "Left TV", host: "192.168.1.77" };
+  assert.deepEqual(await svc.openDeveloper(tv), { ok: true });
+  assert.deepEqual(keys, ["Home", "Home", "Home", "Up", "Up", "Right", "Left", "Right", "Left", "Right"]);
+
+  keys.length = 0;
+  info = { developer: false, showing: { id: "837", name: "YouTube", home: false } };
+  const busy = await svc.openDeveloper(tv);
+  assert.ok(!busy.ok && busy.reason === "in-use" && busy.message.includes("YouTube"));
+  assert.deepEqual(keys, [], "no key reaches a TV in use");
+  assert.deepEqual(await svc.openDeveloper(tv, { force: true }), { ok: true });
+  assert.equal(keys.length, 11, "one Home to leave the channel, then the sequence");
+
+  info = undefined;
+  assert.equal(((await svc.openDeveloper(tv)) as { reason: string }).reason, "offline");
+  info = { developer: false };
+  fail = true;
+  assert.equal(((await svc.openDeveloper(tv)) as { reason: string }).reason, "keys");
+});

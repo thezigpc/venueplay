@@ -220,6 +220,12 @@ const rokuApp =
           const [info, showing] = await Promise.all([roku.ecp(dev).deviceInfo().catch(() => undefined), roku.foregroundApp(dev).catch(() => undefined)]);
           return info ? { developer: info.developerEnabled, ...(showing ? { showing: { id: showing.id, name: showing.name, home: showing.home } } : {}) } : undefined;
         },
+        // Box 0.56.1: the developer-settings key sequence (plain ECP keys every Roku has).
+        key: async (tv, key) => {
+          const dev = registry.get(tv.id);
+          if (!dev) throw new Error("the TV is gone from the box's list");
+          await roku.ecp(dev).keypress(key);
+        },
         log,
       })
     : undefined;

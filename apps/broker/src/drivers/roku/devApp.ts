@@ -230,6 +230,10 @@ export interface RokuAppStatus {
 
 export type DeployResult = { ok: true; version: string; unchanged: boolean; started: boolean; message?: string } | { ok: false; reason: InstallFailure | "no-password" | "in-use" | "release" | "box-too-old"; message: string };
 
+/** The remote keys that open a Roku's developer settings. */
+export const DEVELOPER_KEYS = ["Home", "Home", "Home", "Up", "Up", "Right", "Left", "Right", "Left", "Right"] as const;
+const DEVELOPER_KEY_GAP_MS = 350;
+
 export interface RokuAppDeps {
   store: JsonStore<RokuDevFile>;
   releases: RokuReleases;
@@ -240,6 +244,10 @@ export interface RokuAppDeps {
   setupCode: (host: string, name: string) => string;
   /** What ECP says: developer mode, and what's on screen. Undefined: no answer. */
   info: (tv: RokuTv) => Promise<{ developer: boolean; showing?: { id: string; name: string; home: boolean } } | undefined>;
+  /** Box 0.56.1: presses one remote key on the TV (ECP). For the developer-settings key sequence. */
+  key?: (tv: RokuTv, key: string) => Promise<void>;
+  /** Milliseconds between the keys of that sequence (tests use 0). */
+  keyGapMs?: number;
   log: Logger;
   install?: typeof installZip;
   launch?: typeof launchDev;
@@ -283,6 +291,37 @@ export class RokuAppService {
 
   async forget(tvId: string): Promise<void> {
     await this.d.store.update((s) => void delete s.tvs[tvId]);
+  }
+
+  /**
+   * Box 0.56.1: presses the remote keys that open the TV's developer settings (the sequence is
+   * hard to time by hand). It only opens that screen: accepting Roku's terms and choosing the
+   * password stay with the person at the TV. `force`: also when the TV shows something else.
+   */
+  async openDeveloper(tv: RokuTv, o: { force?: boolean } = {}): Promise<{ ok: true } | { ok: false; reason: "offline" | "in-use" | "keys" | "unsupported"; message: string }> {
+    const key = this.d.key;
+    if (!key) return { ok: false, reason: "unsupported", message: "This box can't press this TV's keys." };
+    const info = await this.d.info(tv).catch(() => undefined);
+    if (!info) return { ok: false, reason: "offline", message: `${tv.name} isn't answering.` };
+    if (info.showing && !info.showing.home && !o.force) return { ok: false, reason: "in-use", message: `${tv.name} is showing ${info.showing.name}. This takes the screen.` };
+    const gap = this.d.keyGapMs ?? DEVELOPER_KEY_GAP_MS;
+    const wait = (ms: number) => (ms > 0 ? new Promise<void>((r) => setTimeout(r, ms)) : Promise.resolve());
+    try {
+      // From inside a channel the first Home only leaves it; give the home screen time to draw.
+      if (info.showing && !info.showing.home) {
+        await key(tv, "Home");
+        await wait(gap * 8);
+      }
+      for (const k of DEVELOPER_KEYS) {
+        await key(tv, k);
+        await wait(gap);
+      }
+    } catch (err) {
+      this.d.log.warn("roku", "developer settings keys failed", { tv: tv.name });
+      return { ok: false, reason: "keys", message: `${tv.name} didn't take the keys: ${(err as Error).message.slice(0, 160)}` };
+    }
+    this.d.log.info("roku", "developer settings keys sent", { tv: tv.name });
+    return { ok: true };
   }
 
   /** Installs (or updates) the app and starts it. `force`: also when the TV shows something else. */

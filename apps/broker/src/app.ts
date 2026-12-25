@@ -528,6 +528,8 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
       res.json({ ok: true });
     }),
   );
+  /** Box 0.56.1. { force? }: presses the remote keys that open the TV's developer settings. Staff do the rest at the TV. */
+  app.post("/displays/:id/roku-app/developer", h(async (req, res) => res.json(await d.rokuApp!.openDeveloper(rokuTv(req.params.id), { force: (req.body ?? {}).force === true }))));
   /** { force? }: installs or updates the app and starts it. `force`: also when the TV shows something else. */
   app.post("/displays/:id/roku-app/install", h(async (req, res) => res.json(await d.rokuApp!.deploy(rokuTv(req.params.id), { force: (req.body ?? {}).force === true }))));
 

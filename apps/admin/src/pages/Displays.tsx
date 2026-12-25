@@ -1050,7 +1050,7 @@ function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
   const [st, setSt] = useState<RokuAppStatus | undefined>();
   const [open, setOpen] = useState(false);
   const [password, setPassword] = useState("");
-  const [busy, setBusy] = useState<"" | "saving" | "installing">("");
+  const [busy, setBusy] = useState<"" | "saving" | "installing" | "keys">("");
   const [msg, setMsg] = useState("");
   const load = () => api.rokuApp(d.id).then(setSt, (e: Error) => setMsg(e.message));
   useEffect(() => {
@@ -1063,6 +1063,20 @@ function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
       setPassword("");
       setMsg("Password saved.");
       await load();
+    } catch (e) {
+      setMsg((e as Error).message);
+    }
+    setBusy("");
+  };
+  // Box 0.56.1: the box presses the developer-settings keys; the terms and the password stay at the TV.
+  const developer = async (force = false) => {
+    setBusy("keys");
+    setMsg("Pressing the keys on the TV…");
+    try {
+      const r = await api.rokuAppDeveloper(d.id, force);
+      if (r.ok) setMsg("Keys sent. If the TV shows its developer settings, accept Roku's terms and choose a password there. If it doesn't, press the button again or use the remote.");
+      else if (r.reason === "in-use" && window.confirm(`${r.message}\n\nDo it anyway?`)) return void developer(true);
+      else setMsg(r.message);
     } catch (e) {
       setMsg((e as Error).message);
     }
@@ -1111,7 +1125,9 @@ function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
             The app lets this TV show the box's pages itself, with no AirPlay stream. The box installs it through the TV's developer mode. Roku's developer terms allow that for testing your own app; a TV that customers watch is your call.
           </p>
           <ol className="muted small-print">
-            <li>On the TV's remote press Home 3 times, Up 2 times, then Right, Left, Right, Left, Right. Accept Roku's terms, choose a password, and let the TV restart.</li>
+            <li>
+              Open the TV's developer settings: press the button below, or on the TV's remote press Home 3 times, Up 2 times, then Right, Left, Right, Left, Right. At the TV, accept Roku's terms, choose a password, and let the TV restart.
+            </li>
             <li>Type that password here once. The box keeps it for {name} and never shows it again.</li>
             <li>Press Install. Another sideloaded app on this TV is replaced.</li>
           </ol>
@@ -1124,6 +1140,13 @@ function RokuAppSetup({ d, reload }: { d: Display; reload: () => unknown }) {
                 {st.installed ? `version ${st.installed.version} installed` : "not installed by the box"}
                 {st.latest ? ` · newest: ${st.latest}` : st.latestError ? ` · newest: unknown (${st.latestError})` : ""}
               </p>
+              {!st.developer && (
+                <div className="buttons">
+                  <button disabled={st.developer === undefined || busy !== ""} onClick={() => void developer()}>
+                    {busy === "keys" ? "Pressing keys…" : "Open developer settings on the TV"}
+                  </button>
+                </div>
+              )}
               <div className="buttons">
                 <input type="password" autoComplete="off" placeholder={st.hasPassword ? "New developer password" : "Developer password"} value={password} onChange={(e) => setPassword(e.target.value.slice(0, 100))} />
                 <button disabled={!password || busy !== ""} onClick={() => void save()}>

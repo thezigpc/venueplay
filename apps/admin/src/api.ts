@@ -596,6 +596,8 @@ export const api = {
   rokuAppUpdates: () => call<{ latest?: string; latestError?: string; tvs: { id: string; name: string; installed: string }[] }>("GET", "/broker/roku-app/updates"),
   rokuAppPassword: (id: string, password: string) => call<{ ok: boolean }>("PUT", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`, { password }),
   rokuAppForget: (id: string) => call<{ ok: boolean }>("DELETE", `/broker/displays/${encodeURIComponent(id)}/roku-app/password`),
+  /** Box 0.56.1: presses the remote keys that open the TV's developer settings. */
+  rokuAppDeveloper: (id: string, force = false) => call<{ ok: true } | { ok: false; reason: string; message: string }>("POST", `/broker/displays/${encodeURIComponent(id)}/roku-app/developer`, { force }),
   rokuAppInstall: (id: string, force = false) => call<RokuAppInstall>("POST", `/broker/displays/${encodeURIComponent(id)}/roku-app/install`, { force }),
   pairControl: (id: string, code?: string) => call<ShowResult>("POST", `/broker/displays/${encodeURIComponent(id)}/pair-control`, code ? { code } : {}),
   setInput: (id: string, input: string) => call("POST", `/broker/displays/${encodeURIComponent(id)}/input`, { input }),
