@@ -659,9 +659,10 @@ export function createBrokerApp(d: { registry: DisplayRegistry; virtual?: Virtua
     }),
   );
 
-  app.use((err: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: Error & { status?: number }, req: Request, res: Response, _next: NextFunction) => {
     const status = err.status ?? 500;
-    if (status >= 500) d.log.warn("http", "request failed", { err: String(err) });
+    // Box 0.56.2: which call failed (the path only, long tokens cut: never the query or the body).
+    if (status >= 500) d.log.warn("http", "request failed", { method: req.method, path: req.path.replace(/[A-Za-z0-9_-]{24,}/g, "<id>").slice(0, 120), err: String(err) });
     res.status(status).json({ error: err.message });
   });
 

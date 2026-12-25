@@ -875,8 +875,10 @@ export function createApp(d: AppDeps) {
     if (typeof v !== "string" || !v) throw new HttpError(400, "displayId required");
     return v;
   };
+  // Box 0.56.2: an Apple TV may take 40 s to start a video (after the box's cast to it is stopped),
+  // so a play gets 50 s; the 30 s default answered "failed" for a TV that then played.
   const videoBroker = (displayId: string, method: "GET" | "POST", sub: string, body?: unknown) =>
-    brokerCall(method, "/displays/" + encodeURIComponent(displayId) + "/video" + sub, body).catch((err: Error & { status?: number }) =>
+    brokerCall(method, "/displays/" + encodeURIComponent(displayId) + "/video" + sub, body, method === "POST" && sub === "" ? 50_000 : 30_000).catch((err: Error & { status?: number }) =>
       err.status === 404
         ? { ok: false, reason: "unsupported", message: "no TV " + displayId }
         : err.status === 400
@@ -889,6 +891,8 @@ export function createApp(d: AppDeps) {
       const game = videoAuth(req);
       const { displayId, url, mime, title, poster, startAt, tracks } = (req.body ?? {}) as Record<string, unknown>;
       const id = tvId(displayId);
+      // Box 0.56.2: said on arrival too, so a play that never finishes still shows in the log.
+      d.log.info("video", "play asked", { game: game.id, display: id });
       // Box 0.50.0: what the TV shows now, for after the video.
       await videoAfter.started(id);
       const r = (await videoBroker(id, "POST", "", { url, mime, title, poster, startAt, tracks, provider: game.id })) as { ok?: boolean; reason?: string; message?: string };
@@ -3130,13 +3134,13 @@ export function createApp(d: AppDeps) {
     return scene ? { ...b, content: { ...b.content, scene } } : body;
   };
 
-  async function brokerCall(method: string, sub: string, body?: unknown): Promise<unknown> {
+  async function brokerCall(method: string, sub: string, body?: unknown, timeoutMs = 30_000): Promise<unknown> {
     if (method === "POST" && sub === "/show") body = withScene(body);
     const r = await doFetch(`${d.config.brokerUrl}${sub}`, {
       method,
       headers: { authorization: `Bearer ${d.config.brokerToken}`, "content-type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(timeoutMs),
     }).catch(() => {
       throw new HttpError(502, "broker unreachable");
     });
