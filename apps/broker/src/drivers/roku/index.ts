@@ -403,6 +403,9 @@ export class RokuDriver implements DisplayDriver {
       if (action === "stop" && r.ok) this.appVideo.delete(device.id);
       return r;
     }
+    // Box 0.57.1: a TV whose movies go to its app has nothing playing here. Never fall through to
+    // the built-in player's path: its "stop" presses Home, which closes the app.
+    if (this.videoApp(device)) return action === "stop" ? { ok: true } : { ok: false, reason: "error", message: `${device.name} isn't playing a video` };
     if (this.viaAirplay.has(device.id)) {
       if (typeof action === "object" && !isSeek(action)) return { ok: false, reason: "unsupported", message: `${device.name} can't switch tracks by itself` };
       try {

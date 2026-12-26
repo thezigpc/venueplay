@@ -234,6 +234,17 @@ test("roku + Venuebox app: a video goes to the app's player, opened first; witho
   await roku.videoStatus(tv);
   await roku.show(tv, { kind: "off" }, "scene");
 
+  // Stop with nothing playing (a start that never reached the TV) must not press Home on the TV.
+  let ecpCalls = 0;
+  const quiet = new RokuDriver(streams, (async () => {
+    ecpCalls++;
+    return new Response("");
+  }) as typeof fetch);
+  quiet.companion = roku.companion;
+  assert.deepEqual(await quiet.videoControl(tv, "stop"), { ok: true });
+  assert.equal((await quiet.videoControl(tv, "pause")).ok, false);
+  assert.equal(ecpCalls, 0, "no key was sent to the TV");
+
   // An app with no player (older version): the TV isn't offered, and a play is refused.
   caps = undefined;
   assert.equal(roku.videoInfo(tv), undefined);
