@@ -252,3 +252,44 @@ test("roku + Venuebox app: a video goes to the app's player, opened first; witho
   assert.ok(!refused.ok && refused.reason === "unsupported");
   assert.ok(!JSON.stringify(log).includes("SECRET"));
 });
+
+test("roku + Venuebox app: a page put back after a restart is never streamed when the app can't take it yet (box 0.57.2)", async () => {
+  const log: string[] = [];
+  const streams: StreamService = {
+    startAirplay: async () => {
+      log.push("airplay");
+      return { ok: true, delivery: "airplay" };
+    },
+    state: () => undefined,
+    hlsUrl: async () => "",
+    stopFor: async () => undefined,
+  };
+  let good = false;
+  const display: DisplayDevice = { id: "venuebox:abc:main", driver: "venuebox", name: "Pool TV app", address: "venuebox:abc" };
+  const roku = new RokuDriver(streams);
+  roku.companion = {
+    appAt: () => ({ display, info: { device: "abc", running: true } }),
+    waitForApp: async () => true,
+    show: async (): Promise<ShowResult> => {
+      log.push(good ? "app-show" : "app-refused");
+      return good ? { ok: true, delivery: "scene" } : { ok: false, message: "Pool TV app: the box couldn't check it" };
+    },
+    streamState: () => undefined,
+    caption: async () => undefined,
+    announce: async () => undefined,
+    start: async () => undefined,
+    retryMs: [20, 20],
+  };
+  const r = await roku.show({ ...tv, noLaunch: true }, page, "scene");
+  assert.equal(r.ok, false);
+  assert.deepEqual(log, ["app-refused"], "no stream was started");
+  good = true;
+  await new Promise((res) => setTimeout(res, 80));
+  assert.deepEqual(log, ["app-refused", "app-show"], "tried again, and the app took it");
+  assert.equal(roku.drawsAnnouncements(tv), true);
+  // A cast by staff (not a put-back) still falls back to a stream.
+  good = false;
+  log.length = 0;
+  const cast = await roku.show(tv, page, "scene");
+  assert.ok(cast.ok && log.includes("airplay"));
+});

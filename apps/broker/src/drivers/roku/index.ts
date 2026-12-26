@@ -43,6 +43,8 @@ export interface RokuCompanion {
   start(host: string): Promise<string | undefined>;
   /** How long a cast waits for the app it just opened (default 25 s). */
   waitMs?: number;
+  /** When a page that couldn't be put back is tried again (default 5, 15, 30 s). */
+  retryMs?: number[];
 }
 
 export class RokuDriver implements DisplayDriver {
@@ -202,8 +204,18 @@ export class RokuDriver implements DisplayDriver {
       if (why) return why;
       if (!(await c.waitForApp(this.host(device), c.waitMs ?? 25_000))) return "its Venuebox app didn't connect in time";
     }
+    clearTimeout(this.putBack.get(device.id));
     const r = await c.show(this.appScreen(device, app.display), content, "scene");
-    if (!r.ok) return r.message?.replace(/^[^:]*: /, "") ?? "its Venuebox app couldn't show it";
+    if (!r.ok) {
+      // Box 0.57.2: putting a page back (a restart) never turns into a stream: right after a box
+      // restart the page's scene can't be checked yet, and a stream would push the app off the
+      // TV. The app keeps what it has; the box tries again shortly.
+      if (device.noLaunch) {
+        this.tryAgain(device, content, 0);
+        return { ok: false, message: `${device.name}: its Venuebox app couldn't take the page yet; the box tries again` };
+      }
+      return r.message?.replace(/^[^:]*: /, "") ?? "its Venuebox app couldn't show it";
+    }
     // The app draws it now: a stream to the same TV would cover it.
     if (this.streams.state?.(device.id)) await this.streams.stopFor(device.id).catch(() => undefined);
     this.viaApp.add(device.id);
@@ -211,7 +223,32 @@ export class RokuDriver implements DisplayDriver {
     return { ok: true, delivery: "scene" };
   }
 
+  /** Box 0.57.2: a page that couldn't be put back in the app is tried again after 5, 15 and 30 s. */
+  private readonly putBack = new Map<string, NodeJS.Timeout>();
+  private tryAgain(device: DisplayDevice, content: DisplayContent, n: number): void {
+    const wait = this.companion?.retryMs ?? [5000, 15_000, 30_000];
+    if (n >= wait.length) return;
+    const t = setTimeout(() => {
+      this.putBack.delete(device.id);
+      const app = this.app(device);
+      // Something else took the TV meanwhile (a cast, a stream), or the app was closed: leave it.
+      if (this.viaApp.has(device.id) || this.streams.state?.(device.id) || !app?.info.running || !this.companion) return;
+      void this.companion
+        .show(this.appScreen(device, app.display), content, "scene")
+        .then((r) => {
+          if (r.ok) {
+            this.viaApp.add(device.id);
+            this.fellBack.delete(device.id);
+          } else this.tryAgain(device, content, n + 1);
+        })
+        .catch(() => this.tryAgain(device, content, n + 1));
+    }, wait[n]);
+    t.unref?.();
+    this.putBack.set(device.id, t);
+  }
+
   private async appOff(device: DisplayDevice): Promise<void> {
+    clearTimeout(this.putBack.get(device.id));
     const page = this.viaApp.delete(device.id);
     const video = this.appVideo.delete(device.id);
     if (!page && !video) return;
