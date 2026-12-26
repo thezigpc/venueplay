@@ -167,6 +167,9 @@ if (venuebox && roku && process.env.ROKU_APP !== "off") {
     streamState: (device) => venuebox.streamState(device),
     caption: (device, frame) => venuebox.caption(device, frame),
     announce: (device, a, on) => venuebox.announce(device, a, on),
+    playVideo: (device, video) => venuebox.playVideo(device, video),
+    videoControl: (device, action) => venuebox.videoControl(device, action),
+    videoStatus: (device) => venuebox.videoStatus(device),
     start: async (host) => {
       const r = await launchDev({ host, box: boxAddressFor(host) });
       log.info("roku", "opened the Venuebox app for a cast", { ok: r.ok, ...(r.ok ? {} : { why: r.reason }) });

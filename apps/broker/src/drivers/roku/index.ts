@@ -35,6 +35,10 @@ export interface RokuCompanion {
   streamState(device: DisplayDevice): StreamState | undefined;
   caption(device: DisplayDevice, frame: CaptionFrame): Promise<string | undefined>;
   announce(device: DisplayDevice, a: TvAnnouncement | null, on?: { video?: boolean }): Promise<string | undefined>;
+  /** Box 0.57.0: a video the app plays itself (the Venuebox video messages). */
+  playVideo?(device: DisplayDevice, video: VideoRequest): Promise<VideoResult>;
+  videoControl?(device: DisplayDevice, action: VideoAction): Promise<VideoResult>;
+  videoStatus?(device: DisplayDevice): Promise<VideoStatus>;
   /** Opens the app on the TV at `host` (ECP launch). Resolves with why not, or nothing. */
   start(host: string): Promise<string | undefined>;
   /** How long a cast waits for the app it just opened (default 25 s). */
@@ -49,6 +53,8 @@ export class RokuDriver implements DisplayDriver {
   private readonly viaApp = new Set<string>();
   /** Why the last cast that asked for the app went out as a stream instead (shown on the TV's tile). */
   private readonly fellBack = new Map<string, string>();
+  /** Box 0.57.0: TVs whose Venuebox app is playing a video right now. */
+  private readonly appVideo = new Set<string>();
   /** Playing a movie over AirPlay right now (not Roku's own player). */
   private readonly viaAirplay = new Set<string>();
   /** Answered 404 for Roku's own player: straight to AirPlay next time. */
@@ -173,7 +179,7 @@ export class RokuDriver implements DisplayDriver {
   }
 
   drawsAnnouncements(device: DisplayDevice): boolean {
-    return this.viaApp.has(device.id);
+    return this.viaApp.has(device.id) || this.appVideo.has(device.id);
   }
 
   async announce(device: DisplayDevice, a: TvAnnouncement | null, on?: { video?: boolean }): Promise<string | undefined> {
@@ -206,7 +212,9 @@ export class RokuDriver implements DisplayDriver {
   }
 
   private async appOff(device: DisplayDevice): Promise<void> {
-    if (!this.viaApp.delete(device.id)) return;
+    const page = this.viaApp.delete(device.id);
+    const video = this.appVideo.delete(device.id);
+    if (!page && !video) return;
     const app = this.app(device);
     if (app && this.companion) await this.companion.show(app.display, { kind: "off" }, "scene").catch(() => undefined);
   }
@@ -325,13 +333,43 @@ export class RokuDriver implements DisplayDriver {
 
   // ---- Box 0.27.0: a video URL the Roku plays itself (its built-in player, channel 15985)
 
+  /** Box 0.57.0: the TV's Venuebox app, when it has a video player (also while it's closed). */
+  private videoApp(device: DisplayDevice) {
+    const app = this.companion?.playVideo ? this.app(device) : undefined;
+    return app?.info.video ? app : undefined;
+  }
+
   videoInfo(device: DisplayDevice): VideoInfo | undefined {
+    const app = this.videoApp(device);
+    if (app) return { kind: "venuebox", model: `roku${device.model ? ` · ${device.model}` : ""}`, formats: app.info.video };
     if (!this.air.movies) return undefined;
     // device.model is "Roku Express 3930X": the last word is the model number.
     return { kind: "roku", model: (device.model ?? "").split(/\s+/).pop() || "Roku" };
   }
 
+  /** Box 0.57.0: the video goes to the TV's Venuebox app, opened first when it's closed. */
+  private async playInApp(device: DisplayDevice, v: VideoRequest): Promise<VideoResult> {
+    const c = this.companion!;
+    const host = this.host(device);
+    if (!this.app(device)?.info.running) {
+      const why = await c.start(host);
+      if (why) return { ok: false, reason: "error", message: `${device.name}: ${why}` };
+      if (!(await c.waitForApp(host, c.waitMs ?? 25_000))) return { ok: false, reason: "offline", message: `${device.name}: its Venuebox app didn't connect in time` };
+      // A page the box puts back when the app connects must reach it before the play: Roku app
+      // 0.5.0 closes its player on any show (0.6.0 doesn't).
+      await new Promise((r) => setTimeout(r, c.waitMs !== undefined ? 0 : 1500));
+    }
+    const app = this.app(device);
+    if (!app) return { ok: false, reason: "offline", message: `${device.name}: its Venuebox app is gone` };
+    // The app plays it: the box's stream to the same TV would cover it.
+    if (this.streams.state?.(device.id)) await this.streams.stopFor(device.id).catch(() => undefined);
+    const r = await c.playVideo!(app.display, v);
+    if (r.ok) this.appVideo.add(device.id);
+    return r;
+  }
+
   async playVideo(device: DisplayDevice, v: VideoRequest): Promise<VideoResult> {
+    if (this.videoApp(device)) return this.playInApp(device, v);
     if (!this.air.movies) return { ok: false, reason: "unsupported", message: `${device.name} can't play movies yet: Roku TVs get them with the Venuebox Roku channel` };
     if (this.streams.state?.(device.id)) await this.streams.stopFor(device.id).catch(() => undefined);
     if (this.viaAirplay.has(device.id)) await this.airCall(device, "video_control", { action: "stop" }).catch(() => undefined);
@@ -358,6 +396,13 @@ export class RokuDriver implements DisplayDriver {
   }
 
   async videoControl(device: DisplayDevice, action: VideoAction): Promise<VideoResult> {
+    if (this.appVideo.has(device.id)) {
+      const app = this.app(device);
+      if (!app || !this.companion?.videoControl) return { ok: false, reason: "offline", message: `${device.name}: its Venuebox app is gone` };
+      const r = await this.companion.videoControl(app.display, action);
+      if (action === "stop" && r.ok) this.appVideo.delete(device.id);
+      return r;
+    }
     if (this.viaAirplay.has(device.id)) {
       if (typeof action === "object" && !isSeek(action)) return { ok: false, reason: "unsupported", message: `${device.name} can't switch tracks by itself` };
       try {
@@ -387,6 +432,14 @@ export class RokuDriver implements DisplayDriver {
   }
 
   async videoStatus(device: DisplayDevice): Promise<VideoStatus> {
+    if (this.appVideo.has(device.id)) {
+      const app = this.app(device);
+      // The app was closed on the TV (someone pressed Home): the video is over.
+      const st: VideoStatus = app?.info.running && this.companion?.videoStatus ? await this.companion.videoStatus(app.display) : { state: "stopped" };
+      if (st.state === "stopped" || st.state === "error") this.appVideo.delete(device.id);
+      return st;
+    }
+    if (this.videoApp(device)) return { state: "stopped" };
     if (this.viaAirplay.has(device.id)) {
       try {
         const st = (await this.airCall(device, "video_status", {})) as VideoStatus;

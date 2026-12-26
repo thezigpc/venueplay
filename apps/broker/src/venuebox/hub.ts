@@ -234,7 +234,7 @@ export class VenueboxHub implements DisplayDriver {
     const prev = s.device.screens;
     const macs = checkWakeMacs(hello.wake);
     const host = peerOf(req.socket.remoteAddress);
-    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion, ...(macs ? { wake: macs.length ? { macs } : undefined } : {}), ...(host ? { host } : {}), sceneLevel: undefined, effects: undefined, screensaver: undefined, ...sceneSays(hello) })) ?? s.device;
+    const device = (await this.d.devices.update(s.device.id, { screens: s.screens, lastSeen: new Date().toISOString(), model: hello.model ?? s.device.model, appVersion: hello.appVersion ?? s.device.appVersion, ...(macs ? { wake: macs.length ? { macs } : undefined } : {}), ...(host ? { host } : {}), sceneLevel: undefined, effects: undefined, screensaver: undefined, ...sceneSays(hello), video: s.video })) ?? s.device;
     s.device = device;
     this.welcome(s);
     for (const w of this.waiters.splice(0)) w();
@@ -434,7 +434,7 @@ export class VenueboxHub implements DisplayDriver {
     const running = this.sessions.has(dev.id);
     return {
       display: this.toDisplay(dev, dev.screens[0]),
-      info: { device: dev.id, running, ...(dev.appVersion ? { version: dev.appVersion } : {}), ...(dev.sceneLevel ? { sceneLevel: dev.sceneLevel } : {}), ...(dev.effects !== undefined ? { effects: dev.effects } : {}), ...(dev.screensaver !== undefined ? { screensaver: dev.screensaver } : {}) },
+      info: { device: dev.id, running, ...(dev.appVersion ? { version: dev.appVersion } : {}), ...(dev.sceneLevel ? { sceneLevel: dev.sceneLevel } : {}), ...(dev.effects !== undefined ? { effects: dev.effects } : {}), ...(dev.screensaver !== undefined ? { screensaver: dev.screensaver } : {}), ...(dev.video ? { video: dev.video } : {}) },
     };
   }
 

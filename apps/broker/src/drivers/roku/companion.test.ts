@@ -166,3 +166,78 @@ test("registry: a Roku's Venuebox app is part of its TV; a cast can choose app o
     server.close();
   }
 });
+
+test("roku + Venuebox app: a video goes to the app's player, opened first; without one the TV takes no movies (box 0.57.0)", async () => {
+  const log: string[] = [];
+  let streaming: StreamState | undefined = { delivery: "airplay", url: "x", state: "streaming", needsCode: false };
+  const streams: StreamService = {
+    startAirplay: async () => ({ ok: true, delivery: "airplay" }),
+    state: () => streaming,
+    hlsUrl: async () => "",
+    stopFor: async () => {
+      if (streaming) log.push("stream-stop");
+      streaming = undefined;
+    },
+  };
+  let running = false;
+  let caps: { containers: string[]; video: string[]; audio: string[]; seek: boolean } | undefined = { containers: ["hls", "mp4"], video: ["h264"], audio: ["aac"], seek: true };
+  let state: "playing" | "stopped" = "playing";
+  const display: DisplayDevice = { id: "venuebox:abc:main", driver: "venuebox", name: "Pool TV app", address: "venuebox:abc" };
+  const roku = new RokuDriver(streams);
+  roku.companion = {
+    appAt: () => ({ display, info: { device: "abc", running, ...(caps ? { video: caps } : {}) } }),
+    waitForApp: async () => running,
+    show: async (_d, content) => {
+      log.push(content.kind === "off" ? "app-off" : "app-show");
+      return { ok: true, delivery: "scene" };
+    },
+    streamState: () => undefined,
+    caption: async () => undefined,
+    announce: async () => undefined,
+    playVideo: async (device, v) => {
+      log.push(`play ${device.id} ${v.title}`);
+      return { ok: true };
+    },
+    videoControl: async (_d, action) => {
+      log.push(`control ${typeof action === "string" ? action : "object"}`);
+      return { ok: true };
+    },
+    videoStatus: async () => ({ state }),
+    start: async () => {
+      log.push("start");
+      running = true;
+      return undefined;
+    },
+    waitMs: 10,
+  };
+  assert.deepEqual(roku.videoInfo(tv)?.formats?.containers, ["hls", "mp4"], "offered for movies while the app is closed");
+  assert.equal(roku.videoInfo(tv)?.kind, "venuebox");
+  const video = { url: "https://media.example.com/v.m3u8?key=SECRET", title: "A film" };
+  assert.deepEqual(await roku.playVideo(tv, video), { ok: true });
+  assert.deepEqual(log, ["start", "stream-stop", "play venuebox:abc:main A film"], "opened, the box's stream stopped, then played");
+  assert.equal(roku.drawsAnnouncements(tv), true);
+  assert.deepEqual(await roku.videoStatus(tv), { state: "playing" });
+  await roku.videoControl(tv, "pause");
+  assert.equal(log.at(-1), "control pause");
+
+  // Someone pressed Home on the TV: the app is closed, so the video is over.
+  running = false;
+  assert.deepEqual(await roku.videoStatus(tv), { state: "stopped" });
+  assert.equal(roku.drawsAnnouncements(tv), false);
+
+  // Playing again doesn't open an app that is running.
+  running = true;
+  log.length = 0;
+  await roku.playVideo(tv, video);
+  assert.deepEqual(log, ["play venuebox:abc:main A film"]);
+  state = "stopped";
+  await roku.videoStatus(tv);
+  await roku.show(tv, { kind: "off" }, "scene");
+
+  // An app with no player (older version): the TV isn't offered, and a play is refused.
+  caps = undefined;
+  assert.equal(roku.videoInfo(tv), undefined);
+  const refused = await roku.playVideo(tv, video);
+  assert.ok(!refused.ok && refused.reason === "unsupported");
+  assert.ok(!JSON.stringify(log).includes("SECRET"));
+});

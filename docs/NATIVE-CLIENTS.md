@@ -636,6 +636,15 @@ screen that read "offline" whenever the app was closed. Now:
   gives apps the id they already know.
 - **Captions and announcements** for the TV go to the app while it draws the page, and
   to the stream's page otherwise.
+- **Movies (box 0.57.0).** When the app's hello carries `video` (the "Video player"
+  section above), the Roku TV is offered to apps for videos: `bg.tvs()` gives it
+  `video { kind: "venuebox", formats }`. The box keeps what the hello said (`Device.video`),
+  so the TV is offered while the app is closed too. A play opens the app first (same ECP
+  launch, up to 25 s for the hello), stops the box's own stream to that TV, then sends the
+  app the `video` play; controls and status go the same way. Home pressed on the TV closes
+  the app, which reads as "stopped". A Roku TV whose app has no player still takes no
+  movies. Nothing new in the protocol: the app speaks the same video messages as the
+  other clients.
 - **A closed app is not a fault.** A Venuebox screen whose app isn't connected reports
   `health { online: false, closed: true }`: "App closed" in the admin, out of the status
   page's offline count. This is true for every Venuebox client, not only Rokus.

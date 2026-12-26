@@ -124,6 +124,8 @@ export interface VenueboxAppInfo {
   effects?: boolean;
   /** Minutes until the TV's screensaver starts; 0 = off. Absent: the app didn't say. */
   screensaver?: number;
+  /** Box 0.57.0: what the app's video player plays (its last hello). Absent: it plays no video. */
+  video?: VideoFormats;
 }
 
 export type DisplayContent =

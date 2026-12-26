@@ -2,7 +2,7 @@
 
 import type { JsonStore } from "@bargames/common";
 import { createHash, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
-import type { Screen } from "./protocol.js";
+import type { Screen, VideoCaps } from "./protocol.js";
 
 export interface Device {
   id: string;
@@ -23,6 +23,8 @@ export interface Device {
   sceneLevel?: number;
   effects?: boolean;
   screensaver?: number;
+  /** Box 0.57.0: what its video player plays, from its last hello (kept while the app is closed). */
+  video?: VideoCaps;
 }
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -56,7 +58,7 @@ export class DeviceStore {
     return { device, token };
   }
 
-  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen" | "wake" | "host" | "sceneLevel" | "effects" | "screensaver">>): Promise<Device | undefined> {
+  async update(id: string, patch: Partial<Pick<Device, "name" | "screens" | "model" | "appVersion" | "lastSeen" | "wake" | "host" | "sceneLevel" | "effects" | "screensaver" | "video">>): Promise<Device | undefined> {
     let out: Device | undefined;
     await this.store.update((s) => {
       s.devices = s.devices.map((d) => (d.id === id ? (out = { ...d, ...patch }) : d));
